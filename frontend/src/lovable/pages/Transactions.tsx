@@ -20,10 +20,11 @@ import { toast } from "sonner";
 import { TradeCard } from "./transactions/TradeCard";
 import { ConditionalTradeCard } from "./transactions/ConditionalTradeCard";
 import { StatViewToggle } from "./transactions/StatViewToggle";
+import { PickTradesPanel } from "./transactions/PickTradesPanel";
 import { mapAssetRow, mapTrade } from "./transactions/mapTrade";
 
 const Transactions = () => {
-  const { league, leagueTeams } = useActiveLeague();
+  const { league, leagueTeams, myTeam } = useActiveLeague();
   const leagueTeamsCount = leagueTeams?.length || 0;
 
   const [tab, setTab] = useState("pending");
@@ -433,6 +434,7 @@ const Transactions = () => {
           </div>
 
           <TabsContent value="pending" className="space-y-4">
+            <PickTradesPanel leagueId={league?.id} myTeam={myTeam} leagueTeams={leagueTeams} reloadKey={reloadTick} />
             {pending.length === 0
               ? renderEmpty("No pending trades.")
               : pending.map((t) => <TradeCard key={t.id} trade={t} viewMode={viewMode} />)}

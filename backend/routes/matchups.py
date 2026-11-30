@@ -1315,7 +1315,7 @@ async def simulate_week(input: SimulateWeekRequest, request: Request):
                     "score": f"{home_score}-{away_score}",
                     "unlocked_trades": unlocked,
                     "crowned_at": now.isoformat(),
-                })
+                }, room=f"league_{input.league_id}")
             elif bracket == "consolation":
                 await db.teams.update_one({"_id": ObjectId(winner)},
                                           {"$set": {"consolation_won_at": now}})
@@ -1353,7 +1353,7 @@ async def simulate_week(input: SimulateWeekRequest, request: Request):
                     "prize": prize or None,
                     "applied_steps": applied_steps,
                     "crowned_at": now.isoformat(),
-                })
+                }, room=f"league_{input.league_id}")
             elif bracket in ("conference_final", "conference"):
                 await db.teams.update_one({"_id": ObjectId(winner)},
                                           {"$set": {"conference_winner_at": now}})
@@ -1376,7 +1376,7 @@ async def simulate_week(input: SimulateWeekRequest, request: Request):
                     "team_id": winner, "team_name": winner_name,
                     "score": f"{home_score}-{away_score}",
                     "crowned_at": now.isoformat(),
-                })
+                }, room=f"league_{input.league_id}")
             elif bracket in ("division_final", "division"):
                 await db.teams.update_one({"_id": ObjectId(winner)},
                                           {"$set": {"division_winner_at": now}})
@@ -1399,7 +1399,7 @@ async def simulate_week(input: SimulateWeekRequest, request: Request):
                     "team_id": winner, "team_name": winner_name,
                     "score": f"{home_score}-{away_score}",
                     "crowned_at": now.isoformat(),
-                })
+                }, room=f"league_{input.league_id}")
 
         results.append({
             "home": m["home_team_name"],
@@ -1554,7 +1554,7 @@ async def simulate_week(input: SimulateWeekRequest, request: Request):
                         "division": div_name,
                         "reason": "end_of_regular_season",
                         "crowned_at": now.isoformat(),
-                    })
+                    }, room=f"league_{input.league_id}")
     except Exception as e:
         logger.warning(f"Division auto-crown skipped: {e}")
 

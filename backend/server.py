@@ -446,6 +446,17 @@ async def connect(sid, environ, auth=None):
         raise socketio.exceptions.ConnectionRefusedError("authentication required")
     # Stash the verified user on the session so join_room can trust it.
     await sio.save_session(sid, {"user_id": user["user_id"], "email": user.get("email")})
+    # League-wide broadcasts (trade processed, champion crowned, ...) go to
+    # ``league_{id}`` rooms only. Enter the rooms the verified user belongs to
+    # so those events reach members and nobody else. Derived from the database,
+    # never from anything the client sends.
+    try:
+        await sio.enter_room(sid, f"user_{user['user_id']}")
+        from routes.draft_access import member_league_ids
+        for lid in await member_league_ids(db, {"_id": user["user_id"]}):
+            await sio.enter_room(sid, f"league_{lid}")
+    except Exception as e:  # never block a connection on a room lookup
+        logger.warning(f"socket auto-join failed for {sid}: {e}")
     logger.info(f"Client connected: {sid} (user_id={user['user_id']})")
 
 @sio.event
@@ -474,9 +485,9 @@ async def join_room(sid, data):
     The caller must pass server-side membership checks for the
     requested `room_id`.
     """
-    room_id = data.get("room_id")
-    if not room_id:
-        logger.warning(f"join_room called without room_id for {sid}")
+    room_id = data.get("room_id") if isinstance(data, dict) else None
+    if not room_id or not isinstance(room_id, str):
+        logger.warning(f"join_room called without a valid room_id for {sid}")
         return
 
     session = await sio.get_session(sid)
@@ -521,7 +532,7 @@ async def join_room(sid, data):
 
 @sio.event
 async def leave_room(sid, data):
-    room_id = data.get("room_id")
+    room_id = data.get("room_id") if isinstance(data, dict) else None
     if room_id:
         await sio.leave_room(sid, room_id)
         logger.info(f"Client {sid} left room {room_id}")

@@ -94,7 +94,7 @@ export default function DraftRoomBottomGrid({
       onPickPlayerForTrade={(team, player) => {
         if (!team || !player) return;
         if (!tradeBuilder.isOpen) {
-          tradeBuilder.openBuilder({ leagueId: activeLeagueCtx?.id, myTeam });
+          tradeBuilder.openBuilder({ leagueId: activeLeagueCtx?.id, myTeam, inDraft: true });
         }
         tradeBuilder.addAsset({
           id: String(player.id),

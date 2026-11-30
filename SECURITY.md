@@ -126,6 +126,15 @@ The client-supplied `user_id` field in `join_room` payloads is
 during `connect`. Personal notification rooms always derive from the
 authenticated id.
 
+On connect the server also enters the socket into `user_{id}` and into the
+`league_{id}` room of every league the verified user belongs to (derived from
+the database, never from the client). League-wide events (`trade_processed`,
+`championship_crowned`, `consolation_crowned`, `conference_crowned`,
+`division_crowned`, `season_auto_snapshotted`) are emitted to
+`league_{league_id}` only. Every `sio.emit` must pass `room=` or `to=`; the one
+global event is `live_scoring_update` (public game scores, no league data).
+`tests/test_iter245_socket_rooms.py` enforces this.
+
 When a join is denied the server emits `room_join_denied` with
 `{ room_id, reason: "not_authorized" }` so the client can react instead
 of silently failing.

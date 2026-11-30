@@ -1028,7 +1028,7 @@ async def _maybe_auto_snapshot_season(league_id: str):
                 "league_id": league_id,
                 "season_year": season_year,
                 "champion": champion,
-            })
+            }, room=f"league_{league_id}")
     except Exception:
         pass
     return {

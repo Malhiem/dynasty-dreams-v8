@@ -430,10 +430,24 @@ async def _can_respond(db, user, trade) -> bool:
     return bool(team) and _acts_for_team(user, team)
 
 
+async def _involves_user(db, user, trade) -> bool:
+    """True when the caller owns or co-owns the sending or receiving team."""
+    for key in ("proposer_team_id", "receiver_team_id"):
+        try:
+            team = await db.teams.find_one({"_id": ObjectId(trade[key])})
+        except Exception:
+            continue
+        if team and _acts_for_team(user, team):
+            return True
+    return False
+
+
 async def _team_names(db, trade):
     names = {}
     for key in ("proposer_team_id", "receiver_team_id"):
-        t = await db.teams.find_one({"_id": ObjectId(trade[key])}, {"name": 1})
+        t = None
+        if ObjectId.is_valid(str(trade.get(key) or "")):
+            t = await db.teams.find_one({"_id": ObjectId(trade[key])}, {"name": 1})
         names[key] = (t or {}).get("name") or "A team"
     return names
 
@@ -794,6 +808,7 @@ async def list_pending_pick_trades(league_id: str, request: Request):
     }).to_list(20)
     out = []
     for trade in rows:
+        names = await _team_names(db, trade)
         out.append({
             "trade_id": str(trade["_id"]),
             "status": trade.get("status"),
@@ -804,6 +819,12 @@ async def list_pending_pick_trades(league_id: str, request: Request):
             "receiver_team_id": trade.get("receiver_team_id"),
             "awaiting_team_id": trade.get("awaiting_team_id"),
             "can_respond": await _can_respond(db, user, trade),
+            "proposer_assets": trade.get("proposer_assets") or [],
+            "receiver_assets": trade.get("receiver_assets") or [],
+            "proposer_team_name": names["proposer_team_id"],
+            "receiver_team_name": names["receiver_team_id"],
+            "revision": trade.get("revision", 0),
+            "involves_me": await _involves_user(db, user, trade),
         })
     return {"pending": out}
 
@@ -1760,21 +1781,24 @@ async def get_trades(
     request: Request = None,
 ):
     db = _db()
+    user = await _get_user(request)
+    from routes.league_guards import require_league_member
+    from routes.draft_access import member_league_ids, is_league_manager
     query: dict = {}
     if league_id:
+        await require_league_member(db, user, league_id)
         query["league_id"] = league_id
+    elif not is_league_manager(user, {}):
+        # Unscoped listing: only the leagues this user belongs to.
+        query["league_id"] = {"$in": await member_league_ids(db, user)}
     if status:
         query["status"] = status
 
     if my_trades:
-        try:
-            user = await _get_user(request)
-            query["$or"] = [
-                {"proposer_id": user["_id"]},
-                {"target_owner_id": user["_id"]},
-            ]
-        except Exception:
-            pass
+        query["$or"] = [
+            {"proposer_id": user["_id"]},
+            {"target_owner_id": user["_id"]},
+        ]
 
     trades = await db.trades.find(query).sort("submitted_at", -1).to_list(200)
     for t in trades:
@@ -1784,11 +1808,16 @@ async def get_trades(
 
 
 @router.get("/trades/{trade_id}")
-async def get_trade(trade_id: str):
+async def get_trade(trade_id: str, request: Request):
     db = _db()
+    user = await _get_user(request)
+    if not ObjectId.is_valid(trade_id):
+        raise HTTPException(status_code=400, detail="Invalid trade id")
     trade = await db.trades.find_one({"_id": ObjectId(trade_id)})
     if not trade:
         raise HTTPException(status_code=404, detail="Trade not found")
+    from routes.league_guards import require_league_member
+    await require_league_member(db, user, str(trade.get("league_id") or ""))
     trade["_id"] = str(trade["_id"])
     await _hydrate_trade_assets(db, trade)
     return trade

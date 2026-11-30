@@ -367,7 +367,7 @@ export default function DraftRoomPage() {
       toast.error("League context missing");
       return;
     }
-    tradeBuilder.openBuilder({ leagueId: draft.league_id, myTeam });
+    tradeBuilder.openBuilder({ leagueId: draft.league_id, myTeam, inDraft: true });
     const ownerTeam = teams.find(
       (t) => (t.logo_abbr || (t.name || "").slice(0, 3).toUpperCase()) === ownerAbbr,
     );

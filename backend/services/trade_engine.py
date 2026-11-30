@@ -783,7 +783,7 @@ async def _execute_multi_party_trade_impl(trade: dict) -> dict:
                 "is_multi_party": True,
                 "all_team_names": names,
                 "asset_count": sum(len(p.get("sends") or []) for p in parties),
-            })
+            }, room=f"league_{league_id}")
         except Exception as e:
             _logger().debug(f"trade_processed multi-party sio.emit skipped: {e}")
     # Initial pick-upgrade eval. Mid-season / not-yet-finalized triggers stay
@@ -1115,7 +1115,7 @@ async def _execute_trade_impl(trade: dict) -> dict:
                         len(trade.get("assets_offered") or [])
                         + len(trade.get("assets_requested") or [])
                     ),
-                })
+                }, room=f"league_{league_id}")
             except Exception as e:
                 _logger().debug(f"trade_processed sio.emit skipped: {e}")
     except Exception as e:

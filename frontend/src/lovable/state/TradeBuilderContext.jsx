@@ -26,18 +26,80 @@ const initialState = {
   assets: [],            // [{player, retainSalary, retainedPercentage, toTeamId}]
   picks: [],             // [{pick, toTeamId}]
   message: "",
+  // true while the draft room is open: a 2-team trade with a pick goes through
+  // the in-draft pick-trade flow (receiver must accept) instead of /trades.
+  inDraft: false,
+  // set while an existing pick trade is being edited from the Trades screen:
+  // {tradeId, proposerTeamId, receiverTeamId}
+  editing: null,
+};
+
+// Wire shape of one side of an in-draft pick trade.
+const _toWire = (state, ownerTeamId) => [
+  ...state.assets
+    .filter((a) => a.player.ownerTeamId === ownerTeamId)
+    .map((a) => ({
+      type: "player",
+      player_id: String(a.player.id),
+      player_name: a.player.name,
+      position: a.player.position,
+    })),
+  ...state.picks
+    .filter((p) => p.pick.ownerTeamId === ownerTeamId)
+    .map((p) => ({
+      type: "pick",
+      pick_id: p.pick.pickId || undefined,
+      year: Number(p.pick.year) || undefined,
+      round: p.pick.round ? Number(p.pick.round) : undefined,
+      original_team_name: p.pick.ownerTeamName || undefined,
+    })),
+];
+
+// Rebuild builder rows from the wire shape (used to prepopulate an edit).
+const _fromWire = (assets, ownerTeam, toTeam, state) => {
+  for (const a of assets || []) {
+    if (a.type === "pick") {
+      state.picks.push({
+        pick: {
+          id: a.pick_id || `${a.year}-${a.round}-${ownerTeam.id}`,
+          pickId: a.pick_id,
+          year: a.year,
+          round: a.round,
+          ownerTeamId: ownerTeam.id,
+          ownerTeamName: ownerTeam.name,
+        },
+        toTeamId: toTeam.id,
+      });
+    } else {
+      state.assets.push({
+        player: {
+          id: a.player_id,
+          name: a.player_name || `Player ${a.player_id}`,
+          position: a.position,
+          ownerTeamId: ownerTeam.id,
+          ownerTeamName: ownerTeam.name,
+        },
+        retainSalary: false,
+        retainedPercentage: 0,
+        toTeamId: toTeam.id,
+      });
+    }
+  }
 };
 
 export function TradeBuilderProvider({ children }) {
   const [state, setState] = useState(initialState);
   const [collapsed, setCollapsed] = useState(false);
 
-  const openBuilder = useCallback(({ leagueId, myTeam }) => {
+  const openBuilder = useCallback(({ leagueId, myTeam, inDraft = false }) => {
     setState((prev) => {
       // If already open with same context, keep state; otherwise initialize.
-      if (prev.open && prev.leagueId === leagueId && prev.myTeamId === myTeam.id) return prev;
+      if (prev.open && prev.leagueId === leagueId && prev.myTeamId === myTeam.id) {
+        return inDraft && !prev.inDraft ? { ...prev, inDraft } : prev;
+      }
       return {
         ...initialState,
+        inDraft,
         open: true,
         leagueId,
         myTeamId: myTeam.id,
@@ -50,6 +112,38 @@ export function TradeBuilderProvider({ children }) {
         }],
       };
     });
+  }, []);
+
+  // Open the builder prepopulated with an existing pick trade so the awaited
+  // team can change it. `trade` is a row from /drafts/{id}/pick-trades/pending;
+  // `myTeam` and `otherTeam` are {id, name, ...}. Submitting counters the trade
+  // and sends it back to the other team.
+  const startEditPickTrade = useCallback(({ leagueId, trade, myTeam, otherTeam }) => {
+    const proposerIsMe = trade.proposer_team_id === myTeam.id;
+    const proposer = proposerIsMe ? myTeam : otherTeam;
+    const receiver = proposerIsMe ? otherTeam : myTeam;
+    const next = {
+      ...initialState,
+      open: true,
+      inDraft: true,
+      leagueId,
+      myTeamId: myTeam.id,
+      partners: [
+        { id: myTeam.id, name: myTeam.name, abbr: (myTeam.name || "").slice(0, 3).toUpperCase(), owner: "You", owner_id: myTeam.owner_id },
+        { id: otherTeam.id, name: otherTeam.name, abbr: (otherTeam.name || "").slice(0, 3).toUpperCase(), owner: otherTeam.owner_name || "—", owner_id: otherTeam.owner_id },
+      ],
+      assets: [],
+      picks: [],
+      editing: {
+        tradeId: trade.trade_id,
+        proposerTeamId: proposer.id,
+        receiverTeamId: receiver.id,
+      },
+    };
+    _fromWire(trade.proposer_assets, proposer, receiver, next);
+    _fromWire(trade.receiver_assets, receiver, proposer, next);
+    setCollapsed(false);
+    setState(next);
   }, []);
 
   const closeBuilder = useCallback(() => {
@@ -208,6 +302,51 @@ export function TradeBuilderProvider({ children }) {
       return false;
     }
 
+    // Editing an existing pick trade: counter it, which returns it to the
+    // other team for acceptance.
+    if (state.editing) {
+      const { tradeId, proposerTeamId, receiverTeamId } = state.editing;
+      try {
+        await api.post(`/drafts/${state.leagueId}/pick-trade/${tradeId}/edit`, {
+          proposer_assets: _toWire(state, proposerTeamId),
+          receiver_assets: _toWire(state, receiverTeamId),
+        });
+        const other = state.partners.find((p) => p.id !== state.myTeamId);
+        toast.success("Trade updated", { description: `Sent back to ${other?.name || "the other team"} to accept` });
+        closeBuilder();
+        return true;
+      } catch (e) {
+        toast.error("Could not update the trade", {
+          description: e?.response?.data?.detail || e?.message || "Unknown error",
+        });
+        return false;
+      }
+    }
+
+    // In the draft room a two-team trade that includes a pick is an in-draft
+    // pick trade: the sender accepts by sending, the receiver must accept.
+    if (state.inDraft && state.partners.length === 2 && state.picks.length > 0) {
+      const target = state.partners.find((p) => p.id !== state.myTeamId);
+      try {
+        await api.post(`/drafts/${state.leagueId}/propose-pick-trade`, {
+          proposer_team_id: state.myTeamId,
+          receiver_team_id: target.id,
+          proposer_team_name: state.partners[0].name,
+          receiver_team_name: target.name,
+          proposer_assets: _toWire(state, state.myTeamId),
+          receiver_assets: _toWire(state, target.id),
+        });
+        toast.success("Pick trade proposed", { description: `Waiting for ${target.name} to accept` });
+        closeBuilder();
+        return true;
+      } catch (e) {
+        toast.error("Trade proposal failed", {
+          description: e?.response?.data?.detail || e?.message || "Unknown error",
+        });
+        return false;
+      }
+    }
+
     // Pull pick upgrades from the editor (window-bridge contract)
     const pickUpgrades = (typeof window !== "undefined" && window.__getPickUpgrades?.()) || [];
     const conditions = [];
@@ -341,6 +480,7 @@ export function TradeBuilderProvider({ children }) {
     collapsed,
     setCollapsed,
     openBuilder,
+    startEditPickTrade,
     closeBuilder,
     addPartner,
     removePartner,
@@ -354,7 +494,7 @@ export function TradeBuilderProvider({ children }) {
     setPickRecipient,
     setMessage,
     sendProposal,
-  }), [state, collapsed, openBuilder, closeBuilder, addPartner, removePartner,
+  }), [state, collapsed, openBuilder, startEditPickTrade, closeBuilder, addPartner, removePartner,
        addAsset, removeAsset, toggleRetain, updateRetention, setAssetRecipient,
        addPick, removePick, setPickRecipient, setMessage, sendProposal]);
 
