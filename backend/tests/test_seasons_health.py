@@ -31,7 +31,7 @@ def _pick_commish_league(s):
 def test_health_score_shape():
     s = _login(COMMISH_EMAIL, COMMISH_PASS)
     lid = _pick_commish_league(s)
-    r = requests.get(f"{BASE_URL}/api/leagues/{lid}/health-score")
+    r = s.get(f"{BASE_URL}/api/leagues/{lid}/health-score")
     assert r.status_code == 200
     body = r.json()
     assert "score" in body

@@ -180,13 +180,12 @@ def test_waiver_priority_owner_has_rank(owner_session):
     assert 1 <= body["my_rank"] <= body["total_teams"]
 
 
-def test_waiver_priority_outsider_has_no_rank(outsider_token, league_id):
+def test_waiver_priority_refused_for_outsider(outsider_token, league_id):
+    # Non-members are refused by the league membership guard (they used to get
+    # a 200 with no rank).
     r = httpx.get(f"{API}/leagues/{league_id}/waiver-priority",
                   headers=_auth(outsider_token), timeout=10)
-    assert r.status_code == 200, r.text
-    body = r.json()
-    assert body["my_team_id"] is None
-    assert body["my_rank"] is None
+    assert r.status_code == 403, r.text
 
 
 # ────────────────── (3) Anonymous claim counts ────────────────
@@ -228,11 +227,10 @@ def test_claim_counts_anonymous_for_other_member(admin_token, owner_session, out
     assert r_owner.json()["visible"] is True
     assert r_owner.json()["anonymous"] is False
 
-    # Outsider (not in league) — sees nothing
+    # Outsider (not in league) — refused by the membership guard
     r_out = httpx.get(f"{API}/teams/{team_id}/claim-counts",
                      headers=_auth(outsider_token), timeout=10)
-    assert r_out.status_code == 200, r_out.text
-    assert r_out.json()["visible"] is False
+    assert r_out.status_code == 403, r_out.text
 
     # Cleanup
     httpx.put(f"{API}/leagues/{lg}/transactions-config",

@@ -356,7 +356,7 @@ class TestNegative:
         r = admin_session.get(f"{API}/leagues/000000000000000000000000/transactions")
         assert r.status_code == 404
 
-    def test_pending_trades_unknown_league_empty(self, admin_session):
+    def test_pending_trades_unknown_league_is_not_found(self, admin_session):
+        # Members-only read: a league that does not exist is a 404, not an empty list.
         r = admin_session.get(f"{API}/leagues/000000000000000000000000/pending-trades")
-        assert r.status_code == 200
-        assert r.json()["count"] == 0
+        assert r.status_code == 404

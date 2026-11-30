@@ -3,6 +3,7 @@ import os
 import sys
 
 import pytest
+from tests.http_test_auth import test_admin_headers
 from httpx import AsyncClient
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -118,7 +119,7 @@ async def test_user_and_league_rating_endpoints():
         assert "tier" in body
 
         # League rating
-        r = await client.get("/api/leagues/69e46af167999bfb85c39628/rating")
+        r = await client.get("/api/leagues/69e46af167999bfb85c39628/rating", headers=test_admin_headers())
         assert r.status_code == 200
         body = r.json()
         assert body["teams_count"] >= 1

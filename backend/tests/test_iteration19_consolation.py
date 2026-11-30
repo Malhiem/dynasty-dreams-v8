@@ -7,6 +7,7 @@ Covers:
    assert the endpoints are wired, since simulate-week is gated to commissioner and the league has
    chriszarek as temp-commissioner in test_crown_flow.py).
 """
+from tests.http_test_auth import test_admin_headers
 import os
 import pytest
 import requests
@@ -138,9 +139,10 @@ class TestConsolationPrizeEndpoints:
         assert r.status_code == 200, r.text
         assert r.json()["consolation_prize"]["type"] == "custom"
 
-    def test_get_consolation_prize_unauthenticated_ok(self, ice_kings_league_id):
-        # GET is public (read)
-        r = requests.get(f"{API}/leagues/{ice_kings_league_id}/consolation-prize", timeout=15)
+    def test_get_consolation_prize_needs_login(self, ice_kings_league_id):
+        # A members-only read: anonymous callers are refused, a member (here the admin) can read it.
+        assert requests.get(f"{API}/leagues/{ice_kings_league_id}/consolation-prize", timeout=15).status_code == 401
+        r = requests.get(f"{API}/leagues/{ice_kings_league_id}/consolation-prize", timeout=15, headers=test_admin_headers())
         assert r.status_code == 200, r.text
         assert "consolation_prize" in r.json()
 

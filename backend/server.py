@@ -274,8 +274,11 @@ LEAGUE_PREMIUM_FEATURES = [
 # Create FastAPI app
 fastapi_app = FastAPI(title="Dynasty Dreams API", version="1.0.0")
 
-# Create API router
-api_router = APIRouter(prefix="/api")
+# Create API router. Every league/team/draft-scoped route is member-only by
+# default (routes/scope_guard.py); stricter per-route rules sit on top.
+from routes.scope_guard import make_scope_guard  # noqa: E402
+
+api_router = APIRouter(prefix="/api", dependencies=[Depends(make_scope_guard(lambda: db, lambda request: get_current_user(request)))])
 
 # Socket.IO Setup
 # SEC-001 fix — restrict CORS to the same FRONTEND_URL used by REST, and
