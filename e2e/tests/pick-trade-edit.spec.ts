@@ -46,6 +46,10 @@ test('T01 the awaited team edits a pick trade from the Trades screen and it goes
   await expect(receiver.page).toHaveURL(/\/team\?team=/);
   await expect(receiver.page.getByTestId('tb-send-proposal')).toBeVisible();
   await expect(receiver.page.locator('[data-testid^="tb-pick-"]').first()).toBeVisible();
+  // the sender picks how long the other team has to answer
+  const picker = receiver.page.getByTestId('trade-deadline-select');
+  await expect(picker.locator('option')).toHaveText(['30 minutes','1 hour','2 hours','4 hours','6 hours','12 hours','1 day','2 days','3 days','5 days','1 week','Indefinite']);
+  await picker.selectOption('2h');
   await receiver.page.getByTestId('tb-send-proposal').click();
 
   await expect.poll(async () => (await trade(p.trade_id))!.awaiting_team_id).toBe(l.teams[0].id);
@@ -53,12 +57,15 @@ test('T01 the awaited team edits a pick trade from the Trades screen and it goes
   expect(after.status).toBe('pending_acceptance');
   expect(after.last_edited_by_team_id).toBe(l.teams[1].id);
   expect(after.revision).toBe(1);
+  expect(after.response_deadline).toBe('2h');
+  expect(after.response_expires_at).toBeTruthy();
   await receiver.context.close();
 
   // the sender now sees it waiting on them
   const back = await signedIn(browser, a.manager);
   await back.page.goto('/transactions');
   await expect(back.page.getByTestId(`pick-trade-status-${p.trade_id}`)).toHaveText('Waiting on you');
+  await expect(back.page.getByTestId(`pick-trade-deadline-${p.trade_id}`)).toHaveText(/Expires in (1h 5\d|2h 0)m/);
   await back.page.getByTestId(`pick-trade-accept-${p.trade_id}`).click();
   await expect.poll(async () => (await trade(p.trade_id))!.status).toBe('pending_draft_review');
   await back.context.close();

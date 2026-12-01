@@ -259,6 +259,7 @@ def _enforce_trade_deadline(league: dict) -> None:
 # Iter 230 — Source of truth lives in `routes/notification_events.py`. We
 # re-export the trade-related constants here for backward-compat with the
 # existing call-sites.
+from services.trade_deadline import deadline_fields, expire_if_overdue, AWAITING_STATUSES, DEADLINE_LABELS
 from routes.notification_events import (
     EVT_TRADE_PROPOSED as NT_TRADE_PROPOSED,
     EVT_TRADE_ACCEPTED_MINE as NT_TRADE_ACCEPTED,
@@ -342,6 +343,7 @@ async def propose_in_draft_pick_trade(league_id: str, request: Request):
         "proposer_assets": proposer_assets,
         "receiver_assets": receiver_assets,
         "status": "pending_acceptance",
+        **deadline_fields(payload.get("response_deadline")),
         "awaiting_team_id": str(receiver_team["_id"]),
         "last_edited_by_team_id": str(proposer_team["_id"]),
         "review_expires_at": None,
@@ -375,6 +377,8 @@ async def propose_in_draft_pick_trade(league_id: str, request: Request):
         "status": "pending_acceptance",
         "awaiting_team_id": trade_doc["awaiting_team_id"],
         "review_expires_at": None,
+        "response_deadline": trade_doc["response_deadline"],
+        "response_expires_at": trade_doc["response_expires_at"],
         "post_review_action": trade_doc["post_review_action"],
     }
 
@@ -413,6 +417,7 @@ async def _load_awaiting_trade(db, user, league_id, trade_id):
         raise HTTPException(status_code=404, detail="In-draft pick trade not found")
     if trade.get("status") != "pending_acceptance":
         raise HTTPException(status_code=400, detail=f"Trade is not awaiting a response (status={trade.get('status')})")
+    await expire_if_overdue(db, trade)
     team = await db.teams.find_one({"_id": ObjectId(trade["awaiting_team_id"])})
     if not team or not _acts_for_team(user, team):
         raise HTTPException(status_code=403, detail="Only the team this trade is waiting on can respond")
@@ -530,6 +535,8 @@ async def edit_in_draft_pick_trade(league_id: str, trade_id: str, request: Reque
         {"_id": trade["_id"], "status": "pending_acceptance", "awaiting_team_id": editor_id},
         {"$set": {"proposer_assets": p_assets, "receiver_assets": r_assets,
                   "awaiting_team_id": other_id, "last_edited_by_team_id": editor_id,
+                  # the other team gets a fresh clock, set by the editor
+                  **deadline_fields(body.get("response_deadline") or trade.get("response_deadline")),
                   "votes": {"approve": 0, "veto": 0, "voters": [], "choices": {}}},
          "$inc": {"revision": 1}},
     )
@@ -821,6 +828,8 @@ async def list_pending_pick_trades(league_id: str, request: Request):
             "can_respond": await _can_respond(db, user, trade),
             "proposer_assets": trade.get("proposer_assets") or [],
             "receiver_assets": trade.get("receiver_assets") or [],
+            "response_deadline": trade.get("response_deadline") or "indefinite",
+            "response_expires_at": trade.get("response_expires_at"),
             "proposer_team_name": names["proposer_team_id"],
             "receiver_team_name": names["receiver_team_id"],
             "revision": trade.get("revision", 0),
@@ -902,11 +911,46 @@ async def _expire_pending_pick_trades(db) -> int:
     return resolved
 
 
+async def _expire_unanswered_trades(db) -> int:
+    """Background sweeper: trades still waiting for an answer after their
+    response deadline become `expired`, and the sender is told. Indefinite
+    trades (no `response_expires_at`) are never touched."""
+    now_iso = datetime.now(timezone.utc).isoformat()
+    rows = await db.trades.find({
+        "status": {"$in": list(AWAITING_STATUSES)},
+        "response_expires_at": {"$type": "string", "$lte": now_iso},
+    }).to_list(100)
+    done = 0
+    for trade in rows:
+        res = await db.trades.update_one(
+            {"_id": trade["_id"], "status": {"$in": list(AWAITING_STATUSES)}},
+            {"$set": {"status": "expired", "expired_at": now_iso, "expired_reason": "response_deadline"}},
+        )
+        if not res.modified_count:
+            continue
+        done += 1
+        league_id = str(trade.get("league_id") or "")
+        waited = DEADLINE_LABELS.get(trade.get("response_deadline"), "the deadline")
+        sender = trade.get("proposer_id") or trade.get("created_by")
+        try:
+            if sender:
+                await _create_notification(
+                    sender, NT_TRADE_PROPOSED, "Trade expired",
+                    f"Your trade was not answered within {waited} and has expired.",
+                    league_id, f"/transactions/trade/{trade['_id']}",
+                )
+            await _broadcast(f"league_{league_id}", "trade_expired", {"trade_id": str(trade["_id"])})
+        except Exception:
+            pass  # the trade is already expired; a missed notice is not worth failing the sweep
+    return done
+
+
 # ─── Trade Proposals (legacy 2-party) ────────────────────────────
 @router.post("/trades")
 async def create_trade_proposal(input: TradeProposalCreate, request: Request):
     db = _db()
     user = await _get_user(request)
+    deadline_fields(input.response_deadline)  # reject a bad deadline before any other work
 
     league = await db.leagues.find_one({"_id": ObjectId(input.league_id)})
     if not league:
@@ -1057,6 +1101,7 @@ async def create_trade_proposal(input: TradeProposalCreate, request: Request):
         # still see it under the same trades feed; the trade list endpoint
         # treats both statuses as "open" for display purposes.
         "status": "proposed",
+        **deadline_fields(input.response_deadline),
         "votes": {"approve": 0, "veto": 0, "voters": []},
         "submitted_at": datetime.now(timezone.utc).isoformat(),
         "processes_at": None,
@@ -1212,6 +1257,7 @@ async def respond_to_trade_proposal(trade_id: str, request: Request):
             status_code=400,
             detail=f"Trade is not in 'proposed' state (current: {trade.get('status')}); cannot respond.",
         )
+    await expire_if_overdue(db, trade)
 
     # Authorisation — only the target team's owner or a co-owner may respond.
     target_team_id = trade.get("target_team_id")
@@ -1378,6 +1424,7 @@ async def respond_to_trade_proposal(trade_id: str, request: Request):
             "pick_upgrades": [],
             "message": counter_message,
             "status": "proposed",
+            **deadline_fields(body.get("response_deadline") or trade.get("response_deadline")),
             "votes": {"approve": 0, "veto": 0, "voters": []},
             "submitted_at": now_iso,
             "processes_at": None,
@@ -2005,6 +2052,7 @@ async def accept_trade(trade_id: str, request: Request):
         raise HTTPException(status_code=403, detail="Only the target team can accept")
     if trade["status"] not in {"proposed", "pending"}:
         raise HTTPException(status_code=400, detail=f"Trade is not pending (status={trade['status']})")
+    await expire_if_overdue(db, trade)
 
     # Iter 231h — Legacy `/accept` endpoint also handles `proposed`
     # trades for back-compat. The newer `/respond` endpoint splits
@@ -2150,6 +2198,7 @@ async def create_multi_party_trade(input: MultiPartyTradeProposalCreate, request
     """
     db = _db()
     user = await _get_user(request)
+    deadline_fields(input.response_deadline)
 
     league = await db.leagues.find_one({"_id": ObjectId(input.league_id)})
     if not league:
@@ -2240,6 +2289,7 @@ async def create_multi_party_trade(input: MultiPartyTradeProposalCreate, request
         # `pending` once that target accepts. Full N-party accept gating
         # is a follow-up (each party needs to accept before review).
         "status": "proposed",
+        **deadline_fields(input.response_deadline),
         "votes": {"approve": 0, "veto": 0, "voters": []},
         "submitted_at": datetime.now(timezone.utc).isoformat(),
         "processes_at": None,
@@ -2293,6 +2343,7 @@ async def party_respond_to_trade(trade_id: str, input: TradePartyResponse, reque
         raise HTTPException(status_code=400, detail="This trade does not support party-respond. Use /accept or /reject.")
     if trade.get("status") not in ("proposed", "pending"):
         raise HTTPException(status_code=400, detail=f"Trade status is {trade.get('status')}")
+    await expire_if_overdue(db, trade)
 
     party_idx = next((i for i, p in enumerate(parties) if p.get("owner_id") == user["_id"]), None)
     if party_idx is None:

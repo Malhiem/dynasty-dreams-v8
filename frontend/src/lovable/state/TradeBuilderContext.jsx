@@ -26,6 +26,8 @@ const initialState = {
   assets: [],            // [{player, retainSalary, retainedPercentage, toTeamId}]
   picks: [],             // [{pick, toTeamId}]
   message: "",
+  // how long the other team has to answer: a key from lib/tradeDeadline.js
+  responseDeadline: "indefinite",
   // true while the draft room is open: a 2-team trade with a pick goes through
   // the in-draft pick-trade flow (receiver must accept) instead of /trades.
   inDraft: false,
@@ -126,6 +128,7 @@ export function TradeBuilderProvider({ children }) {
       ...initialState,
       open: true,
       inDraft: true,
+      responseDeadline: trade.response_deadline || "indefinite",
       leagueId,
       myTeamId: myTeam.id,
       partners: [
@@ -287,6 +290,10 @@ export function TradeBuilderProvider({ children }) {
     setState((prev) => ({ ...prev, message }));
   }, []);
 
+  const setResponseDeadline = useCallback((responseDeadline) => {
+    setState((prev) => ({ ...prev, responseDeadline }));
+  }, []);
+
   // Submit the trade. Multi-party uses /api/trades/multi; 2-party uses legacy /api/trades.
   const sendProposal = useCallback(async () => {
     if (!state.leagueId || !state.myTeamId) {
@@ -310,6 +317,7 @@ export function TradeBuilderProvider({ children }) {
         await api.post(`/drafts/${state.leagueId}/pick-trade/${tradeId}/edit`, {
           proposer_assets: _toWire(state, proposerTeamId),
           receiver_assets: _toWire(state, receiverTeamId),
+          response_deadline: state.responseDeadline,
         });
         const other = state.partners.find((p) => p.id !== state.myTeamId);
         toast.success("Trade updated", { description: `Sent back to ${other?.name || "the other team"} to accept` });
@@ -335,6 +343,7 @@ export function TradeBuilderProvider({ children }) {
           receiver_team_name: target.name,
           proposer_assets: _toWire(state, state.myTeamId),
           receiver_assets: _toWire(state, target.id),
+          response_deadline: state.responseDeadline,
         });
         toast.success("Pick trade proposed", { description: `Waiting for ${target.name} to accept` });
         closeBuilder();
@@ -408,6 +417,7 @@ export function TradeBuilderProvider({ children }) {
           conditions,
           pick_upgrades: pickUpgrades,
           message: state.message || undefined,
+          response_deadline: state.responseDeadline,
         });
         toast.success(`${state.partners.length}-team trade proposed`, {
           description: `Awaiting ${state.partners.length - 1} acceptance(s)`,
@@ -461,6 +471,7 @@ export function TradeBuilderProvider({ children }) {
           conditions,
           pick_upgrades: pickUpgrades,
           message: state.message || `Proposal to ${target.name}`,
+          response_deadline: state.responseDeadline,
         });
         const label = pickUpgrades.length > 0 ? "Conditional trade proposed" : "Trade proposed";
         toast.success(label, { description: `Sent to ${target.name}` });
@@ -493,10 +504,11 @@ export function TradeBuilderProvider({ children }) {
     removePick,
     setPickRecipient,
     setMessage,
+    setResponseDeadline,
     sendProposal,
   }), [state, collapsed, openBuilder, startEditPickTrade, closeBuilder, addPartner, removePartner,
        addAsset, removeAsset, toggleRetain, updateRetention, setAssetRecipient,
-       addPick, removePick, setPickRecipient, setMessage, sendProposal]);
+       addPick, removePick, setPickRecipient, setMessage, setResponseDeadline, sendProposal]);
 
   return (
     <TradeBuilderContext.Provider value={value}>

@@ -2,6 +2,7 @@
 // Iter 232L (refactor) — TradeCard extracted from Transactions.tsx.
 // Renders a pending/accepted/processed trade with the FPts↔Categories
 // column set driven by `viewMode`. Voting controls only render on pending.
+import { deadlineText } from "@/lovable/lib/tradeDeadline";
 import { useLeagueCapEnabled } from "@/hooks/use-league-cap-enabled";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -167,6 +168,9 @@ export function TradeCard({ trade, viewMode }) {
         </div>
         <div className="flex items-center gap-4 text-xs text-muted-foreground mt-1">
           <span>Submitted: {trade.submittedAt}</span>
+          {trade.responseExpiresAt && (
+            <span data-testid={`trade-deadline-${trade.id}`}>{deadlineText(trade.responseExpiresAt)}</span>
+          )}
           <span>Processes: {trade.processesAt}</span>
           <span>
             Votes: {trade.votes.approve} approve / {trade.votes.veto} veto of {trade.votes.total}

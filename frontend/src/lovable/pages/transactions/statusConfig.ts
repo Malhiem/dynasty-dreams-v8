@@ -16,6 +16,7 @@ export const statusConfig: Record<string, { label: string; icon: any; variant: "
   rejected: { label: "Rejected", icon: XCircle, variant: "destructive", className: "" },
   // Iter 232M — recipient countered the proposal; a new `proposed` trade
   // exists going the other way (see `countered_by_trade_id`).
+  expired: { label: "Expired", icon: MinusCircle, variant: "outline", className: "border-muted-foreground/50 text-muted-foreground" },
   countered: { label: "Countered", icon: Reply, variant: "outline", className: "border-sky-500/50 text-sky-400" },
 };
 

@@ -73,6 +73,7 @@ class MultiPartyTradeProposalCreate(BaseModel):
     league_id: str
     parties: list[TradePartyInput] = Field(min_length=2)
     message: Optional[str] = None
+    response_deadline: Optional[str] = None
     conditions: list["TradeCondition"] = Field(default_factory=list)
     pick_upgrades: list["TradePickUpgrade"] = Field(default_factory=list)
 
@@ -147,6 +148,7 @@ class TradeProposalCreate(BaseModel):
     assets_offered: list[TradeAsset]
     assets_requested: list[TradeAsset]
     message: Optional[str] = None
+    response_deadline: Optional[str] = None
     conditions: list[TradeCondition] = Field(default_factory=list)
     pick_upgrades: list[TradePickUpgrade] = Field(default_factory=list)
 

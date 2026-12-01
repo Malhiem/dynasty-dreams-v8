@@ -1160,10 +1160,11 @@ async def startup():
     # trades every 30 seconds. Lightweight (only touches `pending_draft_review`
     # rows with elapsed `review_expires_at`).
     async def _pick_trade_sweeper():
-        from routes.trades import _expire_pending_pick_trades
+        from routes.trades import _expire_pending_pick_trades, _expire_unanswered_trades
         while True:
             try:
                 await _expire_pending_pick_trades(db)
+                await _expire_unanswered_trades(db)
             except Exception as e:
                 logger.error(f"pick-trade sweeper error: {e}")
             await asyncio.sleep(30)

@@ -15,6 +15,7 @@
  *   POST /api/trades/{id}/respond          – { action: "accept" | "reject", reason? }
  *   POST /api/trades/{id}/cancel           – proposer cancels
  */
+import { deadlineText } from "@/lovable/lib/tradeDeadline";
 import { useLeagueCapEnabled } from "@/hooks/use-league-cap-enabled";
 import { useEffect, useState } from "react";
 import { useParams, useNavigate, Link } from "react-router-dom";
@@ -199,9 +200,9 @@ export default function TradeDetail() {
   // Banner — surfaces the state in the user's terms.
   const banner =
     canRespond
-      ? { tone: "border-amber-500/40 bg-amber-500/10 text-amber-200", text: "Pending Response — review the offer below and Accept or Reject." }
+      ? { tone: "border-amber-500/40 bg-amber-500/10 text-amber-200", text: `Pending Response — review the offer below and Accept or Reject. ${trade.response_expires_at ? deadlineText(trade.response_expires_at) + "." : ""}` }
       : isProposer && status === "proposed"
-      ? { tone: "border-cyan-500/40 bg-cyan-500/10 text-cyan-200", text: `Pending Response from ${trade.target_team_name}.` }
+      ? { tone: "border-cyan-500/40 bg-cyan-500/10 text-cyan-200", text: `Pending Response from ${trade.target_team_name}. ${trade.response_expires_at ? deadlineText(trade.response_expires_at) + "." : ""}` }
       : status === "pending"
       ? { tone: "border-cyan-500/40 bg-cyan-500/10 text-cyan-200", text: `Pending Review — accepted by ${trade.target_team_name}, now in the league review window.` }
       : null;

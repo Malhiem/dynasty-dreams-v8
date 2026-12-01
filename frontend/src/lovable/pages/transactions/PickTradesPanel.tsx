@@ -11,6 +11,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useTradeBuilder } from "@/lovable/state/TradeBuilderContext";
+import { deadlineText } from "@/lovable/lib/tradeDeadline";
 
 const assetLabel = (a) =>
   a.type === "pick"
@@ -90,6 +91,9 @@ export function PickTradesPanel({ leagueId, myTeam, leagueTeams, reloadKey = 0 }
                 <Badge variant={awaitingMe ? "default" : "secondary"} data-testid={`pick-trade-status-${t.trade_id}`}>
                   {waitingLabel}
                 </Badge>
+                <span className="text-[11px] text-muted-foreground" data-testid={`pick-trade-deadline-${t.trade_id}`}>
+                  {deadlineText(t.response_expires_at)}
+                </span>
                 {t.revision > 0 && <span className="text-[11px] text-muted-foreground">edited {t.revision}×</span>}
                 <span className="text-[11px] text-muted-foreground ml-auto">
                   {iAmSender ? "You sent this" : "Sent to you"}
