@@ -8,7 +8,7 @@ import { useEligiblePlayers } from '../hooks/useEligiblePlayers';
 import { useDraftSocket } from '../hooks/useSocket';
 import { useAuth } from '../contexts/AuthContext';
 
-export default function DraftRoomScreen({ route }) {
+export default function DraftRoomScreen({ route, navigation }) {
   const draftId = route?.params?.draftId;
   const { user } = useAuth();
   const [draft, setDraft] = useState(null);
@@ -68,6 +68,11 @@ export default function DraftRoomScreen({ route }) {
           <View style={s.statusRow}>
             <View style={[s.statusDot, { backgroundColor: connected ? '#34C759' : '#FF3B30' }]} />
             <Text style={s.statusText}>{draft?.status || 'loading'} · {picks.length} picks</Text>
+            {draft?.league_id && draft?.status !== 'completed' && draft?.pick_trading_enabled ? (
+              <TouchableOpacity testID="draft-room-trade" style={s.tradeBtn} onPress={() => navigation.navigate('TradeMaker', { mode: 'new', leagueId: draft.league_id, inDraft: true })}>
+                <Text style={s.tradeBtnText}>🤝 Trade</Text>
+              </TouchableOpacity>
+            ) : null}
           </View>
         </View>
 
@@ -116,6 +121,8 @@ export default function DraftRoomScreen({ route }) {
 }
 
 const s = StyleSheet.create({
+  tradeBtn: { marginLeft: 12, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8, borderWidth: 1, borderColor: '#00D2FF' },
+  tradeBtnText: { color: '#00D2FF', fontSize: 12, fontWeight: '700' },
   container: { flex: 1, backgroundColor: '#0A0A0A' },
   header: { padding: 20 },
   title: { fontSize: 22, fontWeight: '800', color: '#fff' },

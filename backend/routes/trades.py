@@ -1845,6 +1845,8 @@ async def get_trades(
         query["$or"] = [
             {"proposer_id": user["_id"]},
             {"target_owner_id": user["_id"]},
+            # a team in the middle of a multi-team trade is neither of the two above
+            {"parties.owner_id": user["_id"]},
         ]
 
     trades = await db.trades.find(query).sort("submitted_at", -1).to_list(200)

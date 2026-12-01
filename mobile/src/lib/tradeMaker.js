@@ -1,87 +1,257 @@
-// Trade maker logic shared by the mobile Trade Maker screen. Payloads match
-// what the web trade maker sends (TradeProposalModal / TradeBuilderContext).
+// Trade builder logic for the mobile Trade Maker. It follows the web builder
+// (frontend/src/lovable/state/TradeBuilderContext.jsx and PickUpgradeEditor.tsx):
+// every asset has an owner team and a receiving team; one other team is a normal
+// trade, two or more is a multi-team trade; picks can belong to either side;
+// pick conditions ride along as `pick_upgrades`.
 
-// Normalise roster and pick rows from the API into {id, name, position, team}
-// and {id, year, round, from}. Same fallbacks the web modal uses.
-export function playerRows(players) {
+// ── Rows from the API ───────────────────────────────────────────────────────
+export function playerRows(players, ownerTeamId, ownerTeamName) {
   return (players || [])
     .map((p) => ({
+      kind: 'player',
       id: String(p.player_id || p._id || p.id || ''),
       name: p.name,
       position: p.position || '—',
       team: p.team || p.nhl_team || '',
+      ownerTeamId, ownerTeamName,
     }))
     .filter((p) => p.id);
 }
 
-export function pickRows(data) {
+export function pickRows(data, ownerTeamId, ownerTeamName) {
   const raw = Array.isArray(data) ? data : (data?.picks || data?.items || []);
   return raw
     .map((p) => ({
+      kind: 'pick',
       id: String(p._id || p.pick_id || p.id || ''),
       year: p.year || p.pick_year,
       round: p.round || p.pick_round,
       from: p.original_team_name || p.from_team_name || null,
+      ownerTeamId, ownerTeamName,
     }))
     .filter((p) => p.id);
 }
 
 export const pickLabel = (p) => `${p.year || ''} round ${p.round || '?'} pick${p.from ? ` (${p.from})` : ''}`.trim();
+export const itemLabel = (a) => (a.kind === 'pick' ? pickLabel(a) : (a.name || 'Player'));
+export const itemKey = (a) => `${a.kind}:${a.id}`;
 
-export function toggleId(list, id) {
-  return list.includes(id) ? list.filter((x) => x !== id) : [...list, id];
+// ── Selection ───────────────────────────────────────────────────────────────
+// Where an asset goes by default: in a normal trade, to the other team; in a
+// multi-team trade, to the first other team (the user can change it).
+export function defaultRecipient(item, partnerIds) {
+  return partnerIds.find((id) => id !== item.ownerTeamId) || null;
 }
 
-// A new proposal or a counter: the other team's players, and my players and picks.
-export function proposalAssets({ theirPlayerIds = [], myPlayerIds = [], myPickIds = [] }) {
-  return {
-    assets_requested: theirPlayerIds.map((id) => ({ asset_type: 'player', player_id: id })),
-    assets_offered: [
-      ...myPlayerIds.map((id) => ({ asset_type: 'player', player_id: id })),
-      ...myPickIds.map((id) => ({ asset_type: 'pick', pick_id: id })),
-    ],
-  };
+export function toggleItem(items, item, partnerIds) {
+  const key = itemKey(item);
+  return items.some((i) => itemKey(i) === key)
+    ? items.filter((i) => itemKey(i) !== key)
+    : [...items, { ...item, toTeamId: defaultRecipient(item, partnerIds) }];
 }
 
-export function buildProposal({ leagueId, targetTeamId, message, responseDeadline, ...sel }) {
+export function setRecipient(items, key, toTeamId) {
+  return items.map((i) => (itemKey(i) === key ? { ...i, toTeamId } : i));
+}
+
+// Removing a team from the trade removes what it owns and what was going to it.
+export function dropTeam(items, teamId) {
+  return items.filter((i) => i.ownerTeamId !== teamId && i.toTeamId !== teamId);
+}
+
+// After the team list changes, keep every asset pointed at a team that is still in the trade.
+export function retarget(items, partnerIds) {
+  return items.map((i) => (partnerIds.includes(i.toTeamId) && i.toTeamId !== i.ownerTeamId
+    ? i : { ...i, toTeamId: defaultRecipient(i, partnerIds) }));
+}
+
+export const canSend = (items) => items.length > 0;
+
+// ── Wire shapes ─────────────────────────────────────────────────────────────
+const playerAsset = (a) => ({
+  asset_type: 'player', player_id: String(a.id), player_name: a.name, position: a.position,
+  nhl_team: a.team, salary_retained_pct: 0,
+});
+const pickAsset = (a) => ({
+  asset_type: 'pick', pick_id: a.id || undefined,
+  pick_year: Number(a.year) || undefined, pick_round: a.round ? String(a.round) : undefined,
+});
+const asset = (a) => (a.kind === 'pick' ? pickAsset(a) : playerAsset(a));
+const stamp = (message, responseDeadline) => ({
+  message: (message || '').trim() || undefined,
+  response_deadline: responseDeadline || 'indefinite',
+});
+
+// A normal trade: what I own is offered, what they own is requested.
+export function buildTrade({ leagueId, myTeamId, targetTeamId, items, message, responseDeadline, pickUpgrades = [] }) {
   return {
     league_id: leagueId,
     target_team_id: targetTeamId,
-    ...proposalAssets(sel),
-    message: (message || '').trim() || undefined,
-    response_deadline: responseDeadline || 'indefinite',
+    assets_offered: items.filter((i) => i.ownerTeamId === myTeamId).map(asset),
+    assets_requested: items.filter((i) => i.ownerTeamId !== myTeamId).map(asset),
+    conditions: [],
+    pick_upgrades: pickUpgrades,
+    ...stamp(message, responseDeadline),
   };
 }
 
-export function buildCounter({ message, responseDeadline, ...sel }) {
+export function buildCounter({ myTeamId, items, message, responseDeadline }) {
   return {
     action: 'counter',
-    ...proposalAssets(sel),
-    message: (message || '').trim() || undefined,
-    response_deadline: responseDeadline || 'indefinite',
+    assets_offered: items.filter((i) => i.ownerTeamId === myTeamId).map(asset),
+    assets_requested: items.filter((i) => i.ownerTeamId !== myTeamId).map(asset),
+    ...stamp(message, responseDeadline),
   };
 }
 
-// Wire shape of one in-draft pick-trade asset.
+// Three or more teams: each team lists what it sends (with a destination) and receives.
+export function buildMultiTrade({ leagueId, partnerIds, items, message, responseDeadline, pickUpgrades = [] }) {
+  const parties = partnerIds.map((teamId) => {
+    const sends = [];
+    const receives = [];
+    for (const i of items) {
+      if (i.ownerTeamId === teamId) sends.push({ ...asset(i), to_team_id: i.toTeamId });
+      if (i.toTeamId === teamId) {
+        receives.push(i.kind === 'pick' ? pickAsset(i) : { asset_type: 'player', player_id: String(i.id) });
+      }
+    }
+    return { team_id: teamId, sends, receives };
+  });
+  return { league_id: leagueId, parties, conditions: [], pick_upgrades: pickUpgrades, ...stamp(message, responseDeadline) };
+}
+
+// Wire shape of one side of an in-draft pick trade.
 const wire = (a) => (a.kind === 'pick'
-  ? { type: 'pick', pick_id: a.id, year: Number(a.year) || undefined, round: a.round ? Number(a.round) : undefined }
-  : { type: 'player', player_id: a.id, player_name: a.name, position: a.position });
+  ? { type: 'pick', pick_id: a.id, year: Number(a.year) || undefined, round: a.round ? Number(a.round) : undefined,
+      original_team_name: a.from || undefined }
+  : { type: 'player', player_id: String(a.id), player_name: a.name, position: a.position });
 
-// Editing a pick trade: `selected` is [{kind, id, ownerTeamId, ...}] across both
-// teams; each side of the trade is whatever its team owns.
-export function buildPickTradeEdit({ selected, proposerTeamId, receiverTeamId, responseDeadline }) {
+// Draft room: a two-team trade that includes a pick goes through the in-draft
+// flow where the receiver must accept.
+export function buildPickTrade({ myTeam, targetTeam, items, responseDeadline }) {
   return {
-    proposer_assets: selected.filter((a) => a.ownerTeamId === proposerTeamId).map(wire),
-    receiver_assets: selected.filter((a) => a.ownerTeamId === receiverTeamId).map(wire),
+    proposer_team_id: myTeam.id,
+    receiver_team_id: targetTeam.id,
+    proposer_team_name: myTeam.name,
+    receiver_team_name: targetTeam.name,
+    proposer_assets: items.filter((i) => i.ownerTeamId === myTeam.id).map(wire),
+    receiver_assets: items.filter((i) => i.ownerTeamId === targetTeam.id).map(wire),
     response_deadline: responseDeadline || 'indefinite',
   };
 }
 
-// Rebuild the selection from a trade's wire assets so Edit opens prefilled.
-export function selectionFromWire(assets, ownerTeamId) {
-  return (assets || []).map((a) => (a.type === 'pick'
-    ? { kind: 'pick', id: String(a.pick_id || `${a.year}-${a.round}-${ownerTeamId}`), year: a.year, round: a.round, ownerTeamId }
-    : { kind: 'player', id: String(a.player_id), name: a.player_name, position: a.position, ownerTeamId }));
+// Editing a pick trade: each side is whatever its team owns.
+export function buildPickTradeEdit({ items, proposerTeamId, receiverTeamId, responseDeadline }) {
+  return {
+    proposer_assets: items.filter((a) => a.ownerTeamId === proposerTeamId).map(wire),
+    receiver_assets: items.filter((a) => a.ownerTeamId === receiverTeamId).map(wire),
+    response_deadline: responseDeadline || 'indefinite',
+  };
 }
 
-export const canSend = ({ offered = 0, requested = 0 }) => offered + requested > 0;
+// Rebuild items from a pick trade's wire assets so Edit opens prefilled.
+export function itemsFromWire(assets, ownerTeamId, toTeamId) {
+  return (assets || []).map((a) => (a.type === 'pick'
+    ? { kind: 'pick', id: String(a.pick_id || `${a.year}-${a.round}-${ownerTeamId}`), year: a.year, round: a.round,
+        from: a.original_team_name || null, ownerTeamId, toTeamId }
+    : { kind: 'player', id: String(a.player_id), name: a.player_name, position: a.position, ownerTeamId, toTeamId }));
+}
+
+// Which route a finished trade takes, same rules as the web builder.
+export function tradeRoute({ mode, inDraft, partnerCount, items }) {
+  if (mode === 'editPick') return 'editPick';
+  if (mode === 'counter') return 'counter';
+  if (inDraft && partnerCount === 2 && items.some((i) => i.kind === 'pick')) return 'pickTrade';
+  return partnerCount > 2 ? 'multi' : 'trade';
+}
+
+// ── Pick conditions (pick upgrades) ─────────────────────────────────────────
+export const PLAYER_METRICS = [
+  { value: 'fantasy_points', label: 'Fantasy points (season)', bool: false, defaultThreshold: 200 },
+  { value: 'live_fantasy_points', label: 'Fantasy points (live)', bool: false, defaultThreshold: 200 },
+  { value: 'nhl_points', label: 'NHL points (G+A)', bool: false, defaultThreshold: 60 },
+  { value: 'nhl_goals', label: 'NHL goals', bool: false, defaultThreshold: 30 },
+  { value: 'nhl_assists', label: 'NHL assists', bool: false, defaultThreshold: 40 },
+  { value: 'nhl_wins', label: 'NHL wins (goalie)', bool: false, defaultThreshold: 30 },
+  { value: 'games_played', label: 'Games played', bool: false, defaultThreshold: 60 },
+];
+export const TEAM_METRICS = [
+  { value: 'won_championship', label: 'wins the championship', bool: true, defaultThreshold: 1 },
+  { value: 'won_conference', label: 'wins their conference', bool: true, defaultThreshold: 1 },
+  { value: 'won_division', label: 'wins their division', bool: true, defaultThreshold: 1 },
+  { value: 'made_playoffs', label: 'makes the playoffs', bool: true, defaultThreshold: 1 },
+  { value: 'won_consolation', label: 'wins the consolation bracket', bool: true, defaultThreshold: 1 },
+  { value: 'won_draft_lottery', label: 'wins the draft lottery', bool: true, defaultThreshold: 1 },
+  { value: 'team_wins', label: 'team wins', bool: false, defaultThreshold: 8 },
+  { value: 'team_losses', label: 'team losses', bool: false, defaultThreshold: 8 },
+  { value: 'team_rank', label: 'team rank (lower = better)', bool: false, defaultThreshold: 6 },
+  { value: 'team_points_for', label: 'team fantasy points-for', bool: false, defaultThreshold: 1500 },
+];
+export const PICK_METRICS = [{ value: 'pick_slot', label: 'pick lands in top-N slots', bool: false, defaultThreshold: 3 }];
+export const UPGRADE_DIRECTIONS = [
+  { value: 'upgrade', label: 'Upgrade the pick' },
+  { value: 'downgrade', label: 'Downgrade the pick' },
+  { value: 'add', label: 'Add a pick' },
+  { value: 'remove', label: 'Remove a pick' },
+];
+
+export const metricsFor = (subjectType) => (subjectType === 'team' ? TEAM_METRICS : subjectType === 'pick' ? PICK_METRICS : PLAYER_METRICS);
+export const metricMeta = (metric, subjectType) => metricsFor(subjectType).find((o) => o.value === metric) || metricsFor(subjectType)[0];
+
+let rowSeq = 0;
+// A new blank condition, with the same defaults as the web editor.
+export function newUpgradeRow(direction, { myTeamId, firstPickId }) {
+  const dir = UPGRADE_DIRECTIONS.some((d) => d.value === direction) ? direction : 'upgrade';
+  return {
+    id: `pu_${++rowSeq}`,
+    direction: dir,
+    action: dir === 'upgrade' || dir === 'downgrade' ? 'rewrite' : dir,
+    subject_type: 'team', team_id: myTeamId || '', player_id: '',
+    metric: 'won_championship', operator: 'eq', threshold: 1,
+    pick_id: firstPickId || '',
+    new_round: dir === 'upgrade' ? 1 : null, new_year: null,
+    from_team_id: myTeamId || '', to_team_id: '',
+  };
+}
+
+// Switching what the condition is about resets the metric to a sensible one.
+export function changeSubject(row, subjectType) {
+  const meta = metricsFor(subjectType)[0];
+  return { ...row, subject_type: subjectType, metric: meta.value, threshold: meta.defaultThreshold, operator: meta.bool ? 'eq' : 'gte' };
+}
+export function changeMetric(row, metric) {
+  const meta = metricMeta(metric, row.subject_type);
+  return { ...row, metric, threshold: meta.defaultThreshold, operator: meta.bool ? 'eq' : row.operator === 'eq' ? 'gte' : row.operator };
+}
+
+// Rows that are complete enough to send, in the wire shape the server reads.
+export function upgradesOut(rows) {
+  return rows
+    .filter((r) => {
+      if (!r.pick_id) return false;
+      if (r.action === 'rewrite' && !r.new_round) return false;
+      if ((r.action === 'add' || r.action === 'remove') && !r.to_team_id) return false;
+      return r.subject_type === 'team' ? !!r.team_id : r.subject_type === 'pick' ? !!r.pick_id : !!r.player_id;
+    })
+    .map((r) => {
+      const condition = {
+        subject_type: r.subject_type, subject: 'offered', operator: r.operator || 'gte',
+        metric: r.metric, threshold: Number(r.threshold ?? 1),
+      };
+      if (r.subject_type === 'team') condition.team_id = r.team_id;
+      else if (r.subject_type === 'pick') condition.pick_id = r.pick_id;
+      else condition.player_id = r.player_id;
+      const out = { pick_id: r.pick_id, action: r.action || 'rewrite', condition };
+      if (r.action === 'rewrite') {
+        out.new_round = Number(r.new_round);
+        out.new_year = r.new_year ? Number(r.new_year) : null;
+      } else {
+        out.from_team_id = r.from_team_id || null;
+        out.to_team_id = r.to_team_id || null;
+      }
+      return out;
+    });
+}
+
+// A condition row that cannot be sent yet, so the user is told instead of it silently dropping.
+export const incompleteUpgrades = (rows) => rows.length - upgradesOut(rows).length;

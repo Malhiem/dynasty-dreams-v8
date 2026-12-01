@@ -18,27 +18,29 @@ export default function TradesScreen({ navigation }) {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   const [busy, setBusy] = useState(null);
-  const [teams, setTeams] = useState([]);
-  const [choosing, setChoosing] = useState(false);
 
   const fetchData = useCallback(async () => {
     if (!leagueId) { setLoading(false); return; }
     setLoadError(null);
     try {
-      const [regular, picks, teamList] = await Promise.all([
+      const [regular, picks] = await Promise.all([
         api.get('/trades', { params: { league_id: leagueId, status: 'proposed', my_trades: true } }),
         api.get(`/drafts/${leagueId}/pick-trades/pending`).catch(() => ({ data: { pending: [] } })),
-        api.get(`/teams?league_id=${leagueId}`),
       ]);
-      setTeams(teamList.data || []);
-      const regularRows = (regular.data || []).map((t) => ({
-        key: `t:${t.id || t._id}`, kind: 'regular', id: t.id || t._id,
-        from: t.proposer_team_name, to: t.target_team_name,
+      const regularRows = (regular.data || []).map((t) => {
+        const parties = t.parties || [];
+        const myParty = parties.find((p) => p.owner_id === me);
+        const multi = parties.length > 2;
+        return {
+        multi, parties,
+        key: `t:${t.id || t._id}`, kind: multi ? 'multi' : 'regular', id: t.id || t._id,
+        from: t.proposer_team_name, to: multi ? `${parties.length - 1} other teams` : t.target_team_name,
         gives: sideText(t.assets_offered), gets: sideText(t.assets_requested),
-        canRespond: t.target_owner_id === me, expiresAt: t.response_expires_at,
-        deadline: t.response_deadline, message: t.message,
+        canRespond: multi ? !!myParty && t.proposer_id !== me && !myParty.accepted : t.target_owner_id === me,
+        expiresAt: t.response_expires_at, deadline: t.response_deadline, message: t.message,
         proposerTeamId: t.proposer_team_id, targetTeamId: t.target_team_id,
-      }));
+        };
+      });
       const pickRows = (picks.data?.pending || [])
         .filter((t) => t.involves_me && t.status === 'pending_acceptance')
         .map((t) => ({
@@ -48,6 +50,7 @@ export default function TradesScreen({ navigation }) {
           canRespond: !!t.can_respond, expiresAt: t.response_expires_at,
           deadline: t.response_deadline, revision: t.revision,
           proposerTeamId: t.proposer_team_id, targetTeamId: t.receiver_team_id,
+          myTeamId: t.awaiting_team_id && t.can_respond ? t.awaiting_team_id : null,
           raw: { id: t.trade_id, proposer_team_id: t.proposer_team_id, receiver_team_id: t.receiver_team_id,
             proposer_assets: t.proposer_assets, receiver_assets: t.receiver_assets, deadline: t.response_deadline },
         }));
@@ -60,25 +63,21 @@ export default function TradesScreen({ navigation }) {
 
   useFocusEffect(useCallback(() => { fetchData(); }, [fetchData]));
 
-  const myTeam = teams.find((t) => t.owner_id === me);
-  const otherTeams = teams.filter((t) => t.id !== myTeam?.id);
-
-  const openMaker = (params) => navigation.navigate('TradeMaker', { leagueId, myTeam, ...params });
-  const counter = (row) => {
-    const other = teams.find((t) => t.id === row.proposerTeamId);
-    if (other) openMaker({ mode: 'counter', targetTeam: other, trade: { id: row.id, deadline: row.deadline } });
-  };
-  const edit = (row) => {
-    const otherId = row.proposerTeamId === myTeam?.id ? row.targetTeamId : row.proposerTeamId;
-    const other = teams.find((t) => t.id === otherId);
-    if (other) openMaker({ mode: 'editPick', targetTeam: other, trade: row.raw });
-  };
+  const openMaker = (params) => navigation.navigate('TradeMaker', { leagueId, ...params });
+  const counter = (row) => openMaker({ mode: 'counter', targetTeamId: row.proposerTeamId, trade: { id: row.id, deadline: row.deadline } });
+  const edit = (row) => openMaker({
+    mode: 'editPick',
+    targetTeamId: row.proposerTeamId === row.myTeamId ? row.targetTeamId : row.proposerTeamId,
+    trade: row.raw,
+  });
 
   const respond = async (row, accept) => {
     setBusy(row.key);
     try {
       if (row.kind === 'pick') {
         await api.post(`/drafts/${leagueId}/pick-trade/${row.id}/${accept ? 'accept' : 'decline'}`);
+      } else if (row.kind === 'multi') {
+        await api.post(`/trades/${row.id}/party-respond`, { action: accept ? 'accept' : 'reject' });
       } else {
         await api.post(`/trades/${row.id}/respond`, { action: accept ? 'accept' : 'reject' });
       }
@@ -98,17 +97,9 @@ export default function TradesScreen({ navigation }) {
         data={rows}
         keyExtractor={(r) => r.key}
         ListHeaderComponent={<View style={s.header}><Text style={s.title}>TRADES</Text><Text style={s.subtitle}>{rows.length} waiting on a response</Text>
-          {myTeam ? (
-            <TouchableOpacity testID="propose-trade" style={s.propose} onPress={() => setChoosing(!choosing)}>
-              <Text style={s.proposeText}>{choosing ? 'Choose a team to trade with' : '＋ Propose a trade'}</Text>
-            </TouchableOpacity>
-          ) : null}
-          {choosing ? otherTeams.map((t) => (
-            <TouchableOpacity key={t.id} testID={`trade-with-${t.id}`} style={s.teamRow}
-              onPress={() => { setChoosing(false); openMaker({ mode: 'new', targetTeam: t }); }}>
-              <Text style={s.teamName}>{t.name}</Text>
-            </TouchableOpacity>
-          )) : null}
+          <TouchableOpacity testID="propose-trade" style={s.propose} onPress={() => openMaker({ mode: 'new' })}>
+            <Text style={s.proposeText}>＋ Propose a trade</Text>
+          </TouchableOpacity>
         </View>}
         renderItem={({ item }) => (
           <View style={s.card} testID={`trade-${item.key}`}>
@@ -126,7 +117,7 @@ export default function TradesScreen({ navigation }) {
                 <TouchableOpacity testID={`trade-accept-${item.key}`} disabled={busy === item.key} style={[s.btn, s.accept]} onPress={() => respond(item, true)}>
                   <Text style={s.acceptText}>Accept</Text>
                 </TouchableOpacity>
-                {item.kind === 'regular' ? (
+                {item.kind === 'multi' ? null : item.kind === 'regular' ? (
                   <TouchableOpacity testID={`trade-counter-${item.key}`} disabled={busy === item.key} style={[s.btn, s.decline]} onPress={() => counter(item)}>
                     <Text style={s.declineText}>Counter</Text>
                   </TouchableOpacity>
