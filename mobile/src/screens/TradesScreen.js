@@ -10,7 +10,7 @@ import { deadlineText, deadlineColor, deadlineLabel, sideText } from '../lib/tra
 
 // Trades waiting on a response, sent by or to me, with the time left to answer.
 // Mirrors the Trades screen on the web.
-export default function TradesScreen() {
+export default function TradesScreen({ navigation }) {
   const { user } = useAuth();
   const { leagueId } = useLeague();
   const me = user?.id || user?._id;
@@ -18,21 +18,26 @@ export default function TradesScreen() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   const [busy, setBusy] = useState(null);
+  const [teams, setTeams] = useState([]);
+  const [choosing, setChoosing] = useState(false);
 
   const fetchData = useCallback(async () => {
     if (!leagueId) { setLoading(false); return; }
     setLoadError(null);
     try {
-      const [regular, picks] = await Promise.all([
+      const [regular, picks, teamList] = await Promise.all([
         api.get('/trades', { params: { league_id: leagueId, status: 'proposed', my_trades: true } }),
         api.get(`/drafts/${leagueId}/pick-trades/pending`).catch(() => ({ data: { pending: [] } })),
+        api.get(`/teams?league_id=${leagueId}`),
       ]);
+      setTeams(teamList.data || []);
       const regularRows = (regular.data || []).map((t) => ({
         key: `t:${t.id || t._id}`, kind: 'regular', id: t.id || t._id,
         from: t.proposer_team_name, to: t.target_team_name,
         gives: sideText(t.assets_offered), gets: sideText(t.assets_requested),
         canRespond: t.target_owner_id === me, expiresAt: t.response_expires_at,
         deadline: t.response_deadline, message: t.message,
+        proposerTeamId: t.proposer_team_id, targetTeamId: t.target_team_id,
       }));
       const pickRows = (picks.data?.pending || [])
         .filter((t) => t.involves_me && t.status === 'pending_acceptance')
@@ -42,6 +47,9 @@ export default function TradesScreen() {
           gives: sideText(t.proposer_assets), gets: sideText(t.receiver_assets),
           canRespond: !!t.can_respond, expiresAt: t.response_expires_at,
           deadline: t.response_deadline, revision: t.revision,
+          proposerTeamId: t.proposer_team_id, targetTeamId: t.receiver_team_id,
+          raw: { id: t.trade_id, proposer_team_id: t.proposer_team_id, receiver_team_id: t.receiver_team_id,
+            proposer_assets: t.proposer_assets, receiver_assets: t.receiver_assets, deadline: t.response_deadline },
         }));
       setRows([...regularRows, ...pickRows]);
     } catch (e) {
@@ -51,6 +59,20 @@ export default function TradesScreen() {
   }, [leagueId, me]);
 
   useFocusEffect(useCallback(() => { fetchData(); }, [fetchData]));
+
+  const myTeam = teams.find((t) => t.owner_id === me);
+  const otherTeams = teams.filter((t) => t.id !== myTeam?.id);
+
+  const openMaker = (params) => navigation.navigate('TradeMaker', { leagueId, myTeam, ...params });
+  const counter = (row) => {
+    const other = teams.find((t) => t.id === row.proposerTeamId);
+    if (other) openMaker({ mode: 'counter', targetTeam: other, trade: { id: row.id, deadline: row.deadline } });
+  };
+  const edit = (row) => {
+    const otherId = row.proposerTeamId === myTeam?.id ? row.targetTeamId : row.proposerTeamId;
+    const other = teams.find((t) => t.id === otherId);
+    if (other) openMaker({ mode: 'editPick', targetTeam: other, trade: row.raw });
+  };
 
   const respond = async (row, accept) => {
     setBusy(row.key);
@@ -75,7 +97,19 @@ export default function TradesScreen() {
       <FlatList
         data={rows}
         keyExtractor={(r) => r.key}
-        ListHeaderComponent={<View style={s.header}><Text style={s.title}>TRADES</Text><Text style={s.subtitle}>{rows.length} waiting on a response</Text></View>}
+        ListHeaderComponent={<View style={s.header}><Text style={s.title}>TRADES</Text><Text style={s.subtitle}>{rows.length} waiting on a response</Text>
+          {myTeam ? (
+            <TouchableOpacity testID="propose-trade" style={s.propose} onPress={() => setChoosing(!choosing)}>
+              <Text style={s.proposeText}>{choosing ? 'Choose a team to trade with' : '＋ Propose a trade'}</Text>
+            </TouchableOpacity>
+          ) : null}
+          {choosing ? otherTeams.map((t) => (
+            <TouchableOpacity key={t.id} testID={`trade-with-${t.id}`} style={s.teamRow}
+              onPress={() => { setChoosing(false); openMaker({ mode: 'new', targetTeam: t }); }}>
+              <Text style={s.teamName}>{t.name}</Text>
+            </TouchableOpacity>
+          )) : null}
+        </View>}
         renderItem={({ item }) => (
           <View style={s.card} testID={`trade-${item.key}`}>
             <View style={s.topRow}>
@@ -92,6 +126,15 @@ export default function TradesScreen() {
                 <TouchableOpacity testID={`trade-accept-${item.key}`} disabled={busy === item.key} style={[s.btn, s.accept]} onPress={() => respond(item, true)}>
                   <Text style={s.acceptText}>Accept</Text>
                 </TouchableOpacity>
+                {item.kind === 'regular' ? (
+                  <TouchableOpacity testID={`trade-counter-${item.key}`} disabled={busy === item.key} style={[s.btn, s.decline]} onPress={() => counter(item)}>
+                    <Text style={s.declineText}>Counter</Text>
+                  </TouchableOpacity>
+                ) : (
+                  <TouchableOpacity testID={`trade-edit-${item.key}`} disabled={busy === item.key} style={[s.btn, s.decline]} onPress={() => edit(item)}>
+                    <Text style={s.declineText}>Edit</Text>
+                  </TouchableOpacity>
+                )}
                 <TouchableOpacity testID={`trade-decline-${item.key}`} disabled={busy === item.key} style={[s.btn, s.decline]} onPress={() => respond(item, false)}>
                   <Text style={s.declineText}>Decline</Text>
                 </TouchableOpacity>
@@ -125,6 +168,10 @@ const s = StyleSheet.create({
   acceptText: { color: '#000', fontWeight: '800' },
   decline: { borderColor: 'rgba(255,255,255,0.2)' },
   declineText: { color: '#fff', fontWeight: '700' },
+  propose: { marginTop: 12, paddingVertical: 12, borderRadius: 10, borderWidth: 1, borderColor: '#00D2FF', alignItems: 'center' },
+  proposeText: { color: '#00D2FF', fontWeight: '800' },
+  teamRow: { marginTop: 8, padding: 12, borderRadius: 8, backgroundColor: '#141414', borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)' },
+  teamName: { color: '#fff', fontWeight: '600' },
   empty: { alignItems: 'center', paddingTop: 60 },
   emptyText: { color: '#A1A1AA' },
 });
