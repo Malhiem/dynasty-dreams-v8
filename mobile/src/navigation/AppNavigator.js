@@ -57,6 +57,7 @@ import PlayerDetailScreen from '../screens/PlayerDetailScreen';
 import DraftRoomScreen from '../screens/DraftRoomScreen';
 import AuctionDraftScreen from '../screens/AuctionDraftScreen';
 import TradeBlockScreen from '../screens/TradeBlockScreen';
+import TradesScreen from '../screens/TradesScreen';
 import WaiversScreen from '../screens/WaiversScreen';
 import RosterScreen from '../screens/RosterScreen';
 import StandingsScreen from '../screens/StandingsScreen';
@@ -123,6 +124,7 @@ function LeagueStack() {
       <Stack.Screen name="Roster" component={RosterScreen} />
       <Stack.Screen name="Matchup" component={MatchupScreen} />
       <Stack.Screen name="TradeBlock" component={TradeBlockScreen} />
+      <Stack.Screen name="Trades" component={TradesScreen} />
       <Stack.Screen name="Waivers" component={WaiversScreen} />
       <Stack.Screen name="SalaryCap" component={SalaryCapScreen} />
       <Stack.Screen name="TradeAnalyzer" component={TradeAnalyzerScreen} options={{ title: 'Trade Analyzer' }} />

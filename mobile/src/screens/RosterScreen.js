@@ -115,6 +115,9 @@ export default function RosterScreen({ navigation }) {
         <TouchableOpacity testID="goto-trade-block" style={[s.proBtn, { borderColor: '#A1A1AA' }]} onPress={() => navigation.navigate('TradeBlock')}>
           <Text style={[s.proBtnText, { color: '#fff' }]}>🔄 Trade Block</Text>
         </TouchableOpacity>
+        <TouchableOpacity testID="goto-trades" style={[s.proBtn, { borderColor: '#00D2FF' }]} onPress={() => navigation.navigate('Trades')}>
+          <Text style={[s.proBtnText, { color: '#00D2FF' }]}>🤝 My Trades</Text>
+        </TouchableOpacity>
         <TouchableOpacity testID="goto-waivers" style={[s.proBtn, { borderColor: '#A1A1AA' }]} onPress={() => navigation.navigate('Waivers')}>
           <Text style={[s.proBtnText, { color: '#fff' }]}>📋 Waivers</Text>
         </TouchableOpacity>
