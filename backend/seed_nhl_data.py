@@ -193,6 +193,7 @@ def transform_goalie(raw, team_map):
         "wins": raw.get("wins", 0),
         "losses": raw.get("losses", 0),
         "ot_losses": raw.get("otLosses", 0),
+        "overtime_losses": raw.get("otLosses", 0),
         "saves": raw.get("saves", 0),
         "save_pct": round(raw.get("savePct", 0) * 100, 1) if raw.get("savePct") else 0,
         "goals_against_avg": round(raw.get("goalsAgainstAverage", 0), 2),
@@ -253,15 +254,15 @@ async def seed_players():
 
     logger.info(f"Total players to seed: {len(players)}")
 
-    # Step 5: Clear existing and insert
-    existing_count = await db.players.count_documents({})
-    if existing_count > 0:
-        logger.info(f"Clearing {existing_count} existing players...")
-        await db.players.delete_many({})
-
+    # Step 5: Upsert by nhl_id. Players are never deleted: teams, rosters,
+    # ownership and the provider-id crosswalk all point at the player's _id.
+    from pymongo import UpdateOne
     if players:
-        await db.players.insert_many(players)
-        logger.info(f"Seeded {len(players)} NHL players into database")
+        await db.players.create_index("nhl_id", unique=True)
+        result = await db.players.bulk_write([
+            UpdateOne({"nhl_id": p["nhl_id"]}, {"$set": p}, upsert=True) for p in players
+        ], ordered=False)
+        logger.info(f"Seeded NHL players: {result.upserted_count} new, {result.modified_count} updated")
 
     # Step 6: Create indexes
     await db.players.create_index("name")

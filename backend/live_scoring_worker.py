@@ -368,6 +368,14 @@ async def run_once(db, sio=None):
 
         players = _flatten_boxscore(bx)
         await _apply_player_updates(db, gid, gtype, gstate, players)
+        if gstate in ("FINAL", "OFF") and gtype in (2, 3) and today:
+            # A finished game goes in the ledger the catch-up reads, so it is
+            # never fetched twice and its date is known to matchup scoring.
+            try:
+                from services.game_catchup import record_game
+                await record_game(db, g, str(today), players)
+            except Exception as e:
+                logger.warning("could not record finished game %s: %s", gid, e)
         summary["games_processed"] += 1
         summary["players_updated"] += len(players)
         if gtype == 3:

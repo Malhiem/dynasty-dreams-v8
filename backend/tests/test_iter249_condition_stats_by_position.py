@@ -132,3 +132,8 @@ def test_web_mobile_and_server_offer_the_same_player_stats():
     from trade_waiver_engine import TradeConditionMetric
     accepted = {m.value for m in TradeConditionMetric}
     assert set().union(*expected.values()) <= accepted
+
+
+def test_a_stat_condition_without_a_named_player_is_still_accepted(league):
+    """It is judged on the best of the offered players, as before."""
+    assert _propose(league, None, "nhl_goals").status_code == 200

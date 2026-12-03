@@ -1,0 +1,305 @@
+"""Season totals refresh, missed-game catch-up, and the trade-condition values
+that read them. NHL data is faked; nothing here reaches the public API."""
+import asyncio
+import os
+import uuid
+from datetime import date, datetime, timezone
+
+import pytest
+from motor.motor_asyncio import AsyncIOMotorClient
+
+from security_http_fixtures import security_db  # noqa: F401
+from services import game_catchup
+from services.condition_metrics import live_fantasy_points, season_fantasy_points
+from services.season_totals import (
+    goalie_stats_from_raw, refresh_official_totals, season_for, skater_stats_from_raw,
+)
+from services.trade_engine import _metric_value_for_player
+
+NOW = datetime(2026, 12, 2, 12, 0, tzinfo=timezone.utc)
+
+
+def run(fn):
+    """Run `fn(db)` on a fresh event loop with its own motor client."""
+    async def go():
+        client = AsyncIOMotorClient(os.environ["MONGO_URL"])
+        try:
+            return await fn(client[os.environ["DB_NAME"]])
+        finally:
+            client.close()
+    return asyncio.run(go())
+
+
+@pytest.fixture
+def ids():
+    base = 90_000_000 + (uuid.uuid4().int % 1_000_000) * 10
+    return [base + i for i in range(4)]            # two skaters, two goalies
+
+
+@pytest.fixture
+def players(security_db, ids):
+    docs = [
+        {"nhl_id": ids[0], "name": "T250 Skater", "position": "C", "player_type": "skater", "team": "EDM",
+         "season": "2025-2026", "games_played": 5, "goals": 1, "assists": 1, "points": 2, "hits": 7},
+        {"nhl_id": ids[1], "name": "T250 Skater2", "position": "D", "player_type": "skater", "team": "TOR",
+         "season": "2026-2027", "games_played": 0, "goals": 0},
+        {"nhl_id": ids[2], "name": "T250 Goalie", "position": "G", "player_type": "goalie", "team": "EDM",
+         "season": "2026-2027", "games_played": 0, "wins": 0},
+        {"nhl_id": ids[3], "name": "T250 Goalie2", "position": "G", "player_type": "goalie", "team": "TOR",
+         "season": "2026-2027", "games_played": 0, "wins": 0},
+    ]
+    security_db.players.insert_many(docs)
+    try:
+        yield {d["nhl_id"]: d for d in docs}
+    finally:
+        found = [p["_id"] for p in security_db.players.find({"nhl_id": {"$in": ids}}, {"_id": 1})]
+        security_db.player_season_stats.delete_many({"player_id": {"$in": [str(i) for i in found]}})
+        security_db.players.delete_many({"nhl_id": {"$in": ids}})
+        for coll in ("games", "processed_games"):
+            security_db[coll].delete_many({"nhl_game_id" if coll == "games" else "_id": {"$gte": 9_000_000_000}})
+        security_db.system_state.delete_many({"_id": {"$in": ["game_catchup", "season_totals"]}})
+
+
+def skater_row(pid, **kw):
+    return {"playerId": pid, "gamesPlayed": 20, "goals": 9, "assists": 11, "points": 20, "plusMinus": 3,
+            "penaltyMinutes": 8, "ppGoals": 2, "ppPoints": 5, "shGoals": 1, "shPoints": 1,
+            "gameWinningGoals": 3, "shots": 60, "faceoffWinPct": 0.5, **kw}
+
+
+def goalie_row(pid, **kw):
+    return {"playerId": pid, "gamesPlayed": 12, "gamesStarted": 11, "wins": 7, "losses": 3, "otLosses": 2,
+            "saves": 300, "goalsAgainst": 25, "shotsAgainst": 325, "shutouts": 2, "savePct": 0.923, **kw}
+
+
+def fetcher(ids, **overrides):
+    rows = {
+        "skaters": [skater_row(ids[0]), skater_row(ids[1], goals=0, points=11)],
+        "goalies": [goalie_row(ids[2]), goalie_row(ids[3], wins=1)],
+        "realtime": {ids[0]: {"playerId": ids[0], "hits": 40, "blockedShots": 12}},
+        "faceoffs": {ids[0]: {"playerId": ids[0], "totalFaceoffWins": 150}},
+    }
+    rows.update(overrides)
+    return lambda season_id: rows
+
+
+# ── season totals ────────────────────────────────────────────────────────────
+def test_the_season_turns_over_in_july():
+    assert season_for(date(2026, 6, 30))["id"] == "20252026"
+    assert season_for(date(2026, 7, 1))["id"] == "20262027"
+    assert season_for(date(2026, 12, 2))["short"] == "2026-27"
+
+
+def test_refresh_writes_totals_and_only_stat_fields(security_db, players, ids):
+    before = security_db.players.find_one({"nhl_id": ids[0]})
+    out = run(lambda db: refresh_official_totals(db, fetcher=fetcher(ids), min_fraction=0, now=NOW))
+    assert out["ok"] and out["updated"] == 4
+    sk = security_db.players.find_one({"nhl_id": ids[0]})
+    assert (sk["goals"], sk["assists"], sk["hits"], sk["blocked_shots"], sk["faceoffs_won"], sk["game_winning_goals"]) == (9, 11, 40, 12, 150, 3)
+    assert (sk["_id"], sk["name"], sk["team"], sk["position"]) == (before["_id"], "T250 Skater", "EDM", "C")
+    assert sk["stats_source"] == "nhl_official" and sk["season"] == "2026-2027" and sk["stats_updated_at"]
+    g = security_db.players.find_one({"nhl_id": ids[2]})
+    assert (g["wins"], g["losses"], g["saves"], g["shutouts"], g["overtime_losses"], g["ot_losses"]) == (7, 3, 300, 2, 2, 2)
+
+
+def test_a_correction_replaces_the_total_instead_of_adding(security_db, players, ids):
+    run(lambda db: refresh_official_totals(db, fetcher=fetcher(ids), min_fraction=0, now=NOW))
+    fix = {"skaters": [skater_row(ids[0], goals=8, points=19)], "goalies": [], "realtime": None, "faceoffs": None}
+    run(lambda db: refresh_official_totals(db, fetcher=lambda s: fix, min_fraction=0, now=NOW))
+    sk = security_db.players.find_one({"nhl_id": ids[0]})
+    assert sk["goals"] == 8 and sk["points"] == 19
+
+
+def test_a_report_that_failed_leaves_its_fields_alone(security_db, players, ids):
+    run(lambda db: refresh_official_totals(db, fetcher=fetcher(ids, realtime=None, faceoffs=None), min_fraction=0, now=NOW))
+    sk = security_db.players.find_one({"nhl_id": ids[0]})
+    assert sk["hits"] == 7 and "faceoffs_won" not in sk          # untouched, not zeroed
+    assert sk["goals"] == 9
+
+
+def test_a_thin_response_is_refused_and_nothing_changes(security_db, players, ids):
+    thin = {"skaters": [skater_row(ids[0])], "goalies": [], "realtime": None, "faceoffs": None}
+    out = run(lambda db: refresh_official_totals(db, fetcher=lambda s: thin, now=NOW))
+    assert not out["ok"] and "not writing" in out["error"]
+    assert security_db.players.find_one({"nhl_id": ids[0]})["goals"] == 1
+
+
+def test_a_failed_fetch_is_reported_not_raised(security_db, players, ids):
+    def boom(season_id):
+        raise RuntimeError("NHL down")
+    out = run(lambda db: refresh_official_totals(db, fetcher=boom, now=NOW))
+    assert not out["ok"] and "NHL down" in out["error"]
+    assert security_db.players.find_one({"nhl_id": ids[0]})["goals"] == 1
+
+
+def test_players_the_nhl_has_but_we_do_not_are_counted_not_created(security_db, players, ids):
+    stranger = 91_999_999
+    rows = fetcher(ids)(None)
+    rows["skaters"].append(skater_row(stranger))
+    out = run(lambda db: refresh_official_totals(db, fetcher=lambda s: rows, min_fraction=0, now=NOW))
+    assert out["not_in_our_players"] == 1 and security_db.players.count_documents({"nhl_id": stranger}) == 0
+
+
+def test_last_seasons_totals_are_archived_when_the_season_turns(security_db, players, ids):
+    pid = str(security_db.players.find_one({"nhl_id": ids[0]})["_id"])
+    run(lambda db: refresh_official_totals(db, fetcher=fetcher(ids), min_fraction=0, now=NOW))
+    old = security_db.player_season_stats.find_one({"player_id": pid, "season": "2025-26"})
+    assert old and old["goals"] == 1 and old["hits"] == 7        # what the player held before
+    new = security_db.player_season_stats.find_one({"player_id": pid, "season": "2026-27"})
+    assert new and new["goals"] == 9 and new["season_type"] == "regular"
+
+
+def test_faceoff_wins_are_read_from_whichever_field_the_report_uses():
+    s = lambda f: skater_stats_from_raw({}, {}, f)
+    assert s({"totalFaceoffWins": 40})["faceoffs_won"] == 40
+    assert s({"faceoffWins": 41})["faceoffs_won"] == 41
+    assert s({"totalFaceoffs": 100, "faceoffWinPct": 0.52})["faceoffs_won"] == 52
+    assert "faceoffs_won" not in skater_stats_from_raw({}, {}, {})
+    assert goalie_stats_from_raw({"otLosses": 4})["overtime_losses"] == 4
+
+
+# ── trade-condition values ───────────────────────────────────────────────────
+SCORING = {"skater_scoring": {"goals": 10, "assists": 1}, "goalie_scoring": {"wins": 4, "saves": 0.5}}
+
+
+def test_fantasy_points_follow_the_leagues_scoring_not_a_stored_number():
+    sk = {"position": "C", "player_type": "skater", "goals": 9, "assists": 11, "games_played": 20, "fantasy_points": 100}
+    g = {"position": "G", "player_type": "goalie", "wins": 7, "saves": 300, "games_played": 12, "fantasy_points": 100}
+    assert _metric_value_for_player(sk, "fantasy_points", SCORING) == 101       # 9*10 + 11
+    assert _metric_value_for_player(g, "fantasy_points", SCORING) == 178        # 7*4 + 300*0.5
+    assert season_fantasy_points(sk, None) == 9 * 3 + 11 * 2                    # platform defaults
+    assert season_fantasy_points({"fantasy_points": 55}, SCORING) == 55         # no stats: stored value
+
+
+def test_live_fantasy_points_add_only_games_in_progress():
+    sk = {"position": "C", "player_type": "skater", "goals": 1, "games_played": 3, "live_stats": {
+        "1": {"game_state": "LIVE", "goals": 2}, "2": {"game_state": "OFF", "goals": 5}, "3": {"game_state": "CRIT", "assists": 3}}}
+    assert live_fantasy_points(sk, SCORING) == 10 + 20 + 3         # season 10, live game 20, crit game 3
+    assert _metric_value_for_player(sk, "fantasy_points", SCORING) == 10
+
+
+def test_conditions_see_the_refreshed_total(security_db, players, ids):
+    run(lambda db: refresh_official_totals(db, fetcher=fetcher(ids), min_fraction=0, now=NOW))
+    sk = security_db.players.find_one({"nhl_id": ids[0]})
+    assert _metric_value_for_player(sk, "nhl_goals") == 9
+    assert _metric_value_for_player(sk, "nhl_hits") == 40
+    assert _metric_value_for_player(sk, "nhl_power_play_points") == 5
+    g = security_db.players.find_one({"nhl_id": ids[2]})
+    assert _metric_value_for_player(g, "nhl_overtime_losses") == 2
+    assert _metric_value_for_player(g, "nhl_goals") == 0
+
+
+# ── catch-up ─────────────────────────────────────────────────────────────────
+GID = 9_000_000_000
+
+
+def boxscore(ids, goals=1):
+    return {"playerByGameStats": {
+        "homeTeam": {"forwards": [{"playerId": ids[0], "name": {"default": "T250 Skater"}, "goals": goals, "assists": 0, "sog": 3}],
+                     "defense": [], "goalies": [{"playerId": ids[2], "name": {"default": "T250 Goalie"}, "saves": 20, "shotsAgainst": 22, "decision": "W"}]},
+        "awayTeam": {"forwards": [], "defense": [], "goalies": []}},
+        "homeTeam": {"abbrev": "EDM", "score": 3}, "awayTeam": {"abbrev": "TOR", "score": 2}}
+
+
+def game(offset, state="OFF", gtype=2):
+    return {"id": GID + offset, "gameType": gtype, "gameState": state, "season": 20262027,
+            "homeTeam": {"abbrev": "EDM", "score": 3}, "awayTeam": {"abbrev": "TOR", "score": 2}}
+
+
+class Fake:
+    def __init__(self, ids, schedule, fail=()):
+        self.ids, self.schedule, self.fail, self.calls, self.days = ids, schedule, set(fail), [], []
+
+    def sched(self, d):
+        self.days.append(d)
+        return {"games": self.schedule.get(d, [])}
+
+    def box(self, gid):
+        self.calls.append(gid)
+        if gid in self.fail:
+            raise RuntimeError("boxscore down")
+        return boxscore(self.ids)
+
+
+TODAY = date(2026, 12, 4)
+
+
+def cu(f, **kw):
+    return run(lambda db: game_catchup.catch_up(
+        db, schedule_fn=f.sched, boxscore_fn=f.box, today=TODAY, pause=0, now=NOW, **kw))
+
+
+def seed_cursor(security_db, through):
+    security_db.system_state.update_one({"_id": "game_catchup"}, {"$set": {"through": through}}, upsert=True)
+
+
+def test_catch_up_records_the_games_that_were_missed(security_db, players, ids):
+    seed_cursor(security_db, "2026-12-01")
+    f = Fake(ids, {"2026-12-02": [game(1), game(2)], "2026-12-03": [game(3)]})
+    out = cu(f)
+    assert out["games"] == 3 and out["through"] == "2026-12-03" and out["caught_up"]
+    p = security_db.players.find_one({"nhl_id": ids[0]})
+    assert p["live_stats"][str(GID + 1)]["goals"] == 1
+    assert security_db.players.find_one({"nhl_id": ids[2]})["live_stats"][str(GID + 3)]["wins"] == 1
+    g = security_db.games.find_one({"nhl_game_id": GID + 2})
+    assert g["date"] == "2026-12-02" and g["home_team_abbr"] == "EDM"          # matchup scoring reads this date
+    assert security_db.processed_games.count_documents({"_id": {"$in": [GID + 1, GID + 2, GID + 3]}}) == 3
+    assert security_db.system_state.find_one({"_id": "game_catchup"})["through"] == "2026-12-03"
+
+
+def test_running_again_changes_nothing_and_asks_the_nhl_for_nothing(security_db, players, ids):
+    seed_cursor(security_db, "2026-12-01")
+    cu(Fake(ids, {"2026-12-02": [game(1)], "2026-12-03": []}))
+    f = Fake(ids, {"2026-12-02": [game(1)]})
+    out = cu(f)
+    assert out["caught_up"] and out["games"] == 0 and f.calls == [] and f.days == []
+    # even with the cursor rewound, recorded games are not fetched again
+    seed_cursor(security_db, "2026-12-01")
+    f2 = Fake(ids, {"2026-12-02": [game(1)]})
+    assert cu(f2)["games"] == 0 and f2.calls == []
+
+
+def test_games_the_live_worker_already_recorded_are_not_fetched(security_db, players, ids):
+    seed_cursor(security_db, "2026-12-02")
+    run(lambda db: game_catchup.record_game(db, game(7), "2026-12-03", [], NOW))
+    f = Fake(ids, {"2026-12-03": [game(7)]})
+    assert cu(f)["games"] == 0 and f.calls == []
+
+
+def test_unfinished_and_preseason_games_are_skipped(security_db, players, ids):
+    seed_cursor(security_db, "2026-12-01")
+    f = Fake(ids, {"2026-12-02": [game(1, state="LIVE"), game(2, state="FUT"), game(3, gtype=1), game(4, gtype=3)]})
+    out = cu(f)
+    assert f.calls == [GID + 4] and out["games"] == 1        # only the finished playoff game
+
+
+def test_a_failing_game_holds_the_cursor_then_gives_up_after_five_tries(security_db, players, ids):
+    seed_cursor(security_db, "2026-12-01")
+    f = Fake(ids, {"2026-12-02": [game(1), game(2)], "2026-12-03": [game(3)]}, fail=[GID + 1])
+    out = cu(f)
+    assert out["through"] == "2026-12-01" and out["failed"][0]["attempts"] == 1 and not out["caught_up"]
+    assert security_db.processed_games.find_one({"_id": GID + 2})["state"] == "final"   # the good game was kept
+    for _ in range(3):
+        cu(f)
+    out = cu(f)                                               # fifth attempt: marked failed, day passes
+    assert security_db.processed_games.find_one({"_id": GID + 1})["state"] == "failed"
+    assert out["through"] == "2026-12-03" and out["caught_up"]
+    assert GID + 2 not in f.calls[-2:]                        # finished games are not re-fetched meanwhile
+
+
+def test_a_long_gap_is_worked_off_a_few_days_at_a_time(security_db, players, ids):
+    seed_cursor(security_db, "2026-11-20")
+    f = Fake(ids, {})
+    first = cu(f, max_days=5)
+    assert first["days"] == 5 and first["through"] == "2026-11-25" and not first["caught_up"]
+    second = cu(f, max_days=20)
+    assert second["through"] == "2026-12-03" and second["caught_up"]
+    assert f.days[:2] == ["2026-11-21", "2026-11-22"] and len(f.days) == 13   # each day asked for exactly once
+
+
+def test_a_schedule_outage_does_not_move_the_cursor(security_db, players, ids):
+    seed_cursor(security_db, "2026-12-01")
+    f = Fake(ids, {})
+    f.sched = lambda d: (_ for _ in ()).throw(RuntimeError("schedule down"))
+    out = cu(f)
+    assert out["through"] == "2026-12-01" and not out["caught_up"]
+    assert security_db.system_state.find_one({"_id": "game_catchup"})["through"] == "2026-12-01"

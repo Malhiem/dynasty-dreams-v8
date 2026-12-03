@@ -79,3 +79,39 @@ def allowed_metrics(player: dict, scoring_cfg: Optional[dict] = None) -> list:
     mapping = GOALIE_CATEGORY_TO_METRIC if goalie else SKATER_CATEGORY_TO_METRIC
     out = [mapping[c] for c in (cats or {}) if c in mapping]
     return out + list(SHARED_PLAYER_METRICS)
+
+
+def points_from_stats(stats: dict, goalie: bool, scoring_cfg: Optional[dict]) -> float:
+    """Fantasy points for a set of stats under a league's scoring settings
+    (the league's `scoring_configs` document); the platform defaults when none."""
+    from routes.scoring import DEFAULT_SKATER_SCORING, DEFAULT_GOALIE_SCORING
+    cfg = scoring_cfg or {}
+    weights = cfg.get("goalie_scoring" if goalie else "skater_scoring") or (
+        DEFAULT_GOALIE_SCORING if goalie else DEFAULT_SKATER_SCORING)
+    return round(sum(float(stats.get(k, 0) or 0) * float(w) for k, w in weights.items()), 1)
+
+
+# A game in these states is still being played; its stats are not in the
+# official season totals yet.
+IN_PROGRESS_STATES = ("LIVE", "CRIT")
+
+
+def season_fantasy_points(player: dict, scoring_cfg: Optional[dict]) -> float:
+    """Season fantasy points from the player's season stats under the league's
+    scoring. The stored `fantasy_points` is only used when the player has no
+    season stats to compute from."""
+    if any(player.get(k) for k in ("games_played", "goals", "wins", "saves")):
+        return points_from_stats(player, is_goalie(player), scoring_cfg)
+    return float(player.get("fantasy_points", 0) or 0)
+
+
+def live_fantasy_points(player: dict, scoring_cfg: Optional[dict]) -> float:
+    """Season fantasy points plus the games being played right now, so the
+    number moves during a game and does not count a game twice once the
+    official totals include it."""
+    live = sum(
+        points_from_stats(ls, is_goalie(player), scoring_cfg)
+        for ls in (player.get("live_stats") or {}).values()
+        if ls.get("game_state") in IN_PROGRESS_STATES
+    )
+    return round(season_fantasy_points(player, scoring_cfg) + live, 1)

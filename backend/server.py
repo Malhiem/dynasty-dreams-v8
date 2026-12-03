@@ -1522,6 +1522,25 @@ async def startup():
     except Exception as e:
         logger.warning(f"Could not start live scoring worker: {e}")
 
+    # Season totals (official NHL numbers onto players.*) and catch-up for
+    # games the live worker missed. Skipped in tests and the E2E stack so they
+    # never reach the public NHL API.
+    _is_test_stack = bool(os.environ.get("PYTEST_CURRENT_TEST")) or os.environ.get("E2E_MODE", "").lower() in ("true", "1", "yes")
+    if not _is_test_stack and os.environ.get("SEASON_TOTALS_ENABLED", "true").lower() != "false":
+        try:
+            from services.season_totals import season_totals_loop
+            fastapi_app.state.season_totals_task = asyncio.get_event_loop().create_task(season_totals_loop(db))
+            logger.info("Season totals worker scheduled")
+        except Exception as e:
+            logger.warning(f"Could not start season totals worker: {e}")
+    if not _is_test_stack and os.environ.get("GAME_CATCHUP_ENABLED", "true").lower() != "false":
+        try:
+            from services.game_catchup import game_catchup_loop
+            fastapi_app.state.game_catchup_task = asyncio.get_event_loop().create_task(game_catchup_loop(db))
+            logger.info("Game catch-up worker scheduled")
+        except Exception as e:
+            logger.warning(f"Could not start game catch-up worker: {e}")
+
     # Kick off daily ownership snapshot worker (writes one row per player
     # per day to `ownership_snapshots`, used by /players → pct_change_7d).
     try:
@@ -1569,6 +1588,10 @@ async def shutdown():
     snap_task = getattr(fastapi_app.state, "ownership_snapshot_task", None)
     if snap_task:
         snap_task.cancel()
+    for _name in ("season_totals_task", "game_catchup_task"):
+        _t = getattr(fastapi_app.state, _name, None)
+        if _t:
+            _t.cancel()
     tbd_task = getattr(fastapi_app.state, "tbd_deadline_task", None)
     if tbd_task:
         tbd_task.cancel()

@@ -150,9 +150,7 @@ async def _validate_player_conditions(db, league_id: str, input) -> None:
         if group is None:
             raise HTTPException(status_code=400, detail=f"'{metric}' is not a player stat.")
         if not c.player_id:
-            if group != "shared":
-                raise HTTPException(status_code=400, detail="Pick a player for a stat condition.")
-            continue
+            continue    # judged on the best of the offered players; non-matching positions score 0
         try:
             player = await db.players.find_one({"_id": ObjectId(c.player_id)})
         except Exception:
