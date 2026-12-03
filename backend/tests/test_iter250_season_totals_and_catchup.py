@@ -8,7 +8,7 @@ from datetime import date, datetime, timezone
 import pytest
 from motor.motor_asyncio import AsyncIOMotorClient
 
-from security_http_fixtures import security_db  # noqa: F401
+from security_http_fixtures import security_db, security_users  # noqa: F401
 from services import game_catchup
 from services.condition_metrics import live_fantasy_points, season_fantasy_points
 from services.season_totals import (
@@ -303,3 +303,19 @@ def test_a_schedule_outage_does_not_move_the_cursor(security_db, players, ids):
     out = cu(f)
     assert out["through"] == "2026-12-01" and not out["caught_up"]
     assert security_db.system_state.find_one({"_id": "game_catchup"})["through"] == "2026-12-01"
+
+
+# ── admin endpoints ──────────────────────────────────────────────────────────
+@pytest.mark.parametrize("method,path", [
+    ("post", "/api/admin/season-totals/refresh"),
+    ("post", "/api/admin/game-catchup/run"),
+    ("get", "/api/admin/stats-status"),
+])
+def test_stats_admin_endpoints_are_site_admin_only(method, path, security_users):
+    import requests
+    from security_http_fixtures import API_URL
+    anon = getattr(requests, method)(f"{API_URL}{path}", timeout=20)
+    assert anon.status_code in (401, 403)
+    user = security_users()
+    r = getattr(requests, method)(f"{API_URL}{path}", headers=user["headers"], timeout=20)
+    assert r.status_code == 403
