@@ -16,30 +16,30 @@ SERVER = Path("/app/backend/server.py")
 
 def test_extracted_admin_routes_live_in_draft_admin():
     src = ADMIN.read_text()
-    assert '@router.post("/drafts")' in src
+    assert '@router.post("/drafts"' in src
     assert "async def create_draft(" in src
-    assert '@router.delete("/drafts/{draft_id}")' in src
+    assert '@router.delete("/drafts/{draft_id}"' in src
     assert "async def delete_draft(" in src
-    assert '@router.post("/drafts/{draft_id}/restore")' in src
+    assert '@router.post("/drafts/{draft_id}/restore"' in src
     assert "async def restore_draft(" in src
-    assert '@router.patch("/drafts/{draft_id}")' in src
+    assert '@router.patch("/drafts/{draft_id}"' in src
     assert "async def patch_draft(" in src
 
 
 def test_eligible_players_lives_in_draft_inspection():
     src = INSPECTION.read_text()
-    assert '@router.get("/drafts/{draft_id}/eligible-players")' in src
+    assert '@router.get("/drafts/{draft_id}/eligible-players"' in src
     assert "async def get_draft_eligible_players(" in src
 
 
 def test_extracted_routes_no_longer_in_drafts_py():
     src = DRAFTS.read_text()
     # Decorator + function definitions all gone.
-    assert '@router.post("/drafts")' not in src
-    assert '@router.delete("/drafts/{draft_id}")' not in src
-    assert '@router.post("/drafts/{draft_id}/restore")' not in src
-    assert '@router.patch("/drafts/{draft_id}")' not in src
-    assert '@router.get("/drafts/{draft_id}/eligible-players")' not in src
+    assert '@router.post("/drafts"' not in src
+    assert '@router.delete("/drafts/{draft_id}"' not in src
+    assert '@router.post("/drafts/{draft_id}/restore"' not in src
+    assert '@router.patch("/drafts/{draft_id}"' not in src
+    assert '@router.get("/drafts/{draft_id}/eligible-players"' not in src
     assert "async def create_draft" not in src
     assert "async def delete_draft" not in src
     assert "async def restore_draft" not in src

@@ -25,19 +25,19 @@ MODULE_MAX_LINES = 1000
 
 def test_chat_config_endpoints_live_in_new_module():
     src = read_source(CHAT_CONFIG)
-    assert '@router.post("/drafts/{draft_id}/chat")' in src
+    assert '@router.post("/drafts/{draft_id}/chat"' in src
     assert "async def send_draft_chat(" in src
-    assert '@router.get("/drafts/{draft_id}/chat")' in src
+    assert '@router.get("/drafts/{draft_id}/chat"' in src
     assert "async def get_draft_chat(" in src
-    assert '@router.put("/drafts/{draft_id}/config")' in src
+    assert '@router.put("/drafts/{draft_id}/config"' in src
     assert "async def update_draft_config(" in src
 
 
 def test_chat_config_endpoints_no_longer_in_drafts_py():
     src = read_source(DRAFTS, include_imports=False)
-    assert '@router.post("/drafts/{draft_id}/chat")' not in src
-    assert '@router.get("/drafts/{draft_id}/chat")' not in src
-    assert '@router.put("/drafts/{draft_id}/config")' not in src
+    assert '@router.post("/drafts/{draft_id}/chat"' not in src
+    assert '@router.get("/drafts/{draft_id}/chat"' not in src
+    assert '@router.put("/drafts/{draft_id}/config"' not in src
     assert "async def send_draft_chat" not in src
     assert "async def get_draft_chat" not in src
     assert "async def update_draft_config" not in src
