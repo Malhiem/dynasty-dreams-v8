@@ -130,14 +130,13 @@ async def _notify_conditional_resolution(trade, idx, *, up, cond, met, actual,
 
 
 def _metric_value_for_player(player: dict, metric: str) -> float:
-    if metric == "nhl_points":
-        return float(player.get("points", 0) or 0)
-    if metric == "nhl_goals":
-        return float(player.get("goals", 0) or 0)
-    if metric == "nhl_assists":
-        return float(player.get("assists", 0) or 0)
-    if metric == "nhl_wins":
-        return float(player.get("wins", 0) or 0)
+    from services.condition_metrics import metric_applies, metric_field
+    # A skater has no goalie stats and a goalie no skater stats.
+    if not metric_applies(player, metric):
+        return 0.0
+    field = metric_field(metric)
+    if field:
+        return float(player.get(field, 0) or 0)
     if metric == "games_played":
         return float(player.get("games_played", 0) or 0)
     if metric == "fantasy_points":

@@ -166,15 +166,51 @@ export function tradeRoute({ mode, inDraft, partnerCount, items }) {
 }
 
 // ── Pick conditions (pick upgrades) ─────────────────────────────────────────
-export const PLAYER_METRICS = [
+// Player stats are split by position: a skater is judged on skater stats, a
+// goalie on goalie stats. Same lists as the web editor and the server.
+export const SKATER_METRICS = [
+  { category: 'goals', value: 'nhl_goals', label: 'NHL goals', defaultThreshold: 30 },
+  { category: 'assists', value: 'nhl_assists', label: 'NHL assists', defaultThreshold: 40 },
+  { category: 'points', value: 'nhl_points', label: 'NHL points (G+A)', defaultThreshold: 60 },
+  { category: 'plus_minus', value: 'nhl_plus_minus', label: 'Plus/minus', defaultThreshold: 15 },
+  { category: 'penalty_minutes', value: 'nhl_penalty_minutes', label: 'Penalty minutes', defaultThreshold: 50 },
+  { category: 'power_play_goals', value: 'nhl_power_play_goals', label: 'Power-play goals', defaultThreshold: 10 },
+  { category: 'power_play_points', value: 'nhl_power_play_points', label: 'Power-play points', defaultThreshold: 25 },
+  { category: 'short_handed_goals', value: 'nhl_short_handed_goals', label: 'Short-handed goals', defaultThreshold: 2 },
+  { category: 'short_handed_points', value: 'nhl_short_handed_points', label: 'Short-handed points', defaultThreshold: 5 },
+  { category: 'game_winning_goals', value: 'nhl_game_winning_goals', label: 'Game-winning goals', defaultThreshold: 5 },
+  { category: 'shots', value: 'nhl_shots', label: 'Shots on goal', defaultThreshold: 200 },
+  { category: 'hits', value: 'nhl_hits', label: 'Hits', defaultThreshold: 100 },
+  { category: 'blocked_shots', value: 'nhl_blocked_shots', label: 'Blocked shots', defaultThreshold: 80 },
+  { category: 'faceoffs_won', value: 'nhl_faceoffs_won', label: 'Faceoffs won', defaultThreshold: 400 },
+].map((m) => ({ ...m, bool: false }));
+export const GOALIE_METRICS = [
+  { category: 'wins', value: 'nhl_wins', label: 'Goalie wins', defaultThreshold: 30 },
+  { category: 'losses', value: 'nhl_losses', label: 'Goalie losses', defaultThreshold: 20 },
+  { category: 'saves', value: 'nhl_saves', label: 'Saves', defaultThreshold: 1500 },
+  { category: 'goals_against', value: 'nhl_goals_against', label: 'Goals against', defaultThreshold: 150 },
+  { category: 'shutouts', value: 'nhl_shutouts', label: 'Shutouts', defaultThreshold: 4 },
+  { category: 'overtime_losses', value: 'nhl_overtime_losses', label: 'Overtime losses', defaultThreshold: 5 },
+].map((m) => ({ ...m, bool: false }));
+export const SHARED_PLAYER_METRICS = [
   { value: 'fantasy_points', label: 'Fantasy points (season)', bool: false, defaultThreshold: 200 },
   { value: 'live_fantasy_points', label: 'Fantasy points (live)', bool: false, defaultThreshold: 200 },
-  { value: 'nhl_points', label: 'NHL points (G+A)', bool: false, defaultThreshold: 60 },
-  { value: 'nhl_goals', label: 'NHL goals', bool: false, defaultThreshold: 30 },
-  { value: 'nhl_assists', label: 'NHL assists', bool: false, defaultThreshold: 40 },
-  { value: 'nhl_wins', label: 'NHL wins (goalie)', bool: false, defaultThreshold: 30 },
   { value: 'games_played', label: 'Games played', bool: false, defaultThreshold: 60 },
 ];
+export const isGoalie = (position) => String(position || '').toUpperCase() === 'G';
+
+// Stats a player can be judged on. `scoring` is the league's /scoring/config:
+// stat metrics are limited to the categories the league tracks for that
+// position group (all of them when unknown). With no player picked yet, only
+// the stats that fit everyone are offered.
+export function playerMetricsFor(position, scoring) {
+  if (!position || position === '—') return SHARED_PLAYER_METRICS;
+  const goalie = isGoalie(position);
+  const all = goalie ? GOALIE_METRICS : SKATER_METRICS;
+  const tracked = scoring && (goalie ? scoring.goalie_scoring : scoring.skater_scoring);
+  const keys = tracked && typeof tracked === 'object' ? Object.keys(tracked) : null;
+  return [...(keys ? all.filter((m) => keys.includes(m.category)) : all), ...SHARED_PLAYER_METRICS];
+}
 export const TEAM_METRICS = [
   { value: 'won_championship', label: 'wins the championship', bool: true, defaultThreshold: 1 },
   { value: 'won_conference', label: 'wins their conference', bool: true, defaultThreshold: 1 },
@@ -195,8 +231,10 @@ export const UPGRADE_DIRECTIONS = [
   { value: 'remove', label: 'Remove a pick' },
 ];
 
-export const metricsFor = (subjectType) => (subjectType === 'team' ? TEAM_METRICS : subjectType === 'pick' ? PICK_METRICS : PLAYER_METRICS);
-export const metricMeta = (metric, subjectType) => metricsFor(subjectType).find((o) => o.value === metric) || metricsFor(subjectType)[0];
+export const metricsFor = (subjectType, position, scoring) => (
+  subjectType === 'team' ? TEAM_METRICS : subjectType === 'pick' ? PICK_METRICS : playerMetricsFor(position, scoring));
+export const metricMeta = (metric, subjectType, position, scoring) => (
+  metricsFor(subjectType, position, scoring).find((o) => o.value === metric) || metricsFor(subjectType, position, scoring)[0]);
 
 let rowSeq = 0;
 // A new blank condition, with the same defaults as the web editor.
@@ -215,13 +253,24 @@ export function newUpgradeRow(direction, { myTeamId, firstPickId }) {
 }
 
 // Switching what the condition is about resets the metric to a sensible one.
-export function changeSubject(row, subjectType) {
-  const meta = metricsFor(subjectType)[0];
-  return { ...row, subject_type: subjectType, metric: meta.value, threshold: meta.defaultThreshold, operator: meta.bool ? 'eq' : 'gte' };
+export function changeSubject(row, subjectType, position, scoring) {
+  const meta = metricsFor(subjectType, subjectType === 'player' ? position : undefined, scoring)[0];
+  return {
+    ...row, subject_type: subjectType, metric: meta.value, threshold: meta.defaultThreshold, operator: meta.bool ? 'eq' : 'gte',
+    player_id: subjectType === 'player' ? row.player_id : '',
+  };
 }
-export function changeMetric(row, metric) {
-  const meta = metricMeta(metric, row.subject_type);
+export function changeMetric(row, metric, position, scoring) {
+  const meta = metricMeta(metric, row.subject_type, position, scoring);
   return { ...row, metric, threshold: meta.defaultThreshold, operator: meta.bool ? 'eq' : row.operator === 'eq' ? 'gte' : row.operator };
+}
+// Picking a player: a skater and a goalie have different stats, so if the
+// current metric doesn't fit the new player it resets to the first one that does.
+export function changePlayer(row, playerId, position, scoring) {
+  const list = metricsFor('player', position, scoring);
+  const next = { ...row, player_id: playerId };
+  if (list.some((o) => o.value === row.metric)) return next;
+  return { ...next, metric: list[0].value, threshold: list[0].defaultThreshold, operator: 'gte' };
 }
 
 // Rows that are complete enough to send, in the wire shape the server reads.

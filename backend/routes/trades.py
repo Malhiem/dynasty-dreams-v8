@@ -126,12 +126,60 @@ def _trades_cfg(league: dict) -> dict:
     return (league.get("transactions_config") or {}).get("trades") or {}
 
 
+async def _validate_player_conditions(db, league_id: str, input) -> None:
+    """Player conditions must use stats that fit the player: skater stats for
+    skaters, goalie stats for goalies, limited to categories the league tracks.
+    Fantasy points and games played apply to both."""
+    from services.condition_metrics import (
+        metric_group, metric_applies, allowed_metrics, is_goalie,
+        SKATER_CATEGORY_TO_METRIC, GOALIE_CATEGORY_TO_METRIC,
+    )
+    conds = list(getattr(input, "conditions", None) or [])
+    conds += [u.condition for u in (getattr(input, "pick_upgrades", None) or []) if getattr(u, "condition", None)]
+    if not conds:
+        return
+    cfg = await db.scoring_configs.find_one({"league_id": league_id})
+    if not cfg:
+        from routes.scoring import DEFAULT_SKATER_SCORING, DEFAULT_GOALIE_SCORING
+        cfg = {"skater_scoring": DEFAULT_SKATER_SCORING, "goalie_scoring": DEFAULT_GOALIE_SCORING}
+    for c in conds:
+        if (c.subject_type or "player") != "player":
+            continue
+        metric = c.metric.value if hasattr(c.metric, "value") else str(c.metric)
+        group = metric_group(metric)
+        if group is None:
+            raise HTTPException(status_code=400, detail=f"'{metric}' is not a player stat.")
+        if not c.player_id:
+            if group != "shared":
+                raise HTTPException(status_code=400, detail="Pick a player for a stat condition.")
+            continue
+        try:
+            player = await db.players.find_one({"_id": ObjectId(c.player_id)})
+        except Exception:
+            player = None
+        if not player:
+            raise HTTPException(status_code=400, detail="Condition player not found.")
+        if not metric_applies(player, metric):
+            kind = "goalie" if is_goalie(player) else "skater"
+            other = "skater" if kind == "goalie" else "goalie"
+            raise HTTPException(
+                status_code=400,
+                detail=f"{player.get('name', 'This player')} is a {kind}; {other} stats can't be used for their condition.",
+            )
+        if metric not in allowed_metrics(player, cfg):
+            raise HTTPException(
+                status_code=400,
+                detail="This league doesn't track that stat for this position.",
+            )
+
+
 async def _enforce_trade_config(
     db,
     league: dict,
     *,
     proposer_team_ids: list,
     has_conditions: bool,
+    condition_input=None,
 ) -> None:
     """Iter 231j — Apply the Commissioner-configured trade rules.
 
@@ -145,6 +193,9 @@ async def _enforce_trade_config(
     """
     cfg = _trades_cfg(league)
     league_id = str(league["_id"])
+
+    if condition_input is not None:
+        await _validate_player_conditions(db, league_id, condition_input)
 
     # ── Conditional trades master toggle ─────────────────────────
     if has_conditions and not cfg.get("conditional_trades_enabled", False):
@@ -1031,6 +1082,7 @@ async def create_trade_proposal(input: TradeProposalCreate, request: Request):
         league,
         proposer_team_ids=[str(proposer_team["_id"]), str(target_team["_id"])],
         has_conditions=proposes_conditional,
+        condition_input=input,
     )
 
     # Iter 201e — platform-admin pair-lock gate. If the (proposer_id,
@@ -2266,6 +2318,7 @@ async def create_multi_party_trade(input: MultiPartyTradeProposalCreate, request
         league,
         proposer_team_ids=[p["team_id"] for p in parties],
         has_conditions=has_conditions or bool(getattr(input, "pick_upgrades", None)),
+        condition_input=input,
     )
     review_period_hours = _resolve_review_period_hours(league)
     trade_doc = {

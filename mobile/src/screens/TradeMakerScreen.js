@@ -31,6 +31,7 @@ export default function TradeMakerScreen({ route, navigation }) {
   const [assets, setAssets] = useState({});            // teamId -> { players, picks }
   const [items, setItems] = useState([]);
   const [rows, setRows] = useState([]);                // pick conditions
+  const [scoring, setScoring] = useState(null);       // which stats the league tracks
   const [step, setStep] = useState(targetTeamId ? 'assets' : 'teams');
   const [activeTeam, setActiveTeam] = useState(null);
   const [message, setMessage] = useState('');
@@ -53,6 +54,8 @@ export default function TradeMakerScreen({ route, navigation }) {
     try {
       const { data } = await api.get(`/teams?league_id=${leagueId}`);
       setTeams(data || []);
+      // Player conditions only offer stats the league tracks; fine to go without.
+      api.get(`/scoring/config?league_id=${leagueId}`).then((x) => setScoring(x.data)).catch(() => setScoring(null));
     } catch (e) { setLoadError(loadFailure(e, 'the teams')); }
     setLoading(false);
   };
@@ -210,7 +213,7 @@ export default function TradeMakerScreen({ route, navigation }) {
           )}
           {step === 'conditions' && (
             <PickConditionsEditor rows={rows} setRows={setRows} partners={inTrade} myTeamId={myTeam?.id}
-              tradePicks={tradePicks} tradePlayers={tradePlayers} otherPicks={otherPicks} />
+              tradePicks={tradePicks} tradePlayers={tradePlayers} otherPicks={otherPicks} scoring={scoring} />
           )}
           {step === 'review' && (
             <>
