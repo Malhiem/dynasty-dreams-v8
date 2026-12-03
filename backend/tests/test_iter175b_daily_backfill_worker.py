@@ -51,7 +51,7 @@ def test_worker_uses_official_public_endpoint_and_polite_headers():
     src = WORKER.read_text()
     assert "api-web.nhle.com/v1/player/{nhl_id}/landing" in src
     # Identifiable User-Agent so NHL ops can reach out if we're noisy.
-    assert "User-Agent" in src and "DynastyDreams" in src
+    assert "User-Agent" in src and "Dynastats" in src
 
 
 def test_worker_is_resilient_to_single_row_failures():

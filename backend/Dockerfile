@@ -1,4 +1,4 @@
-# Dynasty Dreams API image for the local E2E stack.
+# Dynastats Fantasy Sports API image for the local E2E stack.
 FROM python:3.12-slim
 
 WORKDIR /app

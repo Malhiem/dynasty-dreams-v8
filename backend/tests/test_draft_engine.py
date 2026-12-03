@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Dynasty Dreams Draft Engine Backend API Tests
+Dynastats Fantasy Sports Draft Engine Backend API Tests
 Tests all draft-related endpoints for the NHL fantasy sports platform using pytest
 
 Endpoints tested:

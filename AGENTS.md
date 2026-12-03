@@ -1,8 +1,8 @@
-# Dynasty Dreams V7 Agent Guide
+# Dynastats Fantasy Sports V7 Agent Guide
 
 ## Mission and scope
 
-Dynasty Dreams is a Mongo-backed fantasy-sports product with a FastAPI/Socket.IO API, React web client, Expo mobile client, and containerized Playwright E2E suite. Make the smallest focused change that satisfies the request. Inspect the affected code, its callers, and relevant tests before editing.
+Dynastats Fantasy Sports is a Mongo-backed fantasy-sports product with a FastAPI/Socket.IO API, React web client, Expo mobile client, and containerized Playwright E2E suite. Make the smallest focused change that satisfies the request. Inspect the affected code, its callers, and relevant tests before editing.
 
 Keep code modular, flat, and descriptive. Prefer existing patterns and a single source of truth over new frameworks, duplicate state, or speculative abstractions. Document public or non-obvious contracts and consequential design decisions; do not add boilerplate or line-by-line comments.
 

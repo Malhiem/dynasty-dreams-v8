@@ -1,7 +1,7 @@
 /* eslint-env serviceworker */
 /* global self, caches, fetch, Response */
 /**
- * Iter 231av — DynastyDreams service worker.
+ * Iter 231av — Dynastats service worker.
  *
  * Minimal offline shell built on the plain SW API (no Workbox runtime
  * dependency — keeps the bundle lean and the behaviour transparent).

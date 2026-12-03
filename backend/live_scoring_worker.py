@@ -108,7 +108,7 @@ async def _apply_player_updates(db, game_id: int, gm_type: int, game_state: str,
 
 
 def _fantasy_points_from_live(live: Dict[str, Any], is_goalie: bool) -> float:
-    """Use the Dynasty Dreams default scoring weights against live deltas."""
+    """Use the Dynastats Fantasy Sports default scoring weights against live deltas."""
     if is_goalie:
         return round(
             (live.get("wins", 0) or 0) * 5

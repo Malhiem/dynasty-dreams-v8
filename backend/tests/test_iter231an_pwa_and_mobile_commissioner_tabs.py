@@ -4,7 +4,7 @@ Commissioner Settings tabs.
 User asked for:
   "A one-tap 'Save to Home Screen' PWA banner the next time chriszarek
    opens the app on mobile. Adding a manifest.json + iOS/Android install
-   hint would turn DynastyDreams into a true app-shell experience."
+   hint would turn Dynastats into a true app-shell experience."
 
   "Also, please make the pages in League Administration more mobile
    friendly. Currently a lot of side scrolling across the sub-menu,
@@ -37,11 +37,11 @@ COMMISSIONER = SRC / "lovable" / "pages" / "CommissionerSettings.tsx"
 
 def test_manifest_declares_standalone_pwa():
     data = json.loads(read_source(MANIFEST))
-    assert data["name"] == "DynastyDreams Fantasy Hockey"
-    assert data["short_name"] == "DynastyDreams"
+    assert data["name"] == "Dynastats Fantasy Sports"
+    assert data["short_name"] == "Dynastats"
     # `standalone` strips the browser chrome so the app feels native.
     assert data["display"] == "standalone"
-    # Theme + background match the DynastyDreams dark surface so
+    # Theme + background match the Dynastats dark surface so
     # there's no white flash on launch.
     assert data["theme_color"] == "#0B0B0F"
     assert data["background_color"] == "#0B0B0F"
@@ -75,7 +75,7 @@ def test_index_html_carries_pwa_meta():
     # Android cutout when launched in standalone mode.
     assert "viewport-fit=cover" in src
     # Theme colour switched from the inherited #000000 default to
-    # the DynastyDreams dark surface so the address bar tints match.
+    # the Dynastats dark surface so the address bar tints match.
     assert 'name="theme-color" content="#0B0B0F"' in src
 
 

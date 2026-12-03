@@ -61,7 +61,7 @@ export default function LandingPage() {
         <nav className="relative z-10 flex items-center justify-between p-6 max-w-7xl mx-auto">
           <div className="flex items-center gap-2">
             <Trophy size={32} weight="duotone" className="text-[#00D2FF]" />
-            <span className="font-heading text-xl font-bold tracking-tight text-white">DYNASTY DREAMS</span>
+            <span className="font-heading text-xl font-bold tracking-tight text-white">DYNASTATS FANTASY SPORTS</span>
           </div>
           {/* Iter 232N.20 — Nav CTAs point at the inline card via anchor
               scroll so the hero action stays a single-click affair.
@@ -148,9 +148,9 @@ export default function LandingPage() {
           <div className="flex flex-col md:flex-row items-center justify-between gap-4">
             <div className="flex items-center gap-2">
               <Trophy size={24} weight="duotone" className="text-[#00D2FF]" />
-              <span className="font-heading font-bold text-white">DYNASTY DREAMS</span>
+              <span className="font-heading font-bold text-white">DYNASTATS FANTASY SPORTS</span>
             </div>
-            <p className="text-[#A1A1AA] text-sm">© 2026 Dynasty Dreams. All rights reserved.</p>
+            <p className="text-[#A1A1AA] text-sm">© 2026 Dynastats Fantasy Sports. All rights reserved.</p>
           </div>
         </div>
       </footer>

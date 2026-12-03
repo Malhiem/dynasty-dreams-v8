@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Dynasty Dreams Trade Center & Waiver Wire Backend API Tests
+Dynastats Fantasy Sports Trade Center & Waiver Wire Backend API Tests
 Tests all trade and waiver-related endpoints for the NHL fantasy sports platform using pytest
 
 Trade Center Endpoints tested:

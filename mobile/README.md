@@ -1,4 +1,4 @@
-# Dynasty Dreams Mobile App
+# Dynastats Fantasy Sports Mobile App
 
 ## Setup
 

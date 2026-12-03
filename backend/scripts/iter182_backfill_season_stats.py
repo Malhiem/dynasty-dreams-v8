@@ -41,7 +41,7 @@ load_dotenv("/app/backend/.env")
 
 NHL_LANDING = "https://api-web.nhle.com/v1/player/{nhl_id}/landing"
 TIMEOUT = httpx.Timeout(10.0, connect=4.0)
-HEADERS = {"User-Agent": "DynastyDreams/iter182 (+contact@dynastydreams)"}
+HEADERS = {"User-Agent": "Dynastats/iter182 (+contact@dynastydreams)"}
 
 # (NHL season code → frontend season slug). NHL stats API encodes
 # 2024-25 as `20242025`, 2023-24 as `20232024`. Game type 2 = regular,

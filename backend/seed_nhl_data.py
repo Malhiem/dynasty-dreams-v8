@@ -1,7 +1,7 @@
 """
 NHL Player Data Seeder
 Fetches real NHL player stats from the official NHL API via nhlpy
-and seeds them into MongoDB for the Dynasty Dreams platform.
+and seeds them into MongoDB for the Dynastats Fantasy Sports platform.
 """
 import asyncio
 import os

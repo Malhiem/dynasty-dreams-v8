@@ -1,4 +1,4 @@
-"""Iteration 12 — Dynasty Dreams Phase 12 live-scoring + demo seed tests.
+"""Iteration 12 — Dynastats Fantasy Sports Phase 12 live-scoring + demo seed tests.
 
 Covers:
   - GET /api/live-scoring summary shape + non-empty games

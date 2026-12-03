@@ -94,7 +94,7 @@ async def main():
             "player_id": pid,
             "headline": headlines[i % len(headlines)].format(name=pl.get("name", "Player")),
             "url": f"https://nhl.example/news/{pid}",
-            "source": "Dynasty Dreams Newswire",
+            "source": "Dynastats Fantasy Sports Newswire",
             "published_at": published_at,
         })
         news_inserted += 1

@@ -1,5 +1,5 @@
 """
-Test Suite for Dynasty Dreams Roster Management & Scoring Engine
+Test Suite for Dynastats Fantasy Sports Roster Management & Scoring Engine
 Tests: Roster CRUD, Scoring Config, Fantasy Points Calculation, Rotisserie Standings
 """
 import pytest

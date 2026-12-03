@@ -71,7 +71,7 @@ export default function RegisterPage() {
         <div className="w-full max-w-md">
           <div className="lg:hidden flex items-center gap-3 mb-8">
             <Trophy size={40} weight="duotone" className="text-[#00D2FF]" />
-            <span className="font-heading text-2xl font-bold tracking-tight text-white">DYNASTY DREAMS</span>
+            <span className="font-heading text-2xl font-bold tracking-tight text-white">DYNASTATS FANTASY SPORTS</span>
           </div>
 
           <h2 className="font-heading text-3xl font-bold text-white mb-2">CREATE ACCOUNT</h2>

@@ -3,7 +3,7 @@
 User asked: "A minimal Workbox service worker (cache-first for the app
 shell, stale-while-revalidate for /api/matchups + /api/leagues/*/
 standings, network-only for writes) would let users open
-DynastyDreams on the subway and see their last roster + scores
+Dynastats on the subway and see their last roster + scores
 instantly — then PTR forces a fresh pull when they're back on signal."
 
 Rather than ship the Workbox runtime (~30 KB gzipped) we hand-rolled

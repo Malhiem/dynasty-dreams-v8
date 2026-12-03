@@ -1,4 +1,4 @@
-# Dynasty Dreams — Mobile Deploy Guide
+# Dynastats Fantasy Sports — Mobile Deploy Guide
 
 This guide covers configuring the React Native (Expo) app for **real-device push notifications** and shipping to the App Store / Play Store.
 
@@ -47,7 +47,7 @@ Open the app on a real device, log in, then from the backend:
 curl -X POST $REACT_APP_BACKEND_URL/api/push/test -H "Authorization: Bearer $TOKEN"
 ```
 
-You should see "Dynasty Dreams · Push notifications are working! 🏒" within seconds.
+You should see "Dynastats Fantasy Sports · Push notifications are working! 🏒" within seconds.
 
 ---
 
@@ -72,7 +72,7 @@ eas submit -p android   # uploads .aab → Google Play Console
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | `[push] No Expo projectId found; skipping push registration` in logs | `app.json` still has placeholder UUID | Re-run `eas init` |
-| Token registers but no push arrives on device | Notification permissions denied | Settings → Dynasty Dreams → Notifications → Allow |
+| Token registers but no push arrives on device | Notification permissions denied | Settings → Dynastats Fantasy Sports → Notifications → Allow |
 | `DeviceNotRegistered` errors in backend logs | Tester uninstalled and reinstalled the app | Backend auto-deactivates token; re-login refreshes it |
 | Pushes work in dev but not in TestFlight | iOS APNs entitlement missing | `eas credentials -p ios` → "Push Key" → "Set up a new key" |
 

@@ -1,4 +1,4 @@
-# Disposable test stack for Dynasty Dreams. Nothing here may point at shared or
+# Disposable test stack for Dynastats Fantasy Sports. Nothing here may point at shared or
 # production data: Mongo is private to this Compose project and is never
 # published to the host.
 #

@@ -1,4 +1,4 @@
-# Dynasty Dreams — Security Threat Model & Conventions
+# Dynastats Fantasy Sports — Security Threat Model & Conventions
 
 > **Audience**: backend + frontend contributors. Read this before adding any
 > new HTTP endpoint, Socket.IO room, or admin action. Last updated

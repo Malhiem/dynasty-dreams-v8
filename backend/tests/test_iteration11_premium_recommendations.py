@@ -1,4 +1,4 @@
-"""Iteration 11 backend tests — Dynasty Dreams Phase 11.
+"""Iteration 11 backend tests — Dynastats Fantasy Sports Phase 11.
 
 Tests:
   * League Premium metadata endpoint (GET /api/leagues/{id}/premium)

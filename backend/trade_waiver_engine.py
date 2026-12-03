@@ -1,5 +1,5 @@
 """
-Trade & Waiver Wire Engine for Dynasty Dreams.
+Trade & Waiver Wire Engine for Dynastats Fantasy Sports.
 Handles trade proposals, voting, processing, trade block,
 FAAB waivers, claims, and waiver order.
 """

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Dynasty Dreams Backend API Tests
+Dynastats Fantasy Sports Backend API Tests
 Tests all API endpoints for the NHL fantasy sports platform using pytest
 """
 
@@ -51,7 +51,7 @@ class TestHealthEndpoints:
         assert response.status_code == 200
         data = response.json()
         assert "message" in data
-        assert "Dynasty Dreams" in data["message"]
+        assert "Dynastats Fantasy Sports" in data["message"]
 
     def test_health_endpoint(self, api_client):
         """Test GET /api/health returns healthy status"""

@@ -1,5 +1,5 @@
 """
-Test Matchup Simulation Engine - Dynasty Dreams Iteration 5
+Test Matchup Simulation Engine - Dynastats Fantasy Sports Iteration 5
 Tests: Schedule generation, matchup retrieval, week simulation, standings updates
 """
 import uuid
