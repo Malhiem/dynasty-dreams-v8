@@ -37,7 +37,10 @@ async def _broadcast(*a, **kw): return await _deps["broadcast_to_room"](*a, **kw
 # player. Stops the math from drifting across the codebase.
 def _synth_player_cap_hit(player: dict) -> int:
     p_points = int(player.get("points") or 0)
-    p_fp = float(player.get("fantasy_points") or 0)
+    # Synthetic contracts are sized on platform-default scoring, from stats, not
+    # from the stored `fantasy_points` (which nothing keeps current).
+    from services.condition_metrics import season_fantasy_points, stat_view
+    p_fp = season_fantasy_points(stat_view(player), None)
     is_g = (player.get("player_type") == "goalie") or (player.get("position") == "G")
     if is_g:
         addition = 9_500_000 if p_fp >= 300 else (

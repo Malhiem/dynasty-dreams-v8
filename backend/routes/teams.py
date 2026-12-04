@@ -638,7 +638,8 @@ async def buy_out_contract(team_id: str, player_id: str, payload: BuyoutInput, r
     player = await db.players.find_one({"_id": ObjectId(player_id)})
     if not player:
         raise HTTPException(status_code=404, detail="Player not found")
-    fpts_season = float(player.get("fantasy_points") or 0.0)
+    from services.condition_metrics import season_fantasy_points, stat_view
+    fpts_season = season_fantasy_points(stat_view(player), None)
     points = int(player.get("points") or 0)
     is_g = player.get("player_type") == "goalie" or player.get("position") == "G"
     contract = (player.get("contract") or {})

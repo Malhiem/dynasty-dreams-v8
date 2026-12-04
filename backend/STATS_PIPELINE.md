@@ -75,3 +75,15 @@ shows the last refresh, the catch-up cursor and the number of failed games.
   while there is still a gap the next run follows after 5 seconds instead of 10 minutes,
   so about 60 days of games should clear in minutes, not an hour. Failed games still hold
   the cursor until they hit the 5-attempt cap.
+
+## Closing a week, and season fantasy points
+
+- `POST /matchups/simulate-week` refuses (409) until the week is ready
+  (`services/week_readiness.py`): its last day has passed (Eastern), the catch-up has
+  collected through that day, no recorded game in it is unfinished, and every finished
+  game in the 3-day correction window has had its first re-read. Leagues with no
+  `season_start_date`, or where the stats feed has never run, are not held. Closed weeks
+  are still never recomputed.
+- Season fantasy points come from `services/condition_metrics.season_points_in_league`
+  (stats under the league's scoring). `players.fantasy_points` is not maintained by any
+  job and is used only when a player has no stats at all.

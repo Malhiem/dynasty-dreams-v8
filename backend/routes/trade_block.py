@@ -91,7 +91,8 @@ async def add_to_trade_block(input: TradeBlockItemCreate, request: Request):
         item_doc["points"] = int(season.get("points") or player.get("points") or 0)
         item_doc["plus_minus"] = int(season.get("plus_minus") or player.get("plus_minus") or 0)
         item_doc["games_played"] = gp
-        fpts = float(player.get("fantasy_points") or season.get("fantasy_points") or 0)
+        from services.condition_metrics import season_points_in_league
+        fpts = await season_points_in_league(db, player, input.league_id)
         item_doc["fantasy_points"] = round(fpts, 1)
         item_doc["fantasy_ppg"] = round(fpts / gp, 2) if gp else 0.0
 
@@ -450,7 +451,8 @@ async def refresh_trade_block_stats(league_id: str, request: Request):
             continue
         season = player.get("season_stats") or {}
         gp = int(season.get("games_played") or player.get("games_played") or 0)
-        fpts = float(player.get("fantasy_points") or season.get("fantasy_points") or 0)
+        from services.condition_metrics import season_points_in_league
+        fpts = await season_points_in_league(db, player, league_id)
         patch = {
             "goals": int(season.get("goals") or player.get("goals") or 0),
             "assists": int(season.get("assists") or player.get("assists") or 0),

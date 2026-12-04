@@ -51,7 +51,8 @@ async def test_backfills_missing_name_from_players_collection():
         assert refreshed["nhl_team"] == "TST"
         assert refreshed["points"] == 55
         assert refreshed["age"] == 27
-        assert refreshed["fantasy_points"] == 88.4
+        # Worked out from the stats (25 x 3 + 30 x 2 + 5 x 1), not the stale stored 88.4.
+        assert refreshed["fantasy_points"] == 140.0
     finally:
         await db.trade_block.delete_one({"_id": row_id})
         await db.players.delete_one({"_id": player_id})

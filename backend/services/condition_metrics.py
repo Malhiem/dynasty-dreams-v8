@@ -105,6 +105,25 @@ def season_fantasy_points(player: dict, scoring_cfg: Optional[dict]) -> float:
     return float(player.get("fantasy_points", 0) or 0)
 
 
+def stat_view(player: dict) -> dict:
+    """The player's season stats as one flat dict: top-level fields, filled in
+    from `season_stats` where the top level has none."""
+    return {**(player.get("season_stats") or {}), **{k: v for k, v in player.items() if v is not None}}
+
+
+async def league_scoring(db, league_id) -> Optional[dict]:
+    """The league's `scoring_configs` document (None: platform defaults)."""
+    if not league_id:
+        return None
+    return await db.scoring_configs.find_one({"league_id": str(league_id)})
+
+
+async def season_points_in_league(db, player: dict, league_id) -> float:
+    """Season fantasy points for a player under a league's scoring. Use this,
+    not the stored `players.fantasy_points`, which nothing keeps current."""
+    return season_fantasy_points(stat_view(player), await league_scoring(db, league_id))
+
+
 def live_fantasy_points(player: dict, scoring_cfg: Optional[dict]) -> float:
     """Season fantasy points plus the games being played right now, so the
     number moves during a game and does not count a game twice once the

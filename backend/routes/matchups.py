@@ -1017,6 +1017,13 @@ async def simulate_week(input: SimulateWeekRequest, request: Request):
     if any(not ObjectId.is_valid(m.get(f"{side}_team_id", "")) for m in matchups for side in ("home", "away")):
         raise HTTPException(status_code=400, detail="Fill all open schedule slots before simulating this week")
 
+    # Scores are written once and never recomputed, so do not close a week that
+    # is still being played, collected or corrected.
+    from services.week_readiness import week_blockers
+    blockers = await week_blockers(db, league, input.week)
+    if blockers:
+        raise HTTPException(status_code=409, detail="Week is not ready to close: " + " ".join(blockers))
+
     config = await db.scoring_configs.find_one({"league_id": input.league_id})
     scoring_format = league.get("scoring_format", "head_to_head")
 

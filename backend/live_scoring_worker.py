@@ -107,6 +107,14 @@ async def _apply_player_updates(db, game_id: int, gm_type: int, game_state: str,
         await db.players.update_one({"nhl_id": p["nhl_id"]}, update)
 
 
+def _as_utc(value):
+    """Mongo hands datetimes back without a timezone; the game dates we compare
+    them to carry one. Treat stored values as UTC so the comparison cannot raise."""
+    if isinstance(value, datetime) and value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value
+
+
 def _fantasy_points_from_live(live: Dict[str, Any], is_goalie: bool) -> float:
     """Use the Dynastats Fantasy Sports default scoring weights against live deltas."""
     if is_goalie:
@@ -206,7 +214,7 @@ async def _recompute_team_live_totals(db):
     async for op in db.player_ownership_periods.find({}):
         key = f"{op['player_id']}:{op['league_id']}"
         _ownership_cache.setdefault(key, []).append(
-            (op["acquired_at"], op.get("released_at"))
+            (_as_utc(op["acquired_at"]), _as_utc(op.get("released_at")))
         )
 
     def _owned_at_game(pid: str, lid: str, game_date_str: str) -> bool:

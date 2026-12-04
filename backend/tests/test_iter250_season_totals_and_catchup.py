@@ -551,3 +551,94 @@ def test_a_long_gap_is_worked_off_with_all_games_fetched_a_few_at_a_time(securit
     out = cu(f2)
     assert out["caught_up"] and out["through"] == "2026-12-03"
     assert sorted(f2.calls) == sorted([GID + 25] + [GID + i for i in range(30, 40)])   # only what is missing
+
+
+def test_ownership_dates_from_mongo_compare_with_game_dates():
+    from live_scoring_worker import _as_utc
+    naive = datetime(2026, 12, 1, 12, 0)                    # what Mongo returns
+    game_day = datetime(2026, 12, 2, tzinfo=timezone.utc)
+    assert _as_utc(naive) <= game_day
+    assert _as_utc(None) is None and _as_utc(game_day) is game_day
+
+
+# ── closing a week ───────────────────────────────────────────────────────────
+from services.week_readiness import week_blockers
+
+LEAGUE = {"season_start_date": "2026-11-23", "matchup_length_days": 7}        # week 1: Nov 23 to Nov 29
+
+
+def blockers(week=1, now=None):
+    return run(lambda db: week_blockers(db, LEAGUE, week, now or datetime(2026, 12, 2, 15, 0, tzinfo=timezone.utc)))
+
+
+@pytest.fixture
+def clean_feed(security_db):
+    """Own the catch-up cursor and ledger rows for the week; restore afterwards."""
+    prior = security_db.system_state.find_one({"_id": "game_catchup"})
+    yield
+    security_db.games.delete_many({"nhl_game_id": {"$gte": GID}})
+    security_db.processed_games.delete_many({"_id": {"$gte": GID}})
+    if prior:
+        security_db.system_state.replace_one({"_id": "game_catchup"}, prior, upsert=True)
+    else:
+        security_db.system_state.delete_one({"_id": "game_catchup"})
+
+
+def test_a_week_still_being_played_cannot_be_closed():
+    assert "runs through 2026-11-29" in blockers(now=datetime(2026, 11, 29, 20, 0, tzinfo=timezone.utc))[0]
+    assert blockers(week=2, now=datetime(2026, 12, 2, 15, 0, tzinfo=timezone.utc))[0].startswith("Week 2 runs through 2026-12-06")
+    assert run(lambda db: week_blockers(db, {}, 1)) == []                      # no dates to judge: always ready
+
+
+def test_a_week_waits_for_results_and_the_correction_check(security_db, clean_feed):
+    assert blockers() == []                                                    # no stats feed here: nothing to wait for
+    seed_cursor(security_db, "2026-11-27")
+    assert "still being collected" in blockers()[0]
+    seed_cursor(security_db, "2026-11-29")
+    run(lambda db: game_catchup.record_game(db, game(1), "2026-11-29", [], NOW))
+    run(lambda db: db.games.insert_one({"nhl_game_id": GID + 2, "date": "2026-11-28", "state": "LIVE"}))
+    msgs = blockers(now=datetime(2026, 11, 30, 15, 0, tzinfo=timezone.utc))
+    assert any("not finished" in m for m in msgs) and any("stat-correction" in m for m in msgs)
+    security_db.games.delete_one({"nhl_game_id": GID + 2})
+    security_db.processed_games.update_one({"_id": GID + 1}, {"$set": {"rechecks": 1}})
+    assert blockers(now=datetime(2026, 11, 30, 15, 0, tzinfo=timezone.utc)) == []
+    # a game past the correction window no longer holds the week
+    security_db.processed_games.update_one({"_id": GID + 1}, {"$unset": {"rechecks": ""}})
+    assert blockers(now=datetime(2026, 12, 20, 15, 0, tzinfo=timezone.utc)) == []
+
+
+def test_simulate_week_refuses_a_week_that_is_not_ready():
+    src = open(os.path.join(os.path.dirname(__file__), "..", "routes", "matchups.py")).read()
+    body = src[src.index("async def simulate_week"):]
+    assert body.index("week_blockers(db, league, input.week)") < body.index('"status": "completed"')
+    assert "status_code=409" in body[body.index("week_blockers"):body.index("week_blockers") + 300]
+
+
+# ── one source for season fantasy points ─────────────────────────────────────
+def test_stored_fantasy_points_are_ignored_when_stats_exist():
+    from services.condition_metrics import season_fantasy_points, stat_view
+    p = {"position": "C", "fantasy_points": 100, "goals": 10, "assists": 10, "games_played": 20}
+    assert season_fantasy_points(stat_view(p), None) == 50.0                   # 10 x 3 + 10 x 2, default scoring
+    only_nested = {"position": "C", "fantasy_points": 100, "season_stats": {"goals": 4, "games_played": 5}}
+    assert season_fantasy_points(stat_view(only_nested), None) == 12.0         # stats read from season_stats
+    assert season_fantasy_points(stat_view({"position": "C", "fantasy_points": 77}), None) == 77   # no stats: stored value
+
+
+def test_points_follow_the_leagues_own_scoring(security_db):
+    from services.condition_metrics import season_points_in_league
+    lid = f"t250-{uuid.uuid4().hex[:8]}"
+    security_db.scoring_configs.insert_one({"league_id": lid, "skater_scoring": {"goals": 10, "assists": 1}})
+    p = {"position": "C", "fantasy_points": 100, "goals": 3, "assists": 2, "games_played": 5}
+    try:
+        assert run(lambda db: season_points_in_league(db, p, lid)) == 32.0
+        assert run(lambda db: season_points_in_league(db, p, None)) == 13.0     # platform default
+    finally:
+        security_db.scoring_configs.delete_one({"league_id": lid})
+
+
+def test_cap_hits_and_contracts_size_from_stats_not_the_stored_value():
+    from routes.waivers import _synth_player_cap_hit
+    stale = {"position": "G", "player_type": "goalie", "fantasy_points": 400, "wins": 0, "saves": 0, "games_played": 0}
+    assert _synth_player_cap_hit(stale) == 9_500_000                           # no stats yet: stored value stands
+    real = {**stale, "wins": 2, "saves": 100, "games_played": 5}               # 2 x 5 + 100 x 0.2 = 30 points
+    assert _synth_player_cap_hit(real) == 1_200_000
