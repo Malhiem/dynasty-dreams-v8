@@ -2,7 +2,7 @@
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { PlayerProjectionLine, TeamProjectionLine } from "../ProjectionResult";
-import { projectionNote, signed, type PlayerProjection } from "../weekProjection";
+import { projectionNote, rateBasisText, signed, type PlayerProjection } from "../weekProjection";
 
 const player = (over: Partial<PlayerProjection> = {}): PlayerProjection => ({
   player_id: "p1", scheduled_games: 4, expected_games: 4, games_played: 4,
@@ -20,6 +20,13 @@ test("notes explain a goalie's back-to-back and unavailable players", () => {
   expect(projectionNote(player({ note: "injured" }))).toBe("Injured: not projected");
   expect(projectionNote(player({ note: "suspended" }))).toBe("Suspended: not projected");
   expect(projectionNote(player())).toBeNull();
+});
+
+test("day-to-day players and early-season rates are explained", () => {
+  expect(projectionNote(player({ note: "day_to_day", expected_games: 2 }))).toBe("Day-to-day: about 2 of 4 games");
+  expect(rateBasisText(player({ rate_basis: "blend", current_season_weight: 0.25 }))).toBe("Mix of last season (75%) and this season");
+  expect(rateBasisText(player({ rate_basis: "previous" }))).toBe("Based on last season's rate");
+  expect(rateBasisText(player({ rate_basis: "current" }))).toBeNull();
 });
 
 test("a player line shows the difference, the projection and the verdict", () => {

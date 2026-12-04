@@ -118,7 +118,8 @@ A player's projection is points per game (season totals under the league's scori
 
 - games = the NHL games their team played that week (`games`, by team abbreviation and date);
 - goalies skip the second game of a back-to-back (4 games with one back-to-back = 3; three in a row = 2);
-- an injured (IR, IR-LT, OUT) or suspended player is projected for 0 games.
+- an injured (IR, IR-LT, OUT) or suspended player is projected for 0 games; a day-to-day player (DTD, no IR needed) for half of them (`DAY_TO_DAY_SHARE`);
+- points per game mixes last season (`player_season_stats`) with this season: this season's weight is games played / 20 (`BLEND_FULL_GAMES`), so early weeks lean on last season; a rookie uses this season only.
 
 A player or team "met" the projection when within 1 point or 5% (whichever is larger); otherwise it exceeded
 or fell below it. The projection is saved in `week_projections` when the week closes (or the first time it is

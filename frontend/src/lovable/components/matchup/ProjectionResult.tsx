@@ -1,5 +1,5 @@
 import { Minus, TrendingDown, TrendingUp } from "lucide-react";
-import { RESULT_LABEL, RESULT_TONE, projectionNote, signed, type PlayerProjection, type TeamProjection } from "./weekProjection";
+import { RESULT_LABEL, RESULT_TONE, projectionNote, rateBasisText, signed, type PlayerProjection, type TeamProjection } from "./weekProjection";
 
 const ICON = { exceeded: TrendingUp, met: Minus, below: TrendingDown };
 
@@ -7,8 +7,10 @@ const ICON = { exceeded: TrendingUp, met: Minus, below: TrendingDown };
 export function PlayerProjectionLine({ proj }: { proj: PlayerProjection }) {
   const Icon = ICON[proj.result];
   const note = projectionNote(proj);
+  const basis = rateBasisText(proj);
   return (
-    <div className="flex flex-col items-end" data-testid={`projection-player-${proj.player_id}`} data-result={proj.result}>
+    <div className="flex flex-col items-end" data-testid={`projection-player-${proj.player_id}`} data-result={proj.result}
+         title={basis ? `${RESULT_LABEL[proj.result]}. ${basis}.` : undefined}>
       <p className={`text-xs font-medium tabular-nums flex items-center gap-1 ${RESULT_TONE[proj.result]}`} title={RESULT_LABEL[proj.result]}>
         <Icon className="h-3 w-3" aria-hidden />
         {signed(proj.difference)}

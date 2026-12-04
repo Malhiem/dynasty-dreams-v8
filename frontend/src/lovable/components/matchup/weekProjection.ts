@@ -10,7 +10,9 @@ export interface PlayerProjection {
   actual: number;
   difference: number;
   result: ProjectionResult;
-  note: "injured" | "suspended" | "back_to_back" | null;
+  note: "injured" | "suspended" | "day_to_day" | "back_to_back" | null;
+  rate_basis?: "current" | "blend" | "previous" | "none";
+  current_season_weight?: number;
 }
 
 export interface TeamProjection {
@@ -39,6 +41,14 @@ export const signed = (n: number) => `${n > 0 ? "+" : n < 0 ? "−" : ""}${Math.
 export function projectionNote(p: PlayerProjection): string | null {
   if (p.note === "injured") return "Injured: not projected";
   if (p.note === "suspended") return "Suspended: not projected";
+  if (p.note === "day_to_day") return `Day-to-day: about ${p.expected_games} of ${p.scheduled_games} games`;
   if (p.note === "back_to_back") return `Back-to-back: ${p.expected_games} of ${p.scheduled_games} games`;
+  return null;
+}
+
+/** Where the points-per-game behind a projection came from, for a tooltip. */
+export function rateBasisText(p: PlayerProjection): string | null {
+  if (p.rate_basis === "previous") return "Based on last season's rate";
+  if (p.rate_basis === "blend") return `Mix of last season (${Math.round((1 - (p.current_season_weight ?? 0)) * 100)}%) and this season`;
   return null;
 }

@@ -7,7 +7,8 @@ from datetime import date, datetime, timezone
 from bson import ObjectId
 from motor.motor_asyncio import AsyncIOMotorClient
 
-from services.week_projection import expected_games, unavailable_reason, verdict, week_projection
+from services.week_projection import (blended_points_per_game, expected_games, is_day_to_day, previous_season_label,
+                                      project_player, unavailable_reason, verdict, week_projection)
 
 D = lambda n: date(2026, 11, n)
 
@@ -31,6 +32,37 @@ def test_injured_and_suspended_players_are_not_expected():
     assert unavailable_reason({"injury_status": "Suspended"}) == "suspended"
     assert unavailable_reason({"injury_status": "DTD"}) is None
     assert unavailable_reason({"injury_status": "Healthy"}) is None
+
+
+def test_day_to_day_is_hurt_but_not_out():
+    for status in ("DTD", "Day-to-Day", "Questionable"):
+        assert is_day_to_day({"injury_status": status}) and unavailable_reason({"injury_status": status}) is None
+    assert not is_day_to_day({"injury_status": "IR"}) and not is_day_to_day({"injury_status": "Healthy"})
+
+
+def test_day_to_day_player_is_projected_for_half_the_games():
+    games = [{"home_team_abbr": "TOR", "away_team_abbr": "BOS", "date": f"2026-11-{d}"} for d in (10, 12, 13, 15)]
+    skater = {"_id": ObjectId(), "position": "C", "team": "TOR", "games_played": 10, "goals": 10, "assists": 10, "injury_status": "DTD"}
+    row = project_player(skater, games, None, set())
+    assert (row["scheduled_games"], row["expected_games"], row["note"], row["projected"]) == (4, 2.0, "day_to_day", 10.0)
+
+
+SKATER_CUR = {"games_played": 10, "goals": 10, "assists": 10}                # 5.0 a game
+
+def test_early_season_leans_on_last_season_then_hands_over():
+    prior = {"games_played": 10, "goals": 20, "assists": 20}                 # 10.0 a game
+    # 5 games in (weight 0.25): 0.25 * 5.0 + 0.75 * 10.0
+    early = {"games_played": 5, "goals": 5, "assists": 5}
+    assert blended_points_per_game(early, prior, False, None) == (8.75, "blend", 0.25)
+    assert blended_points_per_game({"games_played": 20, "goals": 20, "assists": 20}, prior, False, None)[1:] == ("current", 1.0)
+    assert blended_points_per_game({}, prior, False, None) == (10.0, "previous", 0.0)       # nothing played yet
+    assert blended_points_per_game(early, None, False, None) == (5.0, "current", 1.0)      # a rookie
+    assert blended_points_per_game({}, None, False, None) == (0.0, "none", 0.0)
+
+
+def test_previous_season_label_follows_the_week():
+    assert previous_season_label(datetime(2026, 11, 9, tzinfo=timezone.utc)) == "2025-26"
+    assert previous_season_label(datetime(2027, 2, 1, tzinfo=timezone.utc)) == "2025-26"
 
 
 def test_verdict_has_a_tolerance_band():
@@ -79,6 +111,8 @@ def test_closed_week_projection_is_per_game_times_expected_games_and_is_kept():
         await db.matchups.insert_one({"league_id": str(lid), "week": 1, "status": "completed",
                                       "home_team_id": str(tid), "away_team_id": str(ObjectId())})
         try:
+            await db.player_season_stats.insert_one({"player_id": ids[2], "season": "2025-26", "season_type": "regular",
+                                                     "games_played": 10, "goals": 20, "assists": 20, "sog": 0})
             first = await week_projection(db, league, 1)
             team = first["teams"][str(tid)]["players"]
             skater, goalie, hurt = (team[i] for i in ids)
@@ -87,6 +121,8 @@ def test_closed_week_projection_is_per_game_times_expected_games_and_is_kept():
             assert (goalie["scheduled_games"], goalie["expected_games"], goalie["note"]) == (4, 3, "back_to_back")
             assert goalie["projected"] == 15.0
             assert (hurt["expected_games"], hurt["projected"], hurt["note"], hurt["result"]) == (0, 0.0, "injured", "met")
+            assert skater["rate_basis"] == "current"
+            assert (hurt["rate_basis"], hurt["current_season_weight"], hurt["points_per_game"]) == ("blend", 0.5, 7.5)
 
             # A later injury does not rewrite the closed week.
             await db.players.update_one({"_id": ObjectId(ids[0])}, {"$set": {"injury_status": "IR"}})
@@ -97,6 +133,7 @@ def test_closed_week_projection_is_per_game_times_expected_games_and_is_kept():
             await db.matchups.delete_many({"league_id": str(lid)})
             await db.week_projections.delete_many({"league_id": str(lid)})
             await db.player_ownership_periods.delete_many({"league_id": str(lid)})
+            await db.player_season_stats.delete_many({"player_id": ids[2]})
             await db.games.delete_many({"nhl_game_id": {"$in": gids}})
             await db.players.delete_many({"_id": {"$in": [ObjectId(i) for i in ids]}})
     run(go)
