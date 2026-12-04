@@ -226,7 +226,7 @@ def _build_playoff_bracket(
 
     # Same ranking as standings (`services/standings_rank.rank_teams`), so seeds match the table.
     from services.standings_rank import rank_teams
-    ranked = rank_teams(teams, h2h)
+    ranked = rank_teams(teams, h2h, league)
     if is_consolation:
         # Consolation seeds = teams ranked BELOW the playoff cut
         playoff_count = int(league.get("playoff_teams") or 0)
@@ -1483,7 +1483,7 @@ async def simulate_week(input: SimulateWeekRequest, request: Request):
                     # Skip if someone in this division already crowned this season
                     if any(t.get("division_winner_at") for t in div_teams):
                         continue
-                    div_teams_sorted = rank_teams(div_teams, h2h)   # 1st in the division, as the standings show it
+                    div_teams_sorted = rank_teams(div_teams, h2h, league, all_league_teams)   # 1st in the division, as the standings show it
                     winner_team = div_teams_sorted[0]
                     winner_id = str(winner_team["_id"])
                     winner_name = winner_team.get("name", "Unknown")

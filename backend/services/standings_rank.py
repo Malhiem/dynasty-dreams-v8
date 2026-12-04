@@ -1,12 +1,11 @@
 """Ranking teams for standings, division/conference ranks and playoff seeding,
 and for crowning division winners.
 
-Shared ranking (`rank_teams`), best first:
-  1. most wins;
-  2. most wins against the other teams tied with them;
-  3. most points scored (season, plus any live points);
-  4. most points scored against the other teams tied with them.
-A final sort on team id only keeps the order stable when two teams are level on all of it.
+Shared ranking (`rank_teams`), best first: most wins, then the league's tiebreakers in the
+order its league manager chose (`standings_tiebreakers`, one of TIEBREAKER_OPTIONS each). The
+default is: wins against the other tied teams, points scored (season, plus any live points),
+points scored against the other tied teams. A final sort on team id only keeps the order
+stable when two teams are level on all of it.
 
 A division winner is the team ranked 1st among that division's teams by the same rule.
 
@@ -59,23 +58,68 @@ async def load_head_to_head(db, league_id: str) -> HeadToHead:
     return head_to_head(rows)
 
 
+# What a league manager can choose to break ties on wins, in the order they pick.
+TIEBREAKER_OPTIONS = {
+    "head_to_head_wins": "Most wins against the other tied teams",
+    "division_wins": "Most wins against teams in their own division",
+    "conference_wins": "Most wins against teams in their own conference",
+    "points_for": "Most points scored",
+    "head_to_head_points": "Most points scored against the other tied teams",
+}
+DEFAULT_TIEBREAKERS = ["head_to_head_wins", "points_for", "head_to_head_points"]
+
+
+def valid_tiebreakers(value) -> bool:
+    return (isinstance(value, list) and len(value) == len(set(value))
+            and all(v in TIEBREAKER_OPTIONS for v in value))
+
+
+def tiebreaker_order(league: Optional[dict]) -> List[str]:
+    """The league's chosen order, or the default when it has none (or a stale one)."""
+    chosen = (league or {}).get("standings_tiebreakers")
+    return list(chosen) if valid_tiebreakers(chosen) else list(DEFAULT_TIEBREAKERS)
+
+
 def _against(h2h: Optional[HeadToHead], team: dict, others: List[dict], field: str) -> float:
     mine = (h2h or {}).get(str(team["_id"]), {})
     return sum(mine.get(str(o["_id"]), {}).get(field, 0) for o in others if o is not team)
 
 
-def rank_teams(teams: List[dict], h2h: Optional[HeadToHead] = None) -> List[dict]:
-    """Teams best first, by the rule in the module docstring."""
+def _wins_in_group(h2h: Optional[HeadToHead], team: dict, group_of: Dict[str, object]) -> float:
+    """Wins against every team that shares the team's division (or conference)."""
+    group = group_of.get(str(team["_id"]))
+    if not group:
+        return 0
+    return sum(rec.get("wins", 0) for opp, rec in (h2h or {}).get(str(team["_id"]), {}).items()
+               if group_of.get(opp) == group)
+
+
+def rank_teams(teams: List[dict], h2h: Optional[HeadToHead] = None, league: Optional[dict] = None,
+               universe: Optional[List[dict]] = None) -> List[dict]:
+    """Teams best first: most wins, then the league's tiebreakers in its chosen order.
+    `universe` is every team in the league, used to find divisions and conferences when
+    `teams` is only one of them."""
+    order = tiebreaker_order(league)
+    everyone = universe if universe is not None else teams
+    division_of = {str(t["_id"]): t.get("division") for t in everyone}
+    conference_of = {str(t["_id"]): t.get("conference") for t in everyone}
     by_wins: Dict[int, List[dict]] = defaultdict(list)
     for t in teams:
         by_wins[_wins(t)].append(t)
+
+    def value(name: str, t: dict, tied: List[dict]) -> float:
+        if name == "head_to_head_wins":
+            return _against(h2h, t, tied, "wins")
+        if name == "head_to_head_points":
+            return _against(h2h, t, tied, "points")
+        if name == "division_wins":
+            return _wins_in_group(h2h, t, division_of)
+        if name == "conference_wins":
+            return _wins_in_group(h2h, t, conference_of)
+        return points_scored(t)
+
     ranked: List[dict] = []
     for wins in sorted(by_wins, reverse=True):
         tied = by_wins[wins]
-        ranked.extend(sorted(tied, key=lambda t: (
-            -_against(h2h, t, tied, "wins"),
-            -points_scored(t),
-            -_against(h2h, t, tied, "points"),
-            str(t.get("_id") or ""),
-        )))
+        ranked.extend(sorted(tied, key=lambda t: tuple(-value(n, t, tied) for n in order) + (str(t.get("_id") or ""),)))
     return ranked

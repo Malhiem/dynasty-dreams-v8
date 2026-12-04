@@ -130,9 +130,12 @@ history), and a goalie's rest days are inferred from the schedule, not from who 
 ## Standings order and division crown
 
 `services/standings_rank.py`. Standings, division/conference ranks and playoff seeding (`rank_teams`):
-most wins, then most wins against the other teams tied with them, then most points scored, then most points
-scored against the tied teams (team id last, only to keep the order stable). A division winner is crowned when
-the last regular-season week closes: the team ranked 1st among that division's teams by the same rule, so the
+most wins, then the league's tiebreakers in the order its league manager chose (League Administration >
+Tiebreakers; league field `standings_tiebreakers`). Options: wins against the other tied teams, wins in their
+own division, wins in their own conference, most points scored, points scored against the tied teams. The
+default order is wins against the tied teams, points scored, points scored against the tied teams (team id
+last, only to keep the order stable). A division winner is crowned when
+the last regular-season week closes: the team ranked 1st among that division's teams by the same order, so the
 crown always matches the division table. Head-to-head is read from closed regular-season matchup rows, so
 re-scored and commissioner-adjusted results count as they now stand. The conference winner is crowned by
 winning the conference final, not by a tiebreak.

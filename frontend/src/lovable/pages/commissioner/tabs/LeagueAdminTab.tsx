@@ -7,10 +7,11 @@
  */
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Card, CardContent } from "@/components/ui/card";
-import { Users, Calendar, Trophy } from "lucide-react";
+import { Users, Calendar, Trophy, Scale } from "lucide-react";
 import TeamsTab from "@/lovable/components/admin/TeamsTab";
 import SchedulesTab from "@/lovable/components/admin/SchedulesTab";
 import { SeasonAwardsTab } from "@/lovable/components/admin/SeasonAwardsTab";
+import StandingsTiebreakersCard from "@/lovable/components/admin/StandingsTiebreakersCard";
 
 interface LeagueAdminTabProps {
   adminSubTab: string;
@@ -41,6 +42,10 @@ export default function LeagueAdminTab({ adminSubTab, setAdminSubTab, isH2H }: L
           <Trophy className="h-4 w-4 mr-2" />
           Season Awards
         </TabsTrigger>
+        <TabsTrigger value="tiebreakers" className="data-[state=active]:bg-primary/20" data-testid="admin-tab-tiebreakers">
+          <Scale className="h-4 w-4 mr-2" />
+          Tiebreakers
+        </TabsTrigger>
       </TabsList>
       <TabsContent value="teams">
         <TeamsTab />
@@ -64,6 +69,9 @@ export default function LeagueAdminTab({ adminSubTab, setAdminSubTab, isH2H }: L
       </TabsContent>
       <TabsContent value="season-awards">
         <SeasonAwardsTab />
+      </TabsContent>
+      <TabsContent value="tiebreakers">
+        <StandingsTiebreakersCard />
       </TabsContent>
     </Tabs>
   );
