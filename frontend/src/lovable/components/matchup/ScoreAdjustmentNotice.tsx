@@ -30,12 +30,13 @@ export default function ScoreAdjustmentNotice({ matchup, league, teams = [], onC
   const tone = byCommissioner
     ? "border-amber-400/40 bg-amber-500/10 text-amber-200"
     : "border-sky-400/30 bg-sky-500/10 text-sky-200";
+  const final = `${homeName} ${Number(matchup.home_score ?? 0).toFixed(1)} – ${Number(matchup.away_score ?? 0).toFixed(1)} ${awayName}`;
   const headline = byCommissioner
     ? "Score changed by the commissioner after the week closed"
     : "Re-scored after an NHL stat correction";
 
   return (
-    <div className="mt-2 space-y-2" data-testid="score-adjustment-notice">
+    <div className="space-y-2" data-testid="score-adjustment-notice">
       {info && (
         <div className={`rounded-md border px-3 py-2 text-xs ${tone}`}>
           <button type="button" className="flex w-full items-center gap-2 text-left font-medium"
@@ -46,6 +47,7 @@ export default function ScoreAdjustmentNotice({ matchup, league, teams = [], onC
           </button>
           {open && (
             <div className="mt-2 space-y-2 text-[11px] leading-relaxed text-foreground/80" data-testid="score-adjustment-details">
+              <p data-testid="score-adjustment-final"><b>Official result:</b> {final}</p>
               {info.rescored && (
                 <p>Scores were recalculated {info.rescore_count > 1 ? `${info.rescore_count} times` : "once"} from the latest official stats
                   {info.rescored_at ? ` (last ${new Date(info.rescored_at).toLocaleString()})` : ""}.</p>

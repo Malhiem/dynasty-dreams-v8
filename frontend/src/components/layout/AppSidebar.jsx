@@ -274,8 +274,9 @@ export function AppSidebar() {
             <Trophy className="h-4 w-4 text-[#00D2FF]" />
           </div>
           {!collapsed && (
-            <h1 className="font-heading text-lg font-bold tracking-tight text-white">
-              DYNASTY<span className="text-[#00D2FF]">DREAMS</span>
+            <h1 className="font-heading font-bold tracking-tight text-white leading-none">
+              <span className="block text-lg">DYNA<span className="text-[#00D2FF]">STATS</span></span>
+              <span className="block text-[9px] font-semibold tracking-[0.22em] text-[#A1A1AA] mt-1">FANTASY SPORTS</span>
             </h1>
           )}
         </div>

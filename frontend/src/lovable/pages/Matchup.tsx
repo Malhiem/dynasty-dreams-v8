@@ -369,13 +369,7 @@ const Matchup = () => {
                   </div>
                 );
               })()}
-              {/* Transparency: NHL re-scores and commissioner adjustments, plus the commissioner's override button. */}
-              <ScoreAdjustmentNotice
-                matchup={viewingMatchup ? null : myMatchup}
-                league={league}
-                teams={leagueTeams}
-                onChanged={() => setRefreshTick((t) => t + 1)}
-              />
+
             </div>
             
             <div className="text-center px-8">
@@ -433,6 +427,16 @@ const Matchup = () => {
                 );
               })()}
             </div>
+          </div>
+
+          {/* Transparency: NHL re-scores and commissioner adjustments, plus the commissioner's override button. */}
+          <div className="mt-4">
+            <ScoreAdjustmentNotice
+              matchup={viewingMatchup ? null : myMatchup}
+              league={league}
+              teams={leagueTeams}
+              onChanged={() => setRefreshTick((t) => t + 1)}
+            />
           </div>
 
           <div className="mt-6">

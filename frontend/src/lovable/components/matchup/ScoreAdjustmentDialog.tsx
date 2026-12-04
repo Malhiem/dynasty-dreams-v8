@@ -88,7 +88,7 @@ export default function ScoreAdjustmentDialog({ open, onOpenChange, matchup, lea
             <div className="grid grid-cols-2 gap-3">
               {[[homeName, home, setHome, matchup?.home_score, "home"], [awayName, away, setAway, matchup?.away_score, "away"]].map(([name, val, set, score, side]) => (
                 <label key={side} className="space-y-1 text-xs">
-                  <span className="font-medium">{name} <span className="text-muted-foreground">(now {score})</span></span>
+                  <span className="font-medium">{name} <span className="text-muted-foreground">(now {Number(score ?? 0).toFixed(1)})</span></span>
                   <Input type="number" step="0.1" value={val} onChange={(e) => set(e.target.value)} data-testid={`adjust-${side}-points`} />
                 </label>
               ))}
