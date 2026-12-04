@@ -50,3 +50,13 @@ shows the last refresh, the catch-up cursor and the number of failed games.
   summary lists it under `missing_fields` (also in `GET /api/admin/stats-status`). To re-check, run
   `python scripts/check_nhl_fields.py` from a machine that can reach `api.nhle.com`.
 - Playoff totals are not part of `players.*` (regular season only); playoff per-game stats are in `live_stats`.
+
+## Catch-up cursor and health warnings
+
+- The catch-up uses the Eastern date (NHL schedule dates are Eastern), not UTC.
+- A tracked game that is not final holds the cursor on its day for up to 2 days
+  (`WAIT_FOR_UNFINISHED_DAYS`). Postponed games (`gameScheduleState != OK`) and games
+  still unfinished after that do not block it. Held games appear as `waiting_on`.
+- `GET /api/admin/stats-status` now returns `warnings`: failed refresh, renamed NHL
+  fields, no refresh in 36 hours, catch-up more than 3 days behind, games that failed
+  repeatedly. Staleness warnings apply only October to June.

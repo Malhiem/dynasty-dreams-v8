@@ -381,3 +381,41 @@ def test_a_player_with_no_row_this_season_is_reset_not_left_on_last_seasons_tota
     assert "goals" not in g or g.get("goals", 0) == 0 and "hits" not in g       # no skater stats added to a goalie
     assert security_db.players.find_one({"nhl_id": ids[0]})["goals"] == 5        # seed-only row untouched
     assert out["reset_to_zero"] >= 2
+
+
+def test_a_game_still_being_played_holds_its_day_open_until_it_finishes(security_db, players, ids):
+    seed_cursor(security_db, "2026-12-02")
+    f = Fake(ids, {"2026-12-03": [game(1), game(2, state="LIVE")]})
+    out = cu(f)                                   # TODAY is 12-04, so 12-03 is yesterday
+    assert out["through"] == "2026-12-02" and not out["caught_up"]
+    assert out["waiting_on"] == [{"game_id": GID + 2, "date": "2026-12-03", "state": "LIVE"}]
+    assert out["games"] == 1                      # the finished game was still recorded
+    f2 = Fake(ids, {"2026-12-03": [game(1), game(2)]})        # now it has finished
+    out = cu(f2)
+    assert out["through"] == "2026-12-03" and out["caught_up"] and f2.calls == [GID + 2]
+
+
+def test_postponed_and_long_unfinished_games_do_not_block_the_cursor(security_db, players, ids):
+    seed_cursor(security_db, "2026-11-28")
+    postponed = {**game(1, state="FUT"), "gameScheduleState": "PPD"}
+    f = Fake(ids, {"2026-11-29": [game(2, state="LIVE")], "2026-12-03": [postponed]})   # 5 days old / postponed
+    out = cu(f)
+    assert out["through"] == "2026-12-03" and out["caught_up"] and out["waiting_on"] == []
+
+
+def test_stats_warnings_say_what_needs_attention():
+    from routes.admin import stats_warnings
+    now = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
+    good = {"latest": {"ok": True, "ran_at": "2026-12-04T06:00:00+00:00", "missing_fields": []}}
+    assert stats_warnings(good, {"through": "2026-12-03"}, 0, now) == []
+    stale = {"latest": {"ok": True, "ran_at": "2026-12-01T06:00:00+00:00", "missing_fields": []}}
+    assert "36 hours" in stats_warnings(stale, {"through": "2026-12-03"}, 0, now)[0]
+    bad = {"latest": {"ok": False, "error": "NHL down", "ran_at": "2026-12-04T06:00:00+00:00"}}
+    assert "NHL down" in stats_warnings(bad, {}, 0, now)[0]
+    renamed = {"latest": {"ok": True, "ran_at": "2026-12-04T06:00:00+00:00", "missing_fields": ["realtime.hits"]}}
+    assert "realtime.hits" in stats_warnings(renamed, {}, 0, now)[0]
+    assert any("behind" in w for w in stats_warnings(good, {"through": "2026-11-20"}, 0, now))
+    assert any("2 game" in w for w in stats_warnings(good, {}, 2, now))
+    assert any("never refreshed" in w for w in stats_warnings({}, {}, 0, now))
+    july = datetime(2026, 7, 15, tzinfo=timezone.utc)
+    assert stats_warnings({}, {"through": "2026-04-20"}, 0, july) == []        # offseason: no staleness noise

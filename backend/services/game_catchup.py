@@ -25,6 +25,8 @@ import os
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional
 
+from zoneinfo import ZoneInfo
+
 from services.season_totals import season_for
 
 logger = logging.getLogger("game_catchup")
@@ -32,6 +34,7 @@ logger = logging.getLogger("game_catchup")
 FINAL_STATES = {"FINAL", "OFF"}
 TRACKED_GAME_TYPES = {2, 3}          # regular season, playoffs (not preseason)
 MAX_ATTEMPTS = 5
+WAIT_FOR_UNFINISHED_DAYS = 2          # how long an unfinished game holds its day open
 DEFAULT_INTERVAL_SEC = int(os.environ.get("GAME_CATCHUP_INTERVAL", str(10 * 60)))
 MAX_DAYS_PER_RUN = int(os.environ.get("GAME_CATCHUP_DAYS_PER_RUN", "10"))
 
@@ -102,7 +105,8 @@ async def catch_up(
     `max_days` days per run so a long gap is worked off gently over several runs."""
     from live_scoring_worker import _apply_player_updates, _flatten_boxscore
 
-    today = today or datetime.now(timezone.utc).date()
+    # NHL schedule dates are Eastern; using UTC would call a day "over" at 7-8pm ET.
+    today = today or datetime.now(ZoneInfo("America/Toronto")).date()
     now = now or datetime.now(timezone.utc)
     end = today - timedelta(days=1)
 
@@ -110,7 +114,7 @@ async def catch_up(
     cursor = state.get("through")
     start = date.fromisoformat(cursor) + timedelta(days=1) if cursor else season_floor(today)
     summary = {"from": start.isoformat(), "through": cursor, "days": 0, "games": 0, "players": 0,
-               "failed": [], "caught_up": False, "ran_at": now.isoformat()}
+               "failed": [], "waiting_on": [], "caught_up": False, "ran_at": now.isoformat()}
     if start > end:
         summary["caught_up"] = True
         return summary
@@ -133,7 +137,15 @@ async def catch_up(
         day_ok = True
         for g in games:
             gid = g.get("id")
-            if g.get("gameType") not in TRACKED_GAME_TYPES or g.get("gameState") not in FINAL_STATES:
+            if g.get("gameType") not in TRACKED_GAME_TYPES:
+                continue
+            if g.get("gameState") not in FINAL_STATES:
+                # Not finished yet (a late west-coast game, say): do not move the
+                # cursor past this day or the game is never picked up. A postponed
+                # game, or one still unfinished days later, must not block forever.
+                if g.get("gameScheduleState", "OK") == "OK" and (today - day).days <= WAIT_FOR_UNFINISHED_DAYS:
+                    day_ok = False
+                    summary["waiting_on"].append({"game_id": gid, "date": ds, "state": g.get("gameState")})
                 continue
             if await _is_recorded(db, gid):
                 continue

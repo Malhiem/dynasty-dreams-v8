@@ -155,6 +155,37 @@ async def admin_health_deep(
 # ─── Helpers ─────────────────────────────────────────────────────────
 
 
+def stats_warnings(totals: dict, catchup: dict, failed_games: int, now=None) -> list:
+    """What needs attention in the stats pipeline, in plain words. Empty when fine.
+    Staleness only counts in the NHL season (October to June)."""
+    from datetime import date, datetime, timedelta, timezone
+    now = now or datetime.now(timezone.utc)
+    out = []
+    latest = (totals or {}).get("latest") or {}
+    in_season = now.month >= 10 or now.month <= 6
+    if latest and not latest.get("ok"):
+        out.append(f"Last season-totals refresh failed: {latest.get('error')}")
+    if latest.get("missing_fields"):
+        out.append(f"NHL report fields not found (renamed?): {', '.join(latest['missing_fields'])}")
+    ran = latest.get("ran_at")
+    try:
+        ran_dt = datetime.fromisoformat(ran) if ran else None
+    except ValueError:
+        ran_dt = None
+    if in_season and (ran_dt is None or now - ran_dt > timedelta(hours=36)):
+        out.append("Season totals have not refreshed in over 36 hours" if ran_dt else "Season totals have never refreshed")
+    through = (catchup or {}).get("through")
+    if in_season and through:
+        try:
+            if date.fromisoformat(through) < now.date() - timedelta(days=3):
+                out.append(f"Game catch-up is behind: processed through {through}")
+        except ValueError:
+            pass
+    if failed_games:
+        out.append(f"{failed_games} game(s) could not be fetched after repeated tries")
+    return out
+
+
 @router.post("/admin/season-totals/refresh")
 async def admin_refresh_season_totals(request: Request):
     """Site-admin trigger: pull official NHL season totals onto players now."""
@@ -189,6 +220,7 @@ async def admin_stats_status(request: Request):
     return {
         "season_totals": totals.get("latest"),
         "game_catchup": {"through": catchup.get("through"), "latest": catchup.get("latest"), "failed_games": failed},
+        "warnings": stats_warnings(totals, catchup, failed),
     }
 
 
