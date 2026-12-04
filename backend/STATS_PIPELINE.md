@@ -126,3 +126,13 @@ or fell below it. The projection is saved in `week_projections` when the week cl
 asked for on a week closed earlier), so later injuries and trades do not change how the week is judged.
 Limits: points per game includes the week itself, injury status is as of that moment (there is no status
 history), and a goalie's rest days are inferred from the schedule, not from who the coach starts.
+
+## Standings order and division crown
+
+`services/standings_rank.py`. Standings, division/conference ranks and playoff seeding (`rank_teams`):
+most wins, then most wins against the other teams tied with them, then most points scored, then most points
+scored against the tied teams (team id last, only to keep the order stable). Division winner crown
+(`crown_order`): most wins, then most wins inside the division, then most points scored. Head-to-head is read
+from closed regular-season matchup rows, so re-scored and commissioner-adjusted results count as they now stand.
+The two rules differ, so a division's top team in the standings can differ from its crowned winner.
+The conference winner is crowned by winning the conference final, not by a tiebreak.

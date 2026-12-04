@@ -611,19 +611,11 @@ def _score(team: dict) -> float:
     return float(team.get("points_for", 0) or 0) + float(team.get("live_points", 0) or 0)
 
 
-def _rank_teams(teams: List[dict]) -> List[dict]:
-    """Sort teams by W desc, PF desc. Deterministic tiebreaker on team _id
-    so that two consecutive ranks (e.g. matchup-gen + bracket-render) agree
-    even when many teams share 0-0 records.
-    """
-    return sorted(
-        teams,
-        key=lambda t: (
-            -(t.get("wins", 0) or 0),
-            -_score(t),
-            str(t.get("_id") or ""),
-        ),
-    )
+def _rank_teams(teams: List[dict], h2h=None) -> List[dict]:
+    """Standings order (see `services/standings_rank.py`). Pass `h2h` from
+    `load_head_to_head` so ties on wins are broken by results between the tied teams."""
+    from services.standings_rank import rank_teams
+    return rank_teams(teams, h2h)
 
 
 def _games_back(leader: dict, team: dict) -> float:
@@ -650,13 +642,15 @@ async def get_standings(league_id: str, request: Request):
     _recompute_team_salary_used = _deps["_recompute_team_salary_used"]
 
     teams = await db.teams.find({"league_id": league_id}).to_list(100)
+    from services.standings_rank import load_head_to_head
+    h2h = await load_head_to_head(db, league_id)
 
     league = await db.leagues.find_one({"_id": ObjectId(league_id)})
     cap_enabled = bool((league or {}).get("salary_cap_enabled"))
     league_cap = float((league or {}).get("salary_cap") or 0.0)
 
     # ─── Overall ranking ─────────────────────────────────
-    overall_ranked = _rank_teams(teams)
+    overall_ranked = _rank_teams(teams, h2h)
     overall_leader = overall_ranked[0] if overall_ranked else None
     overall_rank_by_id = {str(t["_id"]): i + 1 for i, t in enumerate(overall_ranked)}
 
@@ -677,12 +671,12 @@ async def get_standings(league_id: str, request: Request):
 
     div_rank_by_id: dict = {}
     for div_name, div_teams in divisions_map.items():
-        for i, t in enumerate(_rank_teams(div_teams)):
+        for i, t in enumerate(_rank_teams(div_teams, h2h)):
             div_rank_by_id[str(t["_id"])] = i + 1
 
     conf_rank_by_id: dict = {}
     for conf_name, conf_teams in conferences_map.items():
-        for i, t in enumerate(_rank_teams(conf_teams)):
+        for i, t in enumerate(_rank_teams(conf_teams, h2h)):
             conf_rank_by_id[str(t["_id"])] = i + 1
 
     # ─── Build rows ──────────────────────────────────────
@@ -735,7 +729,7 @@ async def get_standings(league_id: str, request: Request):
         gb_division = 0.0
         division_leader = None
         if team.get("division"):
-            div_teams_sorted = _rank_teams(divisions_map.get(team["division"], []))
+            div_teams_sorted = _rank_teams(divisions_map.get(team["division"], []), h2h)
             if div_teams_sorted:
                 division_leader = div_teams_sorted[0]
                 gb_division = _games_back(division_leader, team)
@@ -1189,7 +1183,7 @@ async def reset_setup_wizard(league_id: str, request: Request):
     return {"setup_wizard_complete": False}
 
 
-def _build_consolation_block(league: dict, teams: list, team_to_slot_fn, playoff_size: int) -> dict | None:
+def _build_consolation_block(league: dict, teams: list, team_to_slot_fn, playoff_size: int, h2h=None) -> dict | None:
     """Iter 196 (Task C) — build a consolation-bracket payload from the
 
     Output shape mirrors the main bracket (`rounds`, `seeds`) so the
@@ -1197,7 +1191,7 @@ def _build_consolation_block(league: dict, teams: list, team_to_slot_fn, playoff
     """
     if not league.get("consolation_enabled"):
         return None
-    ranked = _rank_teams(teams)
+    ranked = _rank_teams(teams, h2h)
     if len(ranked) <= playoff_size:
         return None
     available = ranked[playoff_size:]
@@ -1374,6 +1368,8 @@ async def get_playoff_bracket(league_id: str, request: Request):
         return {"rounds": [], "playoff_teams": [], "bye_teams": [], "status": "disabled"}
 
     teams = await db.teams.find({"league_id": league_id}).to_list(100)
+    from services.standings_rank import load_head_to_head
+    h2h = await load_head_to_head(db, league_id)
     total = len(teams)
     if total < 2:
         return {"rounds": [], "playoff_teams": [], "bye_teams": [], "status": "insufficient_teams"}
@@ -1394,7 +1390,7 @@ async def get_playoff_bracket(league_id: str, request: Request):
     playoff_size = min(playoff_size, total)
 
     # Helper used by both the actual-bracket and projected-bracket branches
-    seeded_for_helper = _rank_teams(teams)[:playoff_size]
+    seeded_for_helper = _rank_teams(teams, h2h)[:playoff_size]
     overall_leader = seeded_for_helper[0] if seeded_for_helper else None
 
     def _team_to_slot(t: dict, seed: int) -> dict:
@@ -1430,7 +1426,7 @@ async def get_playoff_bracket(league_id: str, request: Request):
     }).to_list(200)
     if persisted_playoff:
         team_lookup = {str(t["_id"]): t for t in teams}
-        ranked = _rank_teams(teams)
+        ranked = _rank_teams(teams, h2h)
         seed_lookup = {str(t["_id"]): idx + 1 for idx, t in enumerate(ranked)}
 
         def _slot_from_team_id(tid):
@@ -1520,7 +1516,7 @@ async def get_playoff_bracket(league_id: str, request: Request):
             for slot in (mu.get("high_seed"), mu.get("low_seed")):
                 if slot:
                     r1_teams.add(slot["team_id"])
-        seeded = _rank_teams(teams)[:playoff_size]
+        seeded = _rank_teams(teams, h2h)[:playoff_size]
         playoff_teams_out = [_team_to_slot(t, i + 1) for i, t in enumerate(seeded)]
         bye_teams_out = [pt for pt in playoff_teams_out if pt["team_id"] not in r1_teams]
         if rounds_built and bye_teams_out:
@@ -1561,7 +1557,7 @@ async def get_playoff_bracket(league_id: str, request: Request):
 
         # Iter 196 — annotate per-round length + emit consolation
         _annotate_rounds_with_week_lengths(rounds_built, league.get("playoff_week_lengths"))
-        consolation_block = _build_consolation_block(league, teams, _team_to_slot, playoff_size)
+        consolation_block = _build_consolation_block(league, teams, _team_to_slot, playoff_size, h2h)
 
         # Iter 197 — derive champion from the final round's completed matchup
         # (if any) + attach the persisted prize distribution.
@@ -1584,7 +1580,7 @@ async def get_playoff_bracket(league_id: str, request: Request):
         }
 
     # Seed by overall rank
-    seeded = _rank_teams(teams)[:playoff_size]
+    seeded = _rank_teams(teams, h2h)[:playoff_size]
 
     playoff_teams_out = [_team_to_slot(t, i + 1) for i, t in enumerate(seeded)]
 
@@ -1690,7 +1686,7 @@ async def get_playoff_bracket(league_id: str, request: Request):
 
     # Iter 196 — annotate per-round length + emit consolation
     _annotate_rounds_with_week_lengths(rounds, league.get("playoff_week_lengths"))
-    consolation_block = _build_consolation_block(league, teams, _team_to_slot, playoff_size)
+    consolation_block = _build_consolation_block(league, teams, _team_to_slot, playoff_size, h2h)
 
     return {
         "league_id": league_id,

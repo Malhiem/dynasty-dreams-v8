@@ -146,6 +146,7 @@ def _build_playoff_bracket(
     teams: list,
     *,
     is_consolation: bool = False,
+    h2h=None,
 ) -> list:
     """Build playoff (or consolation) matchups across the configured weeks.
 
@@ -223,16 +224,9 @@ def _build_playoff_bracket(
         field_count = len(teams)
     field_count = int(field_count)
 
-    # Use the same ranking as `routes/leagues._rank_teams` so the bracket
-    # display endpoint computes identical seeds.
-    ranked = sorted(
-        teams,
-        key=lambda t: (
-            -(int(t.get("wins", 0) or 0)),
-            -(float(t.get("points_for", 0) or 0) + float(t.get("live_points", 0) or 0)),
-            str(t.get("_id") or ""),
-        ),
-    )
+    # Same ranking as standings (`services/standings_rank.rank_teams`), so seeds match the table.
+    from services.standings_rank import rank_teams
+    ranked = rank_teams(teams, h2h)
     if is_consolation:
         # Consolation seeds = teams ranked BELOW the playoff cut
         playoff_count = int(league.get("playoff_teams") or 0)
@@ -1432,11 +1426,13 @@ async def simulate_week(input: SimulateWeekRequest, request: Request):
         started = await db.matchups.count_documents({**playoff_query, "status": {"$in": ["completed", "in_progress"]}})
         if not started:
             final_teams = await db.teams.find({"league_id": input.league_id}).to_list(100)
+            from services.standings_rank import load_head_to_head
+            h2h_final = await load_head_to_head(db, input.league_id)
             for consolation in (False, True):
                 prefix = "consolation_" if consolation else "playoff_"
                 if league.get(f"{prefix}seeding_method") == "custom":
                     continue
-                seeded = _build_playoff_bracket(league, final_teams, is_consolation=consolation)
+                seeded = _build_playoff_bracket(league, final_teams, is_consolation=consolation, h2h=h2h_final)
                 first_round = [row for row in seeded if row.get("bracket_round") == 1]
                 if not first_round:
                     continue
@@ -1455,7 +1451,7 @@ async def simulate_week(input: SimulateWeekRequest, request: Request):
     # ─── Division-winner auto-crown ──────────────────────────────
     # Fire when the just-simulated week is the FINAL regular-season week:
     #   last_regular_season_week = max(week) among matchups with is_playoff != True
-    # Uses tiebreakers: (wins desc, division_wins desc, points_for desc).
+    # Uses `services/standings_rank.crown_order`: wins, wins within the division, points for.
     # Idempotent: skips teams that already have `division_winner_at` set.
     try:
         rs_agg = await db.matchups.aggregate([
@@ -1500,15 +1496,8 @@ async def simulate_week(input: SimulateWeekRequest, request: Request):
                     # Skip if someone in this division already crowned this season
                     if any(t.get("division_winner_at") for t in div_teams):
                         continue
-                    div_teams_sorted = sorted(
-                        div_teams,
-                        key=lambda t: (
-                            int(t.get("wins", 0) or 0),
-                            int(div_wins.get(str(t["_id"]), 0) or 0),
-                            float(t.get("points_for", 0.0) or 0.0),
-                        ),
-                        reverse=True,
-                    )
+                    from services.standings_rank import crown_order
+                    div_teams_sorted = crown_order(div_teams, div_wins)
                     winner_team = div_teams_sorted[0]
                     winner_id = str(winner_team["_id"])
                     winner_name = winner_team.get("name", "Unknown")

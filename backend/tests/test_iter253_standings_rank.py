@@ -1,0 +1,61 @@
+"""Standings order: wins, wins against the tied teams, points, points against the tied teams.
+Winner crown: wins, wins inside the division or conference, points."""
+from services.standings_rank import crown_order, head_to_head, rank_teams
+
+
+def team(name, wins, pf=0.0):
+    return {"_id": name, "wins": wins, "points_for": pf}
+
+
+def game(home, away, hs, as_, winner="auto", **extra):
+    return {"status": "completed", "home_team_id": home, "away_team_id": away, "home_score": hs, "away_score": as_,
+            "winner": home if hs > as_ else away if as_ > hs else None, **extra} if winner == "auto" else \
+           {"status": "completed", "home_team_id": home, "away_team_id": away, "home_score": hs, "away_score": as_, "winner": winner, **extra}
+
+
+def order(teams, matchups=()):
+    return [t["_id"] for t in rank_teams(teams, head_to_head(matchups))]
+
+
+def test_most_wins_comes_first():
+    assert order([team("a", 3, 900), team("b", 5, 100)]) == ["b", "a"]
+
+
+def test_tied_on_wins_the_head_to_head_beats_more_points():
+    teams = [team("a", 5, 900), team("b", 5, 700)]
+    assert order(teams) == ["a", "b"]                                    # no results between them: points decide
+    assert order(teams, [game("b", "a", 100, 90)]) == ["b", "a"]         # b beat a
+
+
+def test_three_way_tie_counts_wins_only_against_the_tied_teams():
+    teams = [team("a", 5, 500), team("b", 5, 600), team("c", 5, 700), team("z", 2, 0)]
+    games = [game("a", "z", 100, 50), game("a", "z", 100, 50), game("a", "z", 100, 50),   # wins over a team outside the tie
+             game("b", "c", 100, 90)]                                                      # b beat c
+    assert order(teams, games) == ["b", "c", "a", "z"]                # b: 1 win vs the tied; c and a: 0, c has more points; z has fewer wins
+
+
+def test_points_decide_before_points_against_the_tied_teams():
+    games = [game("a", "b", 100, 60), game("b", "a", 130, 70)]          # one win each; b scored 190 against a, a 170
+    assert order([team("a", 4, 800), team("b", 4, 700)], games) == ["a", "b"]    # overall points come first
+    assert order([team("a", 4, 700), team("b", 4, 700)], games) == ["b", "a"]    # level on points: points against a decide
+
+
+def test_exactly_level_teams_keep_a_stable_order():
+    assert order([team("b", 1, 10), team("a", 1, 10)]) == ["a", "b"]
+
+
+def test_head_to_head_ignores_playoffs_open_games_and_uses_the_score_when_no_winner():
+    h2h = head_to_head([
+        game("a", "b", 100, 90),
+        game("a", "b", 100, 90, is_playoff=True),
+        {"status": "scheduled", "home_team_id": "a", "away_team_id": "b", "home_score": 0, "away_score": 0},
+        {"status": "completed", "home_team_id": "b", "away_team_id": "a", "home_score": 60, "away_score": 80},   # no winner field
+    ])
+    assert h2h["a"]["b"] == {"wins": 2, "points": 180.0}
+    assert h2h["b"]["a"] == {"wins": 0, "points": 150.0}
+
+
+def test_crown_is_wins_then_wins_in_the_division_then_points():
+    teams = [team("a", 9, 900), team("b", 9, 800), team("c", 9, 700), team("d", 8, 2000)]
+    div_wins = {"a": 2, "b": 4, "c": 4, "d": 6}
+    assert [t["_id"] for t in crown_order(teams, div_wins)] == ["b", "c", "a", "d"]
