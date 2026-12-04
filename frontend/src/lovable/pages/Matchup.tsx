@@ -201,6 +201,9 @@ const Matchup = () => {
 
   // A closed week is decided by its official result (which includes NHL corrections and
   // any commissioner adjustment), not by re-adding the players' stats on screen.
+  // Once the week is over there is nothing left to project, so projections and the
+  // over/under-performing arrows are hidden.
+  const weekClosed = viewingMatchup ? viewingMatchup.status === "completed" : myMatchup?.status === "completed";
   const official = !viewingMatchup && viewMode === "totals" && myMatchup?.status === "completed" ? myMatchup : null;
   const officialMine = official ? (official.home_team_id === myTeam?.id ? official.home_score : official.away_score) : null;
   const officialOpp = official ? (official.home_team_id === myTeam?.id ? official.away_score : official.home_score) : null;
@@ -347,9 +350,9 @@ const Matchup = () => {
         )}
 
         {/* Matchup Header */}
-        <div className="stat-card p-8">
-          <div className="flex items-center justify-between">
-            <div className="text-center flex-1">
+        <div className="stat-card p-4 sm:p-8">
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-6 sm:gap-0">
+            <div className="text-center w-full sm:w-auto sm:flex-1">
               <TeamLogo logo={focusedMyTeam?.logo_url} name={focusedMyTeam?.name || "—"} abbr={focusedMyTeam?.logo_abbr || "—"} size="lg" className="mx-auto mb-3 rounded-full" />
               <h2 className="text-xl font-bold"><TeamLink name={focusedMyTeam?.name || "—"} id={focusedMyTeam?.id} /></h2>
               <p className="text-muted-foreground text-sm">
@@ -379,11 +382,11 @@ const Matchup = () => {
 
             </div>
             
-            <div className="text-center px-8">
+            <div className="text-center px-0 sm:px-8">
               <div className="flex items-center gap-4">
                 <div className="text-right">
                   <span className="text-4xl font-display text-primary">{myTotal.toFixed(1)}</span>
-                  {viewMode === "totals" && (
+                  {viewMode === "totals" && !weekClosed && (
                     <p className="text-xs text-muted-foreground">Proj: {myProjected.toFixed(1)}</p>
                   )}
                   {viewMode === "daily" && (
@@ -393,7 +396,7 @@ const Matchup = () => {
                 <span className="text-2xl text-muted-foreground">vs</span>
                 <div className="text-left">
                   <span className="text-4xl font-display text-muted-foreground">{oppTotal.toFixed(1)}</span>
-                  {viewMode === "totals" && (
+                  {viewMode === "totals" && !weekClosed && (
                     <p className="text-xs text-muted-foreground">Proj: {oppProjected.toFixed(1)}</p>
                   )}
                   {viewMode === "daily" && (
@@ -410,7 +413,7 @@ const Matchup = () => {
               )}
             </div>
 
-            <div className="text-center flex-1">
+            <div className="text-center w-full sm:w-auto sm:flex-1">
               <TeamLogo logo={opponentTeam?.logo_url} name={opponentTeam?.name || "—"} abbr={opponentTeam?.logo_abbr || "—"} size="lg" className="mx-auto mb-3 rounded-full" />
               <h2 className="text-xl font-bold"><TeamLink name={opponentTeam?.name || "—"} id={opponentTeam?.id} /></h2>
               <p className="text-muted-foreground text-sm">
@@ -496,7 +499,7 @@ const Matchup = () => {
             </CardHeader>
             <CardContent className="space-y-3">
               {myPlayers.map((player) => (
-                <PlayerRow key={player.id} player={player} displayScore={getDisplayScore(player)} viewMode={viewMode} isMyTeam />
+                <PlayerRow key={player.id} player={player} displayScore={getDisplayScore(player)} viewMode={viewMode} weekClosed={weekClosed} isMyTeam />
               ))}
               {myPlayers.length === 0 && (
                 <p className="text-sm text-muted-foreground py-6 text-center">No roster data available yet.</p>
@@ -513,7 +516,7 @@ const Matchup = () => {
             </CardHeader>
             <CardContent className="space-y-3">
               {opponentPlayers.map((player) => (
-                <PlayerRow key={player.id} player={player} displayScore={getDisplayScore(player)} viewMode={viewMode} />
+                <PlayerRow key={player.id} player={player} displayScore={getDisplayScore(player)} viewMode={viewMode} weekClosed={weekClosed} />
               ))}
               {opponentPlayers.length === 0 && (
                 <p className="text-sm text-muted-foreground py-6 text-center">No opponent roster loaded.</p>
@@ -562,7 +565,7 @@ const formatStatLine = (player: MatchupPlayer): string | null => {
   return parts.join(" · ");
 };
 
-const PlayerRow = ({ player, displayScore, viewMode, isMyTeam }: { player: MatchupPlayer; displayScore: number; viewMode: ViewMode; isMyTeam?: boolean }) => {
+const PlayerRow = ({ player, displayScore, viewMode, weekClosed, isMyTeam }: { player: MatchupPlayer; displayScore: number; viewMode: ViewMode; weekClosed?: boolean; isMyTeam?: boolean }) => {
   const isOverperforming = player.actual > player.projected;
   const isUnderperforming = player.actual < player.projected && player.actual > 0;
   const statLine = formatStatLine(player);
@@ -607,13 +610,13 @@ const PlayerRow = ({ player, displayScore, viewMode, isMyTeam }: { player: Match
           <p className="font-semibold text-lg tabular-nums">
             {displayScore > 0 ? displayScore.toFixed(1) : "-"}
           </p>
-          {viewMode === "totals" && (
+          {viewMode === "totals" && !weekClosed && (
             <p className="text-xs text-muted-foreground tabular-nums">
               Proj: {player.projected.toFixed(1)}
             </p>
           )}
         </div>
-        {viewMode === "totals" && player.status === "done" && (
+        {viewMode === "totals" && !weekClosed && player.status === "done" && (
           <div className={`${isOverperforming ? "text-success" : isUnderperforming ? "text-destructive" : "text-muted-foreground"}`}>
             {isOverperforming && <TrendingUp className="h-4 w-4" />}
             {isUnderperforming && <TrendingDown className="h-4 w-4" />}
