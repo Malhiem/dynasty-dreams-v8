@@ -4,11 +4,14 @@ import api from '../lib/api';
 import { useLeague } from '../contexts/LeagueContext';
 import LoadError from '../components/LoadError';
 import { loadFailure } from '../lib/errors';
+import { useAuth } from '../contexts/AuthContext';
+import ScoreAdjustmentNotice from '../components/ScoreAdjustmentNotice';
 
 export default function MatchupScreen({ route }) {
   const initialLeagueId = route?.params?.leagueId;
   const [leagues, setLeagues] = useState([]);
   const active = useLeague();
+  const { user } = useAuth();
   const [leagueId, setLeagueId] = useState(initialLeagueId || active.leagueId || null);
   const [data, setData] = useState({ week: null, matchups: [] });
   const [refreshing, setRefreshing] = useState(false);
@@ -105,6 +108,8 @@ export default function MatchupScreen({ route }) {
                     </Text>
                   )}
                 </View>
+                <ScoreAdjustmentNotice matchup={m} league={leagues.find((l) => l.id === leagueId)} userId={user?.id}
+                  onChanged={() => load(leagueId)} />
               </View>
             );
           })

@@ -335,3 +335,45 @@ def test_category_adjustment_requests_are_checked_over_http(security_db, securit
     finally:
         cat.cleanup()
         pts.cleanup()
+
+
+# ── what members see ─────────────────────────────────────────────────────────
+from services.matchup_rescore import attach_intervention, intervention_summary
+
+
+def test_members_see_that_a_matchup_was_changed_and_why_but_not_who_by_id():
+    untouched = {"_id": "a", "status": "completed"}
+    assert intervention_summary(untouched) is None and "intervention" not in attach_intervention([dict(untouched)])[0]
+    m = {"_id": "b", "rescore_count": 2, "rescored_at": "2026-12-04T10:00:00+00:00", "rescored_by": "user-77",
+         "adjustment_log": [{"by": "user-77", "at": "t1", "reason": "penalty for an illegal lineup", "home": 0, "away": -5.0}],
+         "score_adjustments": {"home": 0, "away": -5.0},
+         "category_results": [{"category": "hits", "adjusted": True}, {"category": "wins", "overridden": True}, {"category": "goals"}]}
+    out = attach_intervention([m])[0]
+    info = out["intervention"]
+    assert info["rescored"] and info["adjusted"] and info["rescored_by_commissioner"]
+    assert info["adjusted_categories"] == ["hits"] and info["overridden_categories"] == ["wins"]
+    assert info["history"] == [{"at": "t1", "reason": "penalty for an illegal lineup", "by": "Commissioner",
+                                "home": 0, "away": -5.0, "category_adjustments": None}]
+    assert "adjustment_log" not in out and "rescored_by" not in out and "user-77" not in str(info)
+    nhl_only = {"_id": "c", "rescore_count": 1, "rescored_by": "system"}
+    info = intervention_summary(nhl_only)
+    assert info["rescored"] and not info["adjusted"] and not info["rescored_by_commissioner"] and info["history"] == []
+
+
+def test_the_matchup_endpoints_carry_the_summary_over_http(security_db, security_users):
+    owner = security_users()
+    w = World(security_db)
+    try:
+        security_db.leagues.update_one({"_id": w.lid}, {"$set": {"commissioner_id": owner["id"]}})
+        security_db.teams.update_one({"_id": w.home}, {"$set": {"owner_id": owner["id"]}})
+        security_db.matchups.update_one({"_id": w.mid}, {"$set": {
+            "rescore_count": 1, "rescored_by": owner["id"],
+            "adjustment_log": [{"by": owner["id"], "at": "t", "reason": "league ruling", "home": 3.0, "away": 0}],
+            "score_adjustments": {"home": 3.0, "away": 0}}})
+        r = requests.get(f"{_base()}/api/matchups/{w.lid}/results", params={"week": 3}, headers=owner["headers"])
+        assert r.status_code == 200, r.text
+        m = r.json()[0]
+        assert m["intervention"]["history"][0]["reason"] == "league ruling" and owner["id"] not in str(m["intervention"])
+        assert "adjustment_log" not in m
+    finally:
+        w.cleanup()

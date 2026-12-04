@@ -680,7 +680,8 @@ async def get_matchups(league_id: str, request: Request, week: Optional[int] = N
         m["_id"] = str(m["_id"])
     matchups = await _resolve_open_slots(db, league_id, matchups)
     from services.h2h_scoring import live_scores
-    matchups = await live_scores(db, league, matchups)
+    from services.matchup_rescore import attach_intervention
+    matchups = attach_intervention(await live_scores(db, league, matchups))
     return matchups
 
 
@@ -700,7 +701,8 @@ async def get_current_week(league_id: str, request: Request):
         m["_id"] = str(m["_id"])
     matchups = await _resolve_open_slots(db, league_id, matchups)
     from services.h2h_scoring import live_scores
-    matchups = await live_scores(db, league, matchups)
+    from services.matchup_rescore import attach_intervention
+    matchups = attach_intervention(await live_scores(db, league, matchups))
     return {"week": current, "matchups": matchups}
 
 
@@ -983,7 +985,8 @@ async def get_week_results(league_id: str, week: int, request: Request):
         m["_id"] = str(m["_id"])
     matchups = await _resolve_open_slots(db, league_id, matchups)
     from services.h2h_scoring import live_scores
-    matchups = await live_scores(db, league, matchups)
+    from services.matchup_rescore import attach_intervention
+    matchups = attach_intervention(await live_scores(db, league, matchups))
     return matchups
 
 

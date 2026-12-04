@@ -6,6 +6,7 @@ import { useActiveLeague } from "@/hooks/use-active-league";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { MatchupSideRail } from "@/lovable/components/matchup/MatchupSideRail";
 import RatingChangeBadge from "@/lovable/components/matchup/RatingChangeBadge";
+import ScoreAdjustmentNotice from "@/lovable/components/matchup/ScoreAdjustmentNotice";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
@@ -368,6 +369,13 @@ const Matchup = () => {
                   </div>
                 );
               })()}
+              {/* Transparency: NHL re-scores and commissioner adjustments, plus the commissioner's override button. */}
+              <ScoreAdjustmentNotice
+                matchup={viewingMatchup ? null : myMatchup}
+                league={league}
+                teams={leagueTeams}
+                onChanged={() => setRefreshTick((t) => t + 1)}
+              />
             </div>
             
             <div className="text-center px-8">

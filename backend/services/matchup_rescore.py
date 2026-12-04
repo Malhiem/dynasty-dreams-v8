@@ -250,3 +250,37 @@ async def rescore_for_corrections(db, game_dates: set, *, notify: Optional[Notif
                 summary["results_changed"] += bool(r.get("result_changed"))
                 summary["blocked"] += bool(r.get("blocked"))
     return summary
+
+
+def intervention_summary(m: dict) -> Optional[Dict[str, Any]]:
+    """What league members are shown about a matchup the commissioner or the NHL
+    changed after it closed: that it was re-scored, and every commissioner
+    adjustment with its reason. None when nothing was changed."""
+    log = m.get("adjustment_log") or []
+    count = int(m.get("rescore_count") or 0)
+    if not log and not count:
+        return None
+    rows = m.get("category_results") or []
+    return {
+        "rescored": count > 0, "rescore_count": count, "rescored_at": m.get("rescored_at"),
+        "rescored_by_commissioner": bool(log) and m.get("rescored_by") not in (None, "system"),
+        "adjusted": bool(m.get("score_adjustments") and any(m["score_adjustments"].values())) or any(
+            r.get("adjusted") or r.get("overridden") for r in rows),
+        "score_adjustments": m.get("score_adjustments") or {},
+        "category_adjustments": m.get("category_adjustments") or {},
+        "adjusted_categories": [r["category"] for r in rows if r.get("adjusted")],
+        "overridden_categories": [r["category"] for r in rows if r.get("overridden")],
+        "history": [{"at": e.get("at"), "reason": e.get("reason"), "by": "Commissioner",
+                     "home": e.get("home"), "away": e.get("away"),
+                     "category_adjustments": e.get("category_adjustments")} for e in log],
+    }
+
+
+def attach_intervention(matchups: list) -> list:
+    for m in matchups:
+        info = intervention_summary(m)
+        if info:
+            m["intervention"] = info
+        for k in ("adjustment_log", "rescored_by"):         # the summary replaces the raw log (it carries user ids)
+            m.pop(k, None)
+    return matchups

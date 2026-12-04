@@ -100,3 +100,13 @@ shows the last refresh, the catch-up cursor and the number of failed games.
 - Season fantasy points come from `services/condition_metrics.season_points_in_league`
   (stats under the league's scoring). `players.fantasy_points` is not maintained by any
   job and is used only when a player has no stats at all.
+
+## Showing members what changed
+
+Matchup endpoints (`/matchups/{league}`, `/current-week`, `/results`) add an `intervention`
+summary to any matchup that was re-scored or adjusted: `rescored`, `rescore_count`,
+`adjusted`, the adjusted and awarded categories, and a `history` of commissioner
+adjustments with their reasons (the commissioner is shown as "Commissioner", not by id).
+Web (`ScoreAdjustmentNotice`) and mobile (`ScoreAdjustmentNotice`) show it to every
+member as an amber strip (commissioner) or blue strip (NHL correction). The commissioner
+alone gets "Adjust score" on a closed week (points, or per-category stats and awards).
