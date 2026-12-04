@@ -590,7 +590,7 @@ def test_a_week_still_being_played_cannot_be_closed():
     assert run(lambda db: week_blockers(db, {}, 1)) == []                      # no dates to judge: always ready
 
 
-def test_a_week_waits_for_results_and_the_correction_check(security_db, clean_feed):
+def test_a_week_waits_for_results_and_unfinished_games(security_db, clean_feed):
     assert blockers() == []                                                    # no stats feed here: nothing to wait for
     seed_cursor(security_db, "2026-11-27")
     assert "still being collected" in blockers()[0]
@@ -598,13 +598,10 @@ def test_a_week_waits_for_results_and_the_correction_check(security_db, clean_fe
     run(lambda db: game_catchup.record_game(db, game(1), "2026-11-29", [], NOW))
     run(lambda db: db.games.insert_one({"nhl_game_id": GID + 2, "date": "2026-11-28", "state": "LIVE"}))
     msgs = blockers(now=datetime(2026, 11, 30, 15, 0, tzinfo=timezone.utc))
-    assert any("not finished" in m for m in msgs) and any("stat-correction" in m for m in msgs)
+    assert len(msgs) == 1 and "not finished" in msgs[0]
     security_db.games.delete_one({"nhl_game_id": GID + 2})
-    security_db.processed_games.update_one({"_id": GID + 1}, {"$set": {"rechecks": 1}})
+    # Corrections still to come do not hold the week: they re-score it afterwards.
     assert blockers(now=datetime(2026, 11, 30, 15, 0, tzinfo=timezone.utc)) == []
-    # a game past the correction window no longer holds the week
-    security_db.processed_games.update_one({"_id": GID + 1}, {"$unset": {"rechecks": ""}})
-    assert blockers(now=datetime(2026, 12, 20, 15, 0, tzinfo=timezone.utc)) == []
 
 
 def test_simulate_week_refuses_a_week_that_is_not_ready():

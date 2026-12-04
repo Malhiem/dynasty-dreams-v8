@@ -106,6 +106,8 @@ async def catch_up(
     max_days: int = MAX_DAYS_PER_RUN,
     pause: float = 0.25,
     now: Optional[datetime] = None,
+    notify=None,
+    rescore: bool = False,
 ) -> Dict[str, Any]:
     """Process finished games from the cursor up to yesterday, at most
     `max_days` days per run so a long gap is worked off gently over several runs."""
@@ -119,6 +121,7 @@ async def catch_up(
     state = await db.system_state.find_one({"_id": "game_catchup"}) or {}
     cursor = state.get("through")
     start = date.fromisoformat(cursor) + timedelta(days=1) if cursor else season_floor(today)
+    recorded_dates: set = set()
     summary = {"from": start.isoformat(), "through": cursor, "days": 0, "games": 0, "players": 0,
                "failed": [], "waiting_on": [], "caught_up": False, "ran_at": now.isoformat()}
     if start > end:
@@ -179,6 +182,7 @@ async def catch_up(
                 await record_game(db, g, ds, players, now)
                 summary["games"] += 1
                 summary["players"] += len(players)
+                recorded_dates.add(ds)
             except Exception as e:
                 attempts = await _note_failure(db, gid, ds, str(e))
                 logger.warning("catch-up: game %s (%s) failed, attempt %s: %s", gid, ds, attempts, e)
@@ -197,6 +201,13 @@ async def catch_up(
     if summary["through"] and summary["through"] != cursor:
         await db.system_state.update_one(
             {"_id": "game_catchup"}, {"$set": {"through": summary["through"], "updated_at": now}}, upsert=True)
+    if recorded_dates and rescore:
+        # Games that were missing from weeks already closed (a backfill) change those scores.
+        try:
+            from services.matchup_rescore import rescore_for_corrections
+            summary["rescored"] = await rescore_for_corrections(db, recorded_dates, notify=notify)
+        except Exception as e:
+            logger.warning("re-scoring closed weeks after catch-up failed: %s", e)
     await db.system_state.update_one({"_id": "game_catchup"}, {"$set": {"latest": summary}}, upsert=True)
     return summary
 
@@ -212,6 +223,8 @@ async def recheck_recent(
     today: Optional[date] = None,
     pause: float = 0.25,
     now: Optional[datetime] = None,
+    notify=None,
+    rescore: bool = False,
 ) -> Dict[str, Any]:
     """Re-read box scores of games that finished in the last few days and write
     only the players whose numbers changed. The NHL fixes scoring (an assist
@@ -225,6 +238,7 @@ async def recheck_recent(
     today = today or datetime.now(ZoneInfo("America/Toronto")).date()
     now = now or datetime.now(timezone.utc)
     summary = {"games_checked": 0, "games_corrected": 0, "players_corrected": 0, "failed": 0, "ran_at": now.isoformat()}
+    corrected_dates: set = set()
     rows = await db.processed_games.find({
         "state": "final",
         "date": {"$gte": (today - timedelta(days=RECHECK_DAYS)).isoformat()},
@@ -259,6 +273,8 @@ async def recheck_recent(
                 await _apply_player_updates(db, gid, row.get("game_type"), sample.get("game_state") or "OFF", changed)
                 summary["games_corrected"] += 1
                 summary["players_corrected"] += len(changed)
+                if row.get("date"):
+                    corrected_dates.add(row["date"])
                 logger.info("stat correction: game %s, %s player(s)", gid, len(changed))
             await db.processed_games.update_one({"_id": gid}, {"$set": {"checked_at": now}, "$inc": {"rechecks": 1}})
             summary["games_checked"] += 1
@@ -266,11 +282,18 @@ async def recheck_recent(
             summary["failed"] += 1
             logger.warning("recheck of game %s failed: %s", gid, e)
         await asyncio.sleep(pause)
+    if corrected_dates and rescore:
+        # Weeks already closed on these dates are scored again from the corrected stats.
+        try:
+            from services.matchup_rescore import rescore_for_corrections
+            summary["rescored"] = await rescore_for_corrections(db, corrected_dates, notify=notify)
+        except Exception as e:
+            logger.warning("re-scoring closed weeks after corrections failed: %s", e)
     await db.system_state.update_one({"_id": "game_catchup"}, {"$set": {"latest_recheck": summary}}, upsert=True)
     return summary
 
 
-async def game_catchup_loop(db, interval_sec: int = DEFAULT_INTERVAL_SEC, first_delay: int = 10):
+async def game_catchup_loop(db, interval_sec: int = DEFAULT_INTERVAL_SEC, first_delay: int = 10, notify=None):
     """Runs shortly after startup (so a restart heals what it missed), then
     every few minutes. When caught up a run makes no network calls.
 
@@ -287,10 +310,10 @@ async def game_catchup_loop(db, interval_sec: int = DEFAULT_INTERVAL_SEC, first_
         try:
             async with worker_lease.held(db, "game_catchup", ttl_sec=LEASE_TTL_SEC, min_gap_sec=gap) as ok:
                 if ok:
-                    result = await catch_up(db)
+                    result = await catch_up(db, notify=notify, rescore=True)
                     if result["games"]:
                         logger.info("Game catch-up: %s games / %s days (through %s)", result["games"], result["days"], result["through"])
-                    await recheck_recent(db)
+                    await recheck_recent(db, notify=notify, rescore=True)
                     if not result["caught_up"] and result["days"] and not result["failed"]:
                         delay, gap = BACKFILL_PAUSE_SEC, 0     # keep going: more days to do
                     else:

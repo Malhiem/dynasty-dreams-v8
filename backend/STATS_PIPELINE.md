@@ -78,12 +78,23 @@ shows the last refresh, the catch-up cursor and the number of failed games.
 
 ## Closing a week, and season fantasy points
 
-- `POST /matchups/simulate-week` refuses (409) until the week is ready
+- `POST /matchups/simulate-week` closes a week and refuses (409) until it is ready
   (`services/week_readiness.py`): its last day has passed (Eastern), the catch-up has
-  collected through that day, no recorded game in it is unfinished, and every finished
-  game in the 3-day correction window has had its first re-read. Leagues with no
-  `season_start_date`, or where the stats feed has never run, are not held. Closed weeks
-  are still never recomputed.
+  collected through that day, and no recorded game in it is unfinished. Leagues with no
+  `season_start_date`, or where the stats feed has never run, are not held.
+- **A closed week is not final** (`services/matchup_rescore.py`). It is re-scored when
+  (a) the NHL corrects a game or the catch-up backfills one into that week (done by the
+  catch-up loop right after the re-read), or (b) the commissioner calls
+  `POST /matchups/rescore-week` or `POST /matchups/{id}/score-adjustment` (points added
+  to either side, with a required reason; kept through later corrections; point formats
+  only). A flipped result (win, loss or tie) also updates both teams' wins, losses, ties
+  and points, the week summary, the ELO change (redone from the pre-game ratings; later
+  games are not replayed), the next playoff slot, and notifies both owners. Each change is
+  written to `audit_log` (`matchup_rescored`) with before and after; adjustments are in
+  `adjustment_log` on the matchup.
+- Not reversed: XP already granted for a win. Refused with a reason: a playoff flip once
+  the next round has been played, a flipped final after the champion was crowned, a
+  playoff tie, and results set by hand with mark-winner.
 - Season fantasy points come from `services/condition_metrics.season_points_in_league`
   (stats under the league's scoring). `players.fantasy_points` is not maintained by any
   job and is used only when a player has no stats at all.

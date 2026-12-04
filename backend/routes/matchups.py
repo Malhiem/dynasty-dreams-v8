@@ -1035,26 +1035,8 @@ async def simulate_week(input: SimulateWeekRequest, request: Request):
         pass
 
     async def calc_team_score(team_id):
-        team = await db.teams.find_one({"_id": ObjectId(team_id)})
-        if not team:
-            return 0.0
-        # Game-level allocation: credit only games owned + active at puck drop
-        from utils.scoring_roster import week_to_time_range
-        from utils.game_allocation import allocate_team_period_fpts
-        period_start, period_end = week_to_time_range(league, input.week)
-        if period_start and period_end:
-            alloc = await allocate_team_period_fpts(
-                db, str(team["_id"]), input.league_id,
-                period_start, period_end, config,
-            )
-            return round(alloc["total_fpts"], 1)
-        # Fallback: no season_start_date
-        total = 0.0
-        for pid in (team.get("roster") or []):
-            player = await db.players.find_one({"_id": ObjectId(pid)})
-            if player:
-                total += calculate_fantasy_points(player, config)
-        return round(total, 1)
+        from services.matchup_rescore import week_team_score
+        return await week_team_score(db, league, config, team_id, input.week, calculate_fantasy_points)
 
     results = []
     for m in matchups:
