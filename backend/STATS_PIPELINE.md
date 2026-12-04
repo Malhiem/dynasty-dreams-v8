@@ -86,8 +86,10 @@ shows the last refresh, the catch-up cursor and the number of failed games.
   (a) the NHL corrects a game or the catch-up backfills one into that week (done by the
   catch-up loop right after the re-read), or (b) the commissioner calls
   `POST /matchups/rescore-week` or `POST /matchups/{id}/score-adjustment` (points added
-  to either side, with a required reason; kept through later corrections; point formats
-  only). A flipped result (win, loss or tie) also updates both teams' wins, losses, ties
+  to either side, with a required reason; kept through later corrections). In category
+  leagues the override is by category instead: `category_stat_adjustments` (stats added or
+  taken off per side) and/or `category_winners` (a category assigned to home, away or tie
+  while the stats stay as they were; shown as `overridden` in `category_results`). A flipped result (win, loss or tie) also updates both teams' wins, losses, ties
   and points, the week summary, the ELO change (redone from the pre-game ratings; later
   games are not replayed), the next playoff slot, and notifies both owners. Each change is
   written to `audit_log` (`matchup_rescored`) with before and after; adjustments are in

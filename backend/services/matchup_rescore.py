@@ -144,23 +144,28 @@ async def rescore_matchup(db, league: dict, m: dict, *, config: Optional[dict] =
         config = await db.scoring_configs.find_one({"league_id": str(league["_id"])})
     adj = m.get("score_adjustments") or {}
     category_fields: dict = {}
+    home_pts = await week_team_score(db, league, config, m["home_team_id"], week, fallback_points)
+    away_pts = await week_team_score(db, league, config, m["away_team_id"], week, fallback_points)
     if league.get("scoring_format") == "h2h-categories":
+        # Categories decide the winner; points are shown as scored. The commissioner's
+        # category adjustments and forced category winners are applied inside.
         from services.h2h_scoring import category_result
-        category_fields = await category_result(db, league, m["home_team_id"], m["away_team_id"], week)
-        home = float(category_fields.get("home_score", m.get("home_score") or 0))
-        away = float(category_fields.get("away_score", m.get("away_score") or 0))
+        category_fields = await category_result(db, league, m["home_team_id"], m["away_team_id"], week, m.get("category_adjustments"))
+        home, away = home_pts, away_pts
         winner = category_fields["winner"]
         winner_side = "tie" if not winner else ("home" if winner == m["home_team_id"] else "away")
     else:
-        home = round(await week_team_score(db, league, config, m["home_team_id"], week, fallback_points) + float(adj.get("home") or 0), 1)
-        away = round(await week_team_score(db, league, config, m["away_team_id"], week, fallback_points) + float(adj.get("away") or 0), 1)
+        home = round(home_pts + float(adj.get("home") or 0), 1)
+        away = round(away_pts + float(adj.get("away") or 0), 1)
         winner_side = _outcome(home, away)
         winner = {"home": m["home_team_id"], "away": m["away_team_id"], "tie": None}[winner_side]
 
     old = {"home_score": float(m.get("home_score") or 0), "away_score": float(m.get("away_score") or 0)}
     old["winner_side"] = ("tie" if not m.get("winner") else ("home" if m["winner"] == m["home_team_id"] else "away"))
     new = {"home_score": home, "away_score": away, "winner_side": winner_side}
-    if (old["home_score"], old["away_score"], old["winner_side"]) == (home, away, winner_side) and not category_fields:
+    same_categories = not category_fields or all(
+        m.get(k) == category_fields[k] for k in ("category_results", "home_category_stats", "away_category_stats"))
+    if (old["home_score"], old["away_score"], old["winner_side"]) == (home, away, winner_side) and same_categories:
         return {"changed": False}
 
     result_changed = old["winner_side"] != winner_side

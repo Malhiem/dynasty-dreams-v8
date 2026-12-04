@@ -28,22 +28,25 @@ def run(fn):
 class World:
     """One league, two teams and one closed matchup that the home team won 100-90."""
 
-    def __init__(self, db, *, playoff=False, week=3):
+    def __init__(self, db, *, playoff=False, week=3, categories=False):
         self.db = db
         self.lid = ObjectId()
         self.home, self.away = ObjectId(), ObjectId()
         self.mid = ObjectId()
         self.league = {"_id": self.lid, "name": "t251", "commissioner_id": "c1", "season": "2026-27",
                        "season_start_date": "2026-11-09", "matchup_length_days": 7}
+        if categories:
+            self.league.update({"scoring_format": "h2h-categories", "roto_categories": ["goals", "hits", "wins"]})
         db.leagues.insert_one(self.league)
         for tid, name, rating, rec in ((self.home, "Home", 1500.0, {"wins": 5, "losses": 2}),
                                        (self.away, "Away", 1500.0, {"wins": 2, "losses": 5})):
             db.teams.insert_one({"_id": tid, "league_id": str(self.lid), "name": name, "owner_id": f"o-{name}",
-                                 "co_owner_ids": [], "rating": rating, "points_for": 700.0, "points_against": 650.0, **rec})
+                                 "co_owner_ids": [], "rating": rating, "points_for": 700.0, "points_against": 650.0,
+                                 **({"wins": 5, "losses": 2, "ties": 1} if categories else rec)})
         self.m = {"_id": self.mid, "league_id": str(self.lid), "week": week, "status": "completed",
                   "home_team_id": str(self.home), "away_team_id": str(self.away),
                   "home_team_name": "Home", "away_team_name": "Away",
-                  "home_score": 100.0, "away_score": 90.0, "winner": str(self.home), "is_playoff": playoff}
+                  "home_score": 100.0, "away_score": 90.0, "winner": None if categories else str(self.home), "is_playoff": playoff}
         db.matchups.insert_one(self.m)
         for tid, name, win in ((self.home, "Home", True), (self.away, "Away", False)):
             db.week_summaries.insert_one({"league_id": str(self.lid), "season": "2026-27", "week": week, "team_id": str(tid),
@@ -255,3 +258,80 @@ def test_only_the_commissioner_can_rescore_or_adjust_over_http(security_db, secu
         assert r.status_code == 400 and "close the week first" in r.json()["detail"]
     finally:
         w.cleanup()
+
+
+# ── category leagues: stat adjustments and assigned category wins ────────────
+@pytest.fixture
+def cat_world(security_db, monkeypatch):
+    w = World(security_db, categories=True)
+    stats = {str(w.home): {"goals": 10, "hits": 50, "wins": 2}, str(w.away): {"goals": 8, "hits": 60, "wins": 2}}
+
+    async def fake_stats(db, team_id, league_id, start, end, categories):
+        return dict(stats[str(team_id)])
+    monkeypatch.setattr("services.h2h_scoring.allocate_team_period_roto_stats", fake_stats)
+
+    async def fake_pts(db, league, config, team_id, week, fallback=None):
+        return 100.0 if str(team_id) == str(w.home) else 90.0
+    monkeypatch.setattr(matchup_rescore, "week_team_score", fake_pts)
+    w.stats = stats
+    yield w
+    w.cleanup()
+
+
+def test_category_scoring_is_recomputed_from_the_stats(cat_world):
+    w = cat_world
+    out = rescore(w)                                   # 1 category each, one tied: a tie, as stored
+    assert out["changed"] and not out["result_changed"]
+    m = w.db.matchups.find_one({"_id": w.mid})
+    assert (m["home_categories_won"], m["away_categories_won"], m["winner"]) == (1, 1, None)
+    assert rescore(w) == {"changed": False}            # nothing new: nothing written
+    assert w.db.matchups.find_one({"_id": w.mid})["rescore_count"] == 1
+    w.stats[str(w.away)]["hits"] = 40                  # an NHL correction takes hits off Away
+    out = rescore(w)
+    assert out["result_changed"] and w.db.matchups.find_one({"_id": w.mid})["winner"] == str(w.home)
+    h = w.team(w.home)
+    assert (h["wins"], h["ties"]) == (6, 0)
+
+
+def test_stat_adjustments_inflate_or_deflate_a_category(cat_world):
+    w = cat_world
+    w.db.matchups.update_one({"_id": w.mid}, {"$set": {"category_adjustments": {
+        "stats": {"home": {}, "away": {"hits": -20}}, "winners": {}}}})
+    assert rescore(w, actor="c1", reason="adjustment: penalty")["result_changed"]
+    m = w.db.matchups.find_one({"_id": w.mid})
+    hits = next(r for r in m["category_results"] if r["category"] == "hits")
+    assert (hits["away"], hits["winner"], hits.get("adjusted")) == (40, str(w.home), True)
+    assert m["winner"] == str(w.home) and (m["home_categories_won"], m["away_categories_won"]) == (2, 0)
+
+
+def test_a_category_can_be_awarded_while_the_stats_stay_as_they_were(cat_world):
+    w = cat_world
+    w.db.matchups.update_one({"_id": w.mid}, {"$set": {"category_adjustments": {"stats": {}, "winners": {"wins": "away"}}}})
+    assert rescore(w)["result_changed"]
+    m = w.db.matchups.find_one({"_id": w.mid})
+    wins = next(r for r in m["category_results"] if r["category"] == "wins")
+    assert (wins["home"], wins["away"], wins["winner"], wins["overridden"]) == (2, 2, str(w.away), True)   # equal stats, Away takes it
+    assert m["winner"] == str(w.away)
+    w.stats[str(w.home)]["wins"] = 9                   # a later correction does not undo the ruling
+    rescore(w)
+    assert w.db.matchups.find_one({"_id": w.mid})["winner"] == str(w.away)
+    a = w.team(w.away)
+    assert (a["wins"], a["ties"]) == (6, 0)
+
+
+def test_category_adjustment_requests_are_checked_over_http(security_db, security_users, monkeypatch):
+    owner = security_users()
+    cat, pts = World(security_db, categories=True), World(security_db)
+    try:
+        for w in (cat, pts):
+            security_db.leagues.update_one({"_id": w.lid}, {"$set": {"commissioner_id": owner["id"]}})
+        url = f"{_base()}/api/matchups"
+        post = lambda w, body: requests.post(f"{url}/{w.mid}/score-adjustment", json={"reason": "league ruling", **body}, headers=owner["headers"])
+        assert "by category" in post(cat, {"home_adjustment": 5}).json()["detail"]
+        assert "Not a category" in post(cat, {"category_stat_adjustments": {"home": {"assists": 1}}}).json()["detail"]
+        assert "Not a category" in post(cat, {"category_winners": {"saves": "home"}}).json()["detail"]
+        assert post(cat, {"category_winners": {"goals": "nobody"}}).status_code == 422
+        assert "only apply to category leagues" in post(pts, {"category_winners": {"goals": "home"}}).json()["detail"]
+    finally:
+        cat.cleanup()
+        pts.cleanup()
