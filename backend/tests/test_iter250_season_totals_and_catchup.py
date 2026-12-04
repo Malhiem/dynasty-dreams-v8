@@ -319,3 +319,21 @@ def test_stats_admin_endpoints_are_site_admin_only(method, path, security_users)
     user = security_users()
     r = getattr(requests, method)(f"{API_URL}{path}", headers=user["headers"], timeout=20)
     assert r.status_code == 403
+
+
+# ── NHL renames a field ──────────────────────────────────────────────────────
+def test_a_renamed_nhl_field_keeps_the_stored_value_and_is_reported(security_db, players, ids):
+    renamed = fetcher(ids, realtime={ids[0]: {"playerId": ids[0], "hitsTotal": 40, "blockedShots": 12}},
+                      faceoffs={ids[0]: {"playerId": ids[0], "somethingElse": 150}})
+    out = run(lambda db: refresh_official_totals(db, fetcher=renamed, min_fraction=0, now=NOW))
+    sk = security_db.players.find_one({"nhl_id": ids[0]})
+    assert sk["hits"] == 7                       # kept, not overwritten with 0
+    assert sk["blocked_shots"] == 12             # the field that was still there is written
+    assert "faceoffs_won" not in sk
+    assert out["missing_fields"] == ["realtime.hits", "faceoffwins.totalFaceoffWins|faceoffWins|faceoffsWon|totalFaceoffs"]
+    assert security_db.system_state.find_one({"_id": "season_totals"})["latest"]["missing_fields"]
+
+
+def test_nothing_is_reported_when_the_fields_are_present(security_db, players, ids):
+    out = run(lambda db: refresh_official_totals(db, fetcher=fetcher(ids), min_fraction=0, now=NOW))
+    assert out["missing_fields"] == []

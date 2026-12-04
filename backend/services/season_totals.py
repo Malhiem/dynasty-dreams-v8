@@ -102,9 +102,13 @@ def skater_stats_from_raw(raw: dict, realtime: Optional[dict] = None, faceoffs: 
         "toi_per_game": round(_num(raw.get("timeOnIcePerGame")) / 60, 1) if raw.get("timeOnIcePerGame") else 0,
         "faceoff_win_pct": _pct(raw.get("faceoffWinPct")),
     }
+    # Only write a stat the row actually carries: if the NHL renames a field the
+    # stored value is kept, never overwritten with a made-up 0.
     if realtime is not None:
-        out["hits"] = _num(realtime.get("hits"))
-        out["blocked_shots"] = _num(realtime.get("blockedShots"))
+        if "hits" in realtime:
+            out["hits"] = _num(realtime.get("hits"))
+        if "blockedShots" in realtime:
+            out["blocked_shots"] = _num(realtime.get("blockedShots"))
     if faceoffs is not None:
         won = next((faceoffs[k] for k in ("totalFaceoffWins", "faceoffWins", "faceoffsWon") if k in faceoffs), None)
         if won is None and faceoffs.get("totalFaceoffs") is not None and faceoffs.get("faceoffWinPct") is not None:
@@ -193,6 +197,28 @@ def fetch_official_rows(season_id: str, client=None) -> Dict[str, Any]:
     except Exception as e:
         logger.warning("faceoffwins report failed (faceoffs not updated): %s", e)
     return {"skaters": skaters, "goalies": goalies, "realtime": realtime, "faceoffs": faceoffs}
+
+
+# Fields read from the extra skater reports. If none of a report's rows carries
+# one, the NHL has probably renamed it; the refresh summary says which.
+EXPECTED_REPORT_FIELDS = {
+    "realtime": ("hits", "blockedShots"),
+    "faceoffwins": ("totalFaceoffWins", "faceoffWins", "faceoffsWon", "totalFaceoffs"),
+}
+
+
+def missing_report_fields(rows: Dict[str, Any]) -> list:
+    """Expected report fields that no row carries (empty when all look right)."""
+    missing = []
+    rt = rows.get("realtime")
+    if rt:
+        for f in EXPECTED_REPORT_FIELDS["realtime"]:
+            if not any(f in r for r in rt.values()):
+                missing.append(f"realtime.{f}")
+    fo = rows.get("faceoffs")
+    if fo and not any(f in r for r in fo.values() for f in EXPECTED_REPORT_FIELDS["faceoffwins"]):
+        missing.append("faceoffwins." + "|".join(EXPECTED_REPORT_FIELDS["faceoffwins"]))
+    return missing
 
 
 # ── Writing ──────────────────────────────────────────────────────────────────
@@ -298,7 +324,10 @@ async def refresh_official_totals(
         "ok": True, "season": season["label"], "rows": len(updates), "updated": len(ops),
         "not_in_our_players": len(updates) - len(matched_ids), "archived_previous_season": archived,
         "hits_and_blocks": rows.get("realtime") is not None, "faceoffs": rows.get("faceoffs") is not None,
+        "missing_fields": missing_report_fields(rows),
     }
+    if summary["missing_fields"]:
+        logger.warning("NHL report fields not found (renamed?): %s", summary["missing_fields"])
     logger.info("Season totals refreshed: %s", summary)
     return await _record(db, summary, now)
 

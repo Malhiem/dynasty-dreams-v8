@@ -45,6 +45,8 @@ shows the last refresh, the catch-up cursor and the number of failed games.
 
 - Hits, blocked shots and faceoff wins come from the NHL `realtime` and `faceoffwins` reports. Their field
   names were written from the library's documentation and have not been checked against a live response from
-  this environment; if a report fails or is renamed, those fields are left as they were and the refresh
-  summary says so (`hits_and_blocks`, `faceoffs`).
+  the development sandbox, which cannot reach the NHL. A stat is only written when the row carries its field,
+  so a rename keeps the stored value instead of zeroing it, and the refresh summary lists it under
+  `missing_fields` (also shown by `GET /api/admin/stats-status`). To check the names once, run
+  `python scripts/check_nhl_fields.py` from any machine that can reach `api.nhle.com`.
 - Playoff totals are not part of `players.*` (regular season only); playoff per-game stats are in `live_stats`.
