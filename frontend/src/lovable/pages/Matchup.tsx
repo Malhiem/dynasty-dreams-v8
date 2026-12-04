@@ -7,6 +7,8 @@ import { AppLayout } from "@/components/layout/AppLayout";
 import { MatchupSideRail } from "@/lovable/components/matchup/MatchupSideRail";
 import RatingChangeBadge from "@/lovable/components/matchup/RatingChangeBadge";
 import ScoreAdjustmentNotice from "@/lovable/components/matchup/ScoreAdjustmentNotice";
+import { PlayerProjectionLine, TeamProjectionLine } from "@/lovable/components/matchup/ProjectionResult";
+import type { PlayerProjection, TeamProjection } from "@/lovable/components/matchup/weekProjection";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
@@ -204,6 +206,20 @@ const Matchup = () => {
   // Once the week is over there is nothing left to project, so projections and the
   // over/under-performing arrows are hidden.
   const weekClosed = viewingMatchup ? viewingMatchup.status === "completed" : myMatchup?.status === "completed";
+  // Closed week: judge each player and team against their projection.
+  const [weekProjection, setWeekProjection] = useState<Record<string, TeamProjection>>({});
+  const projectionWeek = matchup?.week ?? dailyScoringWeek;
+  useEffect(() => {
+    if (!weekClosed || !league?.id || !projectionWeek) { setWeekProjection({}); return; }
+    let cancelled = false;
+    api.get(`/matchups/${league.id}/week-projection`, { params: { week: projectionWeek } })
+      .then(({ data }) => { if (!cancelled) setWeekProjection(data?.teams || {}); })
+      .catch(() => { if (!cancelled) setWeekProjection({}); });
+    return () => { cancelled = true; };
+  }, [weekClosed, league?.id, projectionWeek, refreshTick]);
+  const myProjection = weekProjection[focusedMyTeam?.id || ""];
+  const oppProjection = weekProjection[opponentTeam?.id || ""];
+
   const official = !viewingMatchup && viewMode === "totals" && myMatchup?.status === "completed" ? myMatchup : null;
   const officialMine = official ? (official.home_team_id === myTeam?.id ? official.home_score : official.away_score) : null;
   const officialOpp = official ? (official.home_team_id === myTeam?.id ? official.away_score : official.home_score) : null;
@@ -389,6 +405,7 @@ const Matchup = () => {
                   {viewMode === "totals" && !weekClosed && (
                     <p className="text-xs text-muted-foreground">Proj: {myProjected.toFixed(1)}</p>
                   )}
+                  {viewMode === "totals" && weekClosed && myProjection && <TeamProjectionLine proj={myProjection} />}
                   {viewMode === "daily" && (
                     <p className="text-xs text-muted-foreground">{selectedDay}</p>
                   )}
@@ -399,6 +416,7 @@ const Matchup = () => {
                   {viewMode === "totals" && !weekClosed && (
                     <p className="text-xs text-muted-foreground">Proj: {oppProjected.toFixed(1)}</p>
                   )}
+                  {viewMode === "totals" && weekClosed && oppProjection && <TeamProjectionLine proj={oppProjection} />}
                   {viewMode === "daily" && (
                     <p className="text-xs text-muted-foreground">{selectedDay}</p>
                   )}
@@ -499,7 +517,7 @@ const Matchup = () => {
             </CardHeader>
             <CardContent className="space-y-3">
               {myPlayers.map((player) => (
-                <PlayerRow key={player.id} player={player} displayScore={getDisplayScore(player)} viewMode={viewMode} weekClosed={weekClosed} isMyTeam />
+                <PlayerRow key={player.id} player={player} displayScore={getDisplayScore(player)} viewMode={viewMode} weekClosed={weekClosed} projection={myProjection?.players?.[player.id]} isMyTeam />
               ))}
               {myPlayers.length === 0 && (
                 <p className="text-sm text-muted-foreground py-6 text-center">No roster data available yet.</p>
@@ -516,7 +534,7 @@ const Matchup = () => {
             </CardHeader>
             <CardContent className="space-y-3">
               {opponentPlayers.map((player) => (
-                <PlayerRow key={player.id} player={player} displayScore={getDisplayScore(player)} viewMode={viewMode} weekClosed={weekClosed} />
+                <PlayerRow key={player.id} player={player} displayScore={getDisplayScore(player)} viewMode={viewMode} weekClosed={weekClosed} projection={oppProjection?.players?.[player.id]} />
               ))}
               {opponentPlayers.length === 0 && (
                 <p className="text-sm text-muted-foreground py-6 text-center">No opponent roster loaded.</p>
@@ -565,7 +583,7 @@ const formatStatLine = (player: MatchupPlayer): string | null => {
   return parts.join(" · ");
 };
 
-const PlayerRow = ({ player, displayScore, viewMode, weekClosed, isMyTeam }: { player: MatchupPlayer; displayScore: number; viewMode: ViewMode; weekClosed?: boolean; isMyTeam?: boolean }) => {
+const PlayerRow = ({ player, displayScore, viewMode, weekClosed, projection, isMyTeam }: { player: MatchupPlayer; displayScore: number; viewMode: ViewMode; weekClosed?: boolean; projection?: PlayerProjection; isMyTeam?: boolean }) => {
   const isOverperforming = player.actual > player.projected;
   const isUnderperforming = player.actual < player.projected && player.actual > 0;
   const statLine = formatStatLine(player);
@@ -591,7 +609,7 @@ const PlayerRow = ({ player, displayScore, viewMode, weekClosed, isMyTeam }: { p
             `}>
               {player.status === "playing" && "🟢 Live"}
               {player.status === "done" && "Final"}
-              {player.status === "upcoming" && "7:00 PM"}
+              {player.status === "upcoming" && (weekClosed ? "Did not play" : "7:00 PM")}
             </span>
           </div>
           {statLine && (
@@ -610,6 +628,7 @@ const PlayerRow = ({ player, displayScore, viewMode, weekClosed, isMyTeam }: { p
           <p className="font-semibold text-lg tabular-nums">
             {displayScore > 0 ? displayScore.toFixed(1) : "-"}
           </p>
+          {viewMode === "totals" && weekClosed && projection && <PlayerProjectionLine proj={projection} />}
           {viewMode === "totals" && !weekClosed && (
             <p className="text-xs text-muted-foreground tabular-nums">
               Proj: {player.projected.toFixed(1)}

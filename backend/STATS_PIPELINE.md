@@ -110,3 +110,18 @@ adjustments with their reasons (the commissioner is shown as "Commissioner", not
 Web (`ScoreAdjustmentNotice`) and mobile (`ScoreAdjustmentNotice`) show it to every
 member as an amber strip (commissioner) or blue strip (NHL correction). The commissioner
 alone gets "Adjust score" on a closed week (points, or per-category stats and awards).
+
+## Projected vs actual for a closed week
+
+`services/week_projection.py`, served by `GET /matchups/{league_id}/week-projection?week=N` (any league member).
+A player's projection is points per game (season totals under the league's scoring) x expected games:
+
+- games = the NHL games their team played that week (`games`, by team abbreviation and date);
+- goalies skip the second game of a back-to-back (4 games with one back-to-back = 3; three in a row = 2);
+- an injured (IR, IR-LT, OUT) or suspended player is projected for 0 games.
+
+A player or team "met" the projection when within 1 point or 5% (whichever is larger); otherwise it exceeded
+or fell below it. The projection is saved in `week_projections` when the week closes (or the first time it is
+asked for on a week closed earlier), so later injuries and trades do not change how the week is judged.
+Limits: points per game includes the week itself, injury status is as of that moment (there is no status
+history), and a goalie's rest days are inferred from the schedule, not from who the coach starts.

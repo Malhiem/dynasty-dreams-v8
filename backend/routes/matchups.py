@@ -1557,4 +1557,12 @@ async def simulate_week(input: SimulateWeekRequest, request: Request):
     except Exception as e:
         logger.warning(f"Auto-snapshot skipped: {e}")
 
+    # Fix how the week is judged (projection vs actual) as of closing; later injuries
+    # or trades must not rewrite it.
+    try:
+        from services.week_projection import week_projection
+        await week_projection(db, league, input.week)
+    except Exception:
+        logger.exception("week projection snapshot failed for league %s week %s", input.league_id, input.week)
+
     return {"week": input.week, "results": results, "matchups_simulated": len(matchups)}
