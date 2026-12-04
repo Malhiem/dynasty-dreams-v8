@@ -356,11 +356,16 @@ async def _record(db, summary: dict, now) -> dict:
 async def season_totals_loop(db, interval_sec: int = DEFAULT_INTERVAL_SEC, first_delay: int = 20):
     """Refresh every few hours. Totals only change when games finish, so more
     often than this buys nothing."""
+    from services import worker_lease
+
     logger.info("Season totals worker started (interval=%ss)", interval_sec)
     await asyncio.sleep(first_delay)
     while True:
         try:
-            await refresh_official_totals(db)
+            # One replica at a time, and not again within the interval.
+            async with worker_lease.held(db, "season_totals", ttl_sec=15 * 60, min_gap_sec=interval_sec * 0.8) as ok:
+                if ok:
+                    await refresh_official_totals(db)
         except asyncio.CancelledError:
             raise
         except Exception as e:  # keep the loop alive

@@ -60,3 +60,18 @@ shows the last refresh, the catch-up cursor and the number of failed games.
 - `GET /api/admin/stats-status` now returns `warnings`: failed refresh, renamed NHL
   fields, no refresh in 36 hours, catch-up more than 3 days behind, games that failed
   repeatedly. Staleness warnings apply only October to June.
+
+## Running on several replicas, corrections, first-deploy backfill
+
+- **One replica at a time.** Both loops take a lease (`services/worker_lease.py`, collection
+  `worker_leases`) before each run. The lease also remembers when the job last finished, so
+  replicas waking minutes apart do not each run it within one interval. A crashed holder's
+  lease expires (20 min for the catch-up, 15 min for season totals).
+- **Corrections.** After each catch-up run, games that finished in the last 3 days are
+  re-read (at least 6 hours apart, at most 4 times each). Only players whose numbers
+  changed are written. Summary: `system_state` `game_catchup.latest_recheck`.
+  Matchup totals already stored as completed are not recomputed by this.
+- **First deploy.** Box scores are fetched 4 at a time (`GAME_CATCHUP_CONCURRENCY`), and
+  while there is still a gap the next run follows after 5 seconds instead of 10 minutes,
+  so about 60 days of games should clear in minutes, not an hour. Failed games still hold
+  the cursor until they hit the 5-attempt cap.

@@ -419,3 +419,135 @@ def test_stats_warnings_say_what_needs_attention():
     assert any("never refreshed" in w for w in stats_warnings({}, {}, 0, now))
     july = datetime(2026, 7, 15, tzinfo=timezone.utc)
     assert stats_warnings({}, {"through": "2026-04-20"}, 0, july) == []        # offseason: no staleness noise
+
+
+# ── one replica at a time, stat corrections, long backfill ───────────────────
+from datetime import timedelta
+from services import worker_lease
+
+
+def test_only_one_replica_gets_the_lease(security_db):
+    name = f"t250-{uuid.uuid4().hex[:8]}"
+
+    async def go(db):
+        got = await asyncio.gather(*[worker_lease.acquire(db, name, ttl_sec=60, owner=f"r{i}", now=NOW) for i in range(6)])
+        assert sorted(got) == [False] * 5 + [True]
+        winner = f"r{got.index(True)}"
+        other = "r0" if winner != "r0" else "r1"
+        assert not await worker_lease.acquire(db, name, ttl_sec=60, owner=other, now=NOW + timedelta(seconds=30))
+        await worker_lease.release(db, name, owner=other, now=NOW)                  # not the holder: no effect
+        assert not await worker_lease.acquire(db, name, ttl_sec=60, owner=other, now=NOW + timedelta(seconds=30))
+        assert await worker_lease.acquire(db, name, ttl_sec=60, owner=other, now=NOW + timedelta(seconds=61))   # holder died: expired
+    try:
+        run(go)
+    finally:
+        security_db.worker_leases.delete_one({"_id": name})
+
+
+def test_a_finished_job_is_not_run_again_inside_its_interval(security_db):
+    name = f"t250-{uuid.uuid4().hex[:8]}"
+
+    async def go(db):
+        assert await worker_lease.acquire(db, name, ttl_sec=60, min_gap_sec=300, owner="a", now=NOW)
+        await worker_lease.release(db, name, owner="a", now=NOW + timedelta(seconds=5))
+        later = NOW + timedelta(seconds=100)
+        assert not await worker_lease.acquire(db, name, ttl_sec=60, min_gap_sec=300, owner="b", now=later)
+        assert not await worker_lease.acquire(db, name, ttl_sec=60, min_gap_sec=300, owner="a", now=later)
+        assert await worker_lease.acquire(db, name, ttl_sec=60, min_gap_sec=0, owner="a", now=later)   # backfill: carry on at once
+        await worker_lease.release(db, name, owner="a", now=later)
+        assert await worker_lease.acquire(db, name, ttl_sec=60, min_gap_sec=300, owner="b", now=NOW + timedelta(seconds=400))
+    try:
+        run(go)
+    finally:
+        security_db.worker_leases.delete_one({"_id": name})
+
+
+def test_held_runs_the_job_only_for_the_winner(security_db):
+    name = f"t250-{uuid.uuid4().hex[:8]}"
+    ran = []
+
+    async def go(db):
+        async with worker_lease.held(db, name, ttl_sec=60, min_gap_sec=60) as ok:
+            ran.append(ok)
+            async with worker_lease.held(db, name, ttl_sec=60) as inner:
+                ran.append(inner)
+        async with worker_lease.held(db, name, ttl_sec=60, min_gap_sec=60) as again:
+            ran.append(again)                                  # just finished, inside its gap
+    try:
+        run(go)
+    finally:
+        security_db.worker_leases.delete_one({"_id": name})
+    assert ran == [True, False, False]
+
+
+class Corrected(Fake):
+    """A box score whose numbers can change between reads."""
+    goals = 1
+
+    def box(self, gid):
+        self.calls.append(gid)
+        return boxscore(self.ids, goals=self.goals)
+
+
+def recheck(f, hours_later, **kw):
+    return run(lambda db: game_catchup.recheck_recent(
+        db, boxscore_fn=f.box, today=TODAY, pause=0, now=NOW + timedelta(hours=hours_later), **kw))
+
+
+def test_a_scoring_correction_after_the_game_reaches_the_player(security_db, players, ids):
+    seed_cursor(security_db, "2026-12-02")
+    f = Corrected(ids, {"2026-12-03": [game(1)]})
+    cu(f)
+    assert security_db.players.find_one({"nhl_id": ids[0]})["live_stats"][str(GID + 1)]["goals"] == 1
+    assert recheck(f, 1)["games_checked"] == 0                         # read an hour ago: too soon
+    f.goals = 2                                                        # the NHL credits a second goal
+    out = recheck(f, 7)
+    assert out["games_checked"] == 1 and out["games_corrected"] == 1 and out["players_corrected"] == 1
+    p = security_db.players.find_one({"nhl_id": ids[0]})
+    assert p["live_stats"][str(GID + 1)]["goals"] == 2 and p["live_stats"][str(GID + 1)]["game_state"] == "OFF"
+    again = recheck(f, 14)
+    assert again["games_checked"] == 1 and again["games_corrected"] == 0       # nothing changed: nothing written
+    assert security_db.processed_games.find_one({"_id": GID + 1})["rechecks"] == 2
+
+
+def test_a_game_is_not_re_read_forever_or_when_it_is_old(security_db, players, ids):
+    seed_cursor(security_db, "2026-12-02")
+    f = Corrected(ids, {"2026-12-03": [game(1)]})
+    cu(f)
+    for n in range(1, 8):
+        recheck(f, 7 * n)
+    assert security_db.processed_games.find_one({"_id": GID + 1})["rechecks"] == game_catchup.MAX_RECHECKS
+    run(lambda db: game_catchup.record_game(db, game(9), "2026-11-20", [], NOW - timedelta(days=30)))
+    f2 = Corrected(ids, {})
+    assert recheck(f2, 24)["games_checked"] == 0 and f2.calls == []             # a two-week-old game is left alone
+
+
+def test_a_failed_recheck_does_not_stop_the_others(security_db, players, ids):
+    seed_cursor(security_db, "2026-12-02")
+    cu(Corrected(ids, {"2026-12-03": [game(1), game(2)]}))
+    f = Corrected(ids, {})
+    f.goals = 3
+    real = f.box
+
+    def flaky(gid):
+        if gid == GID + 1:
+            raise RuntimeError("NHL down")
+        return real(gid)
+    f.box = flaky
+    out = recheck(f, 8)
+    assert out["failed"] == 1 and out["games_corrected"] == 1
+    assert security_db.processed_games.find_one({"_id": GID + 1}).get("rechecks") is None
+
+
+def test_a_long_gap_is_worked_off_with_all_games_fetched_a_few_at_a_time(security_db, players, ids):
+    seed_cursor(security_db, "2026-11-30")
+    days = {"2026-12-01": [game(i) for i in range(10, 20)], "2026-12-02": [game(i) for i in range(20, 30)],
+            "2026-12-03": [game(i) for i in range(30, 40)]}
+    f = Fake(ids, days, fail={GID + 25})
+    out = cu(f)
+    assert out["through"] == "2026-12-01" and out["games"] == 10 + 9 and len(out["failed"]) == 1   # holds at the bad game
+    assert sorted(f.calls) == sorted(GID + i for i in range(10, 30))
+    f2 = Fake(ids, days)
+    out = cu(f2)
+    assert out["caught_up"] and out["through"] == "2026-12-03"
+    assert sorted(f2.calls) == sorted([GID + 25] + [GID + i for i in range(30, 40)])   # only what is missing
