@@ -33,7 +33,7 @@ const Matchup = () => {
   const [selectedDay, setSelectedDay] = useState<string | null>(null); // for DayPillStrip
   const [dailyScoringWeek, setDailyScoringWeek] = useState<number | null>(null);
 
-  const { league, leagueTeams, myTeam } = useActiveLeague();
+  const { league, leagueTeams, myTeam, reloadTeams } = useActiveLeague();
   const [matchup, setMatchup] = useState(null);
   const [myLive, setMyLive] = useState(null);
   const [oppLive, setOppLive] = useState(null);
@@ -199,12 +199,19 @@ const Matchup = () => {
   const myDailyTotals = myDailyData?.daily_totals || {};
   const oppDailyTotals = oppDailyData?.daily_totals || {};
 
-  const myTotal = viewMode === "daily" && selectedDay
+  // A closed week is decided by its official result (which includes NHL corrections and
+  // any commissioner adjustment), not by re-adding the players' stats on screen.
+  const official = !viewingMatchup && viewMode === "totals" && myMatchup?.status === "completed" ? myMatchup : null;
+  const officialMine = official ? (official.home_team_id === myTeam?.id ? official.home_score : official.away_score) : null;
+  const officialOpp = official ? (official.home_team_id === myTeam?.id ? official.away_score : official.home_score) : null;
+  const officialResult = official ? (official.winner ? (official.winner === myTeam?.id ? "won" : "lost") : "tied") : null;
+
+  const myTotal = officialMine != null ? Number(officialMine) : viewMode === "daily" && selectedDay
     ? (myDailyTotals[selectedDay] || 0)
     : viewMode === "daily"
       ? myPlayers.reduce((sum, p) => sum + (p.dailyScores[legacySelectedDay] ?? 0), 0)
       : myPlayers.reduce((sum, p) => sum + p.actual, 0);
-  const oppTotal = viewMode === "daily" && selectedDay
+  const oppTotal = officialOpp != null ? Number(officialOpp) : viewMode === "daily" && selectedDay
     ? (oppDailyTotals[selectedDay] || 0)
     : viewMode === "daily"
       ? opponentPlayers.reduce((sum, p) => sum + (p.dailyScores[legacySelectedDay] ?? 0), 0)
@@ -394,9 +401,9 @@ const Matchup = () => {
                   )}
                 </div>
               </div>
-              <Badge variant="outline" className={`mt-3 ${myTotal >= oppTotal ? 'bg-success/20 text-success border-success/30' : 'bg-destructive/20 text-destructive border-destructive/30'}`}>
-                {myTotal >= oppTotal ? <Flame className="h-3 w-3 mr-1" /> : <TrendingDown className="h-3 w-3 mr-1" />}
-                {myTotal >= oppTotal ? "Winning" : "Losing"}
+              <Badge variant="outline" data-testid="matchup-result-badge" className={`mt-3 ${(officialResult ? officialResult !== "lost" : myTotal >= oppTotal) ? 'bg-success/20 text-success border-success/30' : 'bg-destructive/20 text-destructive border-destructive/30'}`}>
+                {(officialResult ? officialResult !== "lost" : myTotal >= oppTotal) ? <Flame className="h-3 w-3 mr-1" /> : <TrendingDown className="h-3 w-3 mr-1" />}
+                {officialResult ? { won: "Won", lost: "Lost", tied: "Tied" }[officialResult] : myTotal >= oppTotal ? "Winning" : "Losing"}
               </Badge>
               {matchup?.week && (
                 <p className="text-xs text-muted-foreground mt-2">Week {matchup.week}</p>
@@ -435,7 +442,7 @@ const Matchup = () => {
               matchup={viewingMatchup ? null : myMatchup}
               league={league}
               teams={leagueTeams}
-              onChanged={() => setRefreshTick((t) => t + 1)}
+              onChanged={() => { setRefreshTick((t) => t + 1); reloadTeams?.(); }}
             />
           </div>
 
