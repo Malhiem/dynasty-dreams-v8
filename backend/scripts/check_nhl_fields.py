@@ -24,21 +24,22 @@ GOALIE = ("playerId", "gamesPlayed", "gamesStarted", "wins", "losses", "otLosses
 
 def main(season_id):
     from nhlpy.nhl_client import NHLClient
-    from services.season_totals import _fetch_skater_report
+    from nhlpy.api.query.builder import QueryBuilder
+    from nhlpy.api.query.filters.game_type import GameTypeQuery
+    from nhlpy.api.query.filters.season import SeasonQuery
     client = NHLClient()
+    ctx = QueryBuilder().build(filters=[SeasonQuery(season_start=season_id, season_end=season_id), GameTypeQuery(game_type="2")])
     bad = 0
     for report, wanted in (("summary", SUMMARY), ("realtime", EXPECTED_REPORT_FIELDS["realtime"]),
                            ("faceoffwins", EXPECTED_REPORT_FIELDS["faceoffwins"])):
-        rows = _fetch_skater_report(client, season_id, report, batch_size=5)[:5]
+        rows = client.stats.skater_stats_with_query_context(
+            report_type=report, query_context=ctx, aggregate=True, start=0, limit=5).get("data", [])
         got = set().union(*[r.keys() for r in rows]) if rows else set()
         print(f"\n[{report}] {len(rows)} sample rows. Fields: {sorted(got)}")
         for f in wanted:
             ok = f in got
-            bad += 0 if (ok or report == "faceoffwins") else 1
+            bad += 0 if ok else 1
             print(f"  {'ok     ' if ok else 'MISSING'} {f}")
-        if report == "faceoffwins" and not any(f in got for f in wanted):
-            bad += 1
-            print("  MISSING none of the faceoff win fields found")
     goalies = client.stats.goalie_stats_summary(start_season=season_id, end_season=season_id, aggregate=True, start=0, limit=5)
     got = set().union(*[r.keys() for r in goalies]) if goalies else set()
     print(f"\n[goalie summary] {len(goalies)} sample rows. Fields: {sorted(got)}")

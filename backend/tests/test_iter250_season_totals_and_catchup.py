@@ -58,6 +58,8 @@ def players(security_db, ids):
         for coll in ("games", "processed_games"):
             security_db[coll].delete_many({"nhl_game_id" if coll == "games" else "_id": {"$gte": 9_000_000_000}})
         security_db.system_state.delete_many({"_id": {"$in": ["game_catchup", "season_totals"]}})
+        # the season-turnover step archives every demo player too; remove those rows
+        security_db.player_season_stats.delete_many({"synced_at": NOW})
 
 
 def skater_row(pid, **kw):
@@ -148,13 +150,36 @@ def test_last_seasons_totals_are_archived_when_the_season_turns(security_db, pla
     assert new and new["goals"] == 9 and new["season_type"] == "regular"
 
 
-def test_faceoff_wins_are_read_from_whichever_field_the_report_uses():
-    s = lambda f: skater_stats_from_raw({}, {}, f)
-    assert s({"totalFaceoffWins": 40})["faceoffs_won"] == 40
-    assert s({"faceoffWins": 41})["faceoffs_won"] == 41
-    assert s({"totalFaceoffs": 100, "faceoffWinPct": 0.52})["faceoffs_won"] == 52
-    assert "faceoffs_won" not in skater_stats_from_raw({}, {}, {})
+def test_faceoff_wins_come_from_total_faceoff_wins():
+    assert skater_stats_from_raw({}, {}, {"totalFaceoffWins": 40})["faceoffs_won"] == 40
+    assert "faceoffs_won" not in skater_stats_from_raw({}, {}, {"somethingElse": 9})
     assert goalie_stats_from_raw({"otLosses": 4})["overtime_losses"] == 4
+
+
+def test_real_nhl_rows_parse_into_the_fields_we_store():
+    """Rows captured from api.nhle.com (tests/fixtures/nhl_stats_sample.json),
+    so the field names are the NHL's, not our guesses."""
+    import json
+    from pathlib import Path
+    from services.season_totals import build_updates, missing_report_fields
+    fx = json.loads((Path(__file__).parent / "fixtures" / "nhl_stats_sample.json").read_text())
+    rows = {
+        "skaters": fx["skater_summary"], "goalies": fx["goalie_summary"],
+        "realtime": {r["playerId"]: r for r in fx["skater_realtime"]},
+        "faceoffs": {r["playerId"]: r for r in fx["skater_faceoffwins"]},
+    }
+    assert missing_report_fields(rows) == []
+    updates = build_updates(rows)
+    first = fx["skater_summary"][0]
+    sk = updates[first["playerId"]]
+    assert sk["goals"] == first["goals"] and sk["points"] == first["points"] and sk["games_played"] == first["gamesPlayed"]
+    assert sk["power_play_points"] == first["ppPoints"] and sk["game_winning_goals"] == first["gameWinningGoals"]
+    real = rows["realtime"][first["playerId"]]
+    assert sk["hits"] == real["hits"] and sk["blocked_shots"] == real["blockedShots"]
+    assert sk["faceoffs_won"] == rows["faceoffs"][first["playerId"]]["totalFaceoffWins"]
+    g = fx["goalie_summary"][0]
+    gs = updates[g["playerId"]]
+    assert (gs["wins"], gs["losses"], gs["saves"], gs["overtime_losses"]) == (g["wins"], g["losses"], g["saves"], g["otLosses"])
 
 
 # ── trade-condition values ───────────────────────────────────────────────────
@@ -330,10 +355,29 @@ def test_a_renamed_nhl_field_keeps_the_stored_value_and_is_reported(security_db,
     assert sk["hits"] == 7                       # kept, not overwritten with 0
     assert sk["blocked_shots"] == 12             # the field that was still there is written
     assert "faceoffs_won" not in sk
-    assert out["missing_fields"] == ["realtime.hits", "faceoffwins.totalFaceoffWins|faceoffWins|faceoffsWon|totalFaceoffs"]
+    assert out["missing_fields"] == ["realtime.hits", "faceoffwins.totalFaceoffWins"]
     assert security_db.system_state.find_one({"_id": "season_totals"})["latest"]["missing_fields"]
 
 
 def test_nothing_is_reported_when_the_fields_are_present(security_db, players, ids):
     out = run(lambda db: refresh_official_totals(db, fetcher=fetcher(ids), min_fraction=0, now=NOW))
     assert out["missing_fields"] == []
+
+
+def test_a_player_with_no_row_this_season_is_reset_not_left_on_last_seasons_totals(security_db, players, ids):
+    # written by this job last season, and the NHL has no 2026-27 row for them yet
+    security_db.players.update_one({"nhl_id": ids[1]}, {"$set": {
+        "season": "2025-2026", "stats_source": "nhl_official", "goals": 31, "points": 60, "games_played": 80}})
+    security_db.players.update_one({"nhl_id": ids[3]}, {"$set": {
+        "season": "2025-2026", "stats_source": "nhl_official", "wins": 25, "saves": 900, "games_played": 40}})
+    # a seed-only row (never written by this job) is left alone
+    security_db.players.update_one({"nhl_id": ids[0]}, {"$set": {"season": "2025-2026", "goals": 5}})
+    only_skater0 = {"skaters": [skater_row(ids[2])], "goalies": [goalie_row(ids[2])], "realtime": None, "faceoffs": None}
+    out = run(lambda db: refresh_official_totals(db, fetcher=lambda s: only_skater0, min_fraction=0, now=NOW))
+    sk = security_db.players.find_one({"nhl_id": ids[1]})
+    assert (sk["goals"], sk["points"], sk["games_played"], sk["season"]) == (0, 0, 0, "2026-2027")
+    g = security_db.players.find_one({"nhl_id": ids[3]})
+    assert (g["wins"], g["saves"], g["games_played"], g["season"]) == (0, 0, 0, "2026-2027")
+    assert "goals" not in g or g.get("goals", 0) == 0 and "hits" not in g       # no skater stats added to a goalie
+    assert security_db.players.find_one({"nhl_id": ids[0]})["goals"] == 5        # seed-only row untouched
+    assert out["reset_to_zero"] >= 2

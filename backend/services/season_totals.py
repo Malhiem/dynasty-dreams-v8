@@ -79,7 +79,7 @@ def _pct(v):
 
 def skater_stats_from_raw(raw: dict, realtime: Optional[dict] = None, faceoffs: Optional[dict] = None) -> dict:
     """`raw` is a 'summary' row; `realtime` and `faceoffs` are the same player's
-    rows from the other reports (hits/blocks, faceoff wins). A missing report
+    rows from the other reports (hits/blocks, faceoff wins; field names checked against a real response). A missing report
     leaves those fields out, so they are not written (and not zeroed)."""
     out = {
         "games_played": _num(raw.get("gamesPlayed")),
@@ -109,12 +109,8 @@ def skater_stats_from_raw(raw: dict, realtime: Optional[dict] = None, faceoffs: 
             out["hits"] = _num(realtime.get("hits"))
         if "blockedShots" in realtime:
             out["blocked_shots"] = _num(realtime.get("blockedShots"))
-    if faceoffs is not None:
-        won = next((faceoffs[k] for k in ("totalFaceoffWins", "faceoffWins", "faceoffsWon") if k in faceoffs), None)
-        if won is None and faceoffs.get("totalFaceoffs") is not None and faceoffs.get("faceoffWinPct") is not None:
-            won = round(_num(faceoffs["totalFaceoffs"]) * _num(faceoffs["faceoffWinPct"]))
-        if won is not None:
-            out["faceoffs_won"] = int(_num(won))
+    if faceoffs is not None and "totalFaceoffWins" in faceoffs:
+        out["faceoffs_won"] = int(_num(faceoffs["totalFaceoffWins"]))
     return out
 
 
@@ -203,7 +199,7 @@ def fetch_official_rows(season_id: str, client=None) -> Dict[str, Any]:
 # one, the NHL has probably renamed it; the refresh summary says which.
 EXPECTED_REPORT_FIELDS = {
     "realtime": ("hits", "blockedShots"),
-    "faceoffwins": ("totalFaceoffWins", "faceoffWins", "faceoffsWon", "totalFaceoffs"),
+    "faceoffwins": ("totalFaceoffWins",),
 }
 
 
@@ -216,8 +212,10 @@ def missing_report_fields(rows: Dict[str, Any]) -> list:
             if not any(f in r for r in rt.values()):
                 missing.append(f"realtime.{f}")
     fo = rows.get("faceoffs")
-    if fo and not any(f in r for r in fo.values() for f in EXPECTED_REPORT_FIELDS["faceoffwins"]):
-        missing.append("faceoffwins." + "|".join(EXPECTED_REPORT_FIELDS["faceoffwins"]))
+    if fo:
+        for f in EXPECTED_REPORT_FIELDS["faceoffwins"]:
+            if not any(f in r for r in fo.values()):
+                missing.append(f"faceoffwins.{f}")
     return missing
 
 
@@ -272,6 +270,21 @@ async def _archive_previous_season(db, new_label: str, now) -> int:
     return archived
 
 
+async def _reset_unlisted(db, season: Dict[str, str], now) -> int:
+    """New season: a player this job wrote last season who has no row yet this
+    season has played no games, so their totals are zero, not last season's.
+    Only rows this job stamped are touched; seed-only and prospect rows are not."""
+    stale = {"stats_source": "nhl_official", "season": {"$nin": [season["label"], None]}}
+    skaters = {**stale, "player_type": {"$ne": "goalie"}, "position": {"$ne": "G"}}
+    goalies = {**stale, "$or": [{"player_type": "goalie"}, {"position": "G"}]}
+    stamp = {"season": season["label"], "stats_season_id": season["id"], "stats_updated_at": now}
+    n = 0
+    for query, fields in ((skaters, SKATER_STAT_FIELDS), (goalies, GOALIE_STAT_FIELDS)):
+        res = await db.players.update_many(query, {"$set": {**{f: 0 for f in fields}, **stamp}})
+        n += res.modified_count
+    return n
+
+
 async def refresh_official_totals(
     db,
     *,
@@ -319,10 +332,12 @@ async def refresh_official_totals(
     if ops:
         await db.players.bulk_write(ops, ordered=False)
         await db.player_season_stats.bulk_write(season_ops, ordered=False)
+    reset = await _reset_unlisted(db, season, now)
 
     summary = {
         "ok": True, "season": season["label"], "rows": len(updates), "updated": len(ops),
         "not_in_our_players": len(updates) - len(matched_ids), "archived_previous_season": archived,
+        "reset_to_zero": reset,
         "hits_and_blocks": rows.get("realtime") is not None, "faceoffs": rows.get("faceoffs") is not None,
         "missing_fields": missing_report_fields(rows),
     }
