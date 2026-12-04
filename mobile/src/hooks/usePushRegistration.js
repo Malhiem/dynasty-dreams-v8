@@ -21,7 +21,7 @@ async function _registerForPushToken() {
   if (Platform.OS === 'android') {
     try {
       await Notifications.setNotificationChannelAsync('default', {
-        name: 'Dynasty Dreams',
+        name: 'Dynastats Fantasy Sports',
         importance: Notifications.AndroidImportance.MAX,
         vibrationPattern: [0, 250, 250, 250],
         lightColor: '#06B6D4',

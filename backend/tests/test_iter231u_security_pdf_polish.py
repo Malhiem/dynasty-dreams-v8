@@ -114,7 +114,7 @@ def test_render_security_pdf_emits_full_compliance_artifact():
             "generated_at": "2026-02-26T10:00:00+00:00",
             "generated_by": "ops@dynastydreams.com",
         },
-        "filename": "dynasty-dreams-security-20260228.pdf",
+        "filename": "dynastats-security-20260228.pdf",
     }
     pdf_bytes = _render_security_pdf(
         audits=audits, totals=totals, md_text=md, meta=meta,
@@ -129,7 +129,7 @@ def test_render_security_pdf_emits_full_compliance_artifact():
     text = "\n".join(p.extract_text() or "" for p in reader.pages)
 
     # ── Cover page ─────────────────────────────────────────────────
-    assert "Dynasty Dreams" in text
+    assert "Dynastats Fantasy Sports" in text
     assert "Security Audit Bundle" in text
     assert "Document version" in text
     assert "Document owner" in text
@@ -153,7 +153,7 @@ def test_render_security_pdf_emits_full_compliance_artifact():
     assert "Threat Model" in text
     # ── Footer ─────────────────────────────────────────────────────
     assert "Page 1 of" in text
-    assert "Dynasty Dreams Platform" in text  # footer banner
+    assert "Dynastats Fantasy Sports Platform" in text  # footer banner
 
 
 def test_render_security_pdf_handles_empty_audits_and_no_prev_export():

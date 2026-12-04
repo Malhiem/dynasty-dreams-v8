@@ -214,7 +214,7 @@ async def send_test_push(request: Request):
     user = await get_current_user(request)
     res = await send_push(
         [str(user["_id"])],
-        title="Dynasty Dreams",
+        title="Dynastats Fantasy Sports",
         body="Push notifications are working! 🏒",
         data={"type": "test"},
     )

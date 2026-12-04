@@ -1,0 +1,112 @@
+# Player stats pipeline
+
+How player stats get into the database and stay current. Source today: the NHL public API
+(`api-web.nhle.com` through the `nhlpy` library).
+
+| Data | Written by | Where | Cadence |
+|---|---|---|---|
+| Season totals (goals, assists, hits, wins, saves, ...) | `services/season_totals.py` | `players.*`, mirrored to `player_season_stats` | every 3 h, plus `POST /api/admin/season-totals/refresh` |
+| Per-game stats (drive matchup and roto scoring) | `live_scoring_worker.py` | `players.live_stats.{game_id}` | every 60 s while games are on |
+| Games the live worker missed | `services/game_catchup.py` | same `live_stats`, plus `games` and `processed_games` | every 10 min until caught up, plus `POST /api/admin/game-catchup/run` |
+| Rosters / team moves | `services/nhl_roster_sync_worker.py` | `players.current_team_*` | every 6 h |
+
+## Rules
+
+- **Season totals have one writer.** `refresh_official_totals` replaces a player's totals with the NHL's
+  official numbers (`$set` on stat fields only; it never inserts or deletes players), so a correction fixes
+  itself. Live per-game stats are never added on top. Each player carries `stats_updated_at`, `stats_source`
+  and `season`. A response with far fewer rows than we have players is refused. When the season turns over
+  (July), last season's totals are copied into `player_season_stats` first.
+- **Per-game stats are not summed into totals.** The box score has no game-winning goals, power-play or
+  short-handed points, or faceoffs, so a sum would be incomplete.
+- **Catch-up** walks the schedule from a saved cursor (`system_state` `game_catchup`) to yesterday and records
+  each finished regular-season or playoff game once (`processed_games` is the ledger, shared with the live
+  worker). A game whose box score fails five times is marked `failed` and skipped so later days still process.
+  When caught up it makes no network calls.
+- **The seed (`seed_nhl_data.py`) upserts by `nhl_id`.** It no longer deletes players, so team, roster,
+  ownership and any provider-id references to a player's `_id` survive a re-seed.
+- **Trade conditions** read these season fields. `fantasy_points` is computed from the league's scoring
+  settings; `live_fantasy_points` is that plus games currently in progress.
+
+## Configuration
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SEASON_TOTALS_ENABLED` | `true` | set `false` to stop the totals worker |
+| `SEASON_TOTALS_INTERVAL` | `10800` | seconds between refreshes |
+| `GAME_CATCHUP_ENABLED` | `true` | set `false` to stop the catch-up worker |
+| `GAME_CATCHUP_INTERVAL` | `600` | seconds between catch-up runs |
+| `GAME_CATCHUP_DAYS_PER_RUN` | `10` | days processed per run when far behind |
+
+Neither worker starts under pytest or `E2E_MODE`. Admin endpoints (site admin only): `GET /api/admin/stats-status`
+shows the last refresh, the catch-up cursor and the number of failed games.
+
+## Known gaps
+
+- Hits and blocked shots come from the NHL `realtime` report and faceoff wins from `faceoffwins`
+  (`hits`, `blockedShots`, `totalFaceoffWins`). The field names were checked against real responses on
+  2026-12-03 and a sample is kept in `tests/fixtures/nhl_stats_sample.json`. A stat is only written when the
+  row carries its field, so a later rename keeps the stored value instead of zeroing it, and the refresh
+  summary lists it under `missing_fields` (also in `GET /api/admin/stats-status`). To re-check, run
+  `python scripts/check_nhl_fields.py` from a machine that can reach `api.nhle.com`.
+- Playoff totals are not part of `players.*` (regular season only); playoff per-game stats are in `live_stats`.
+
+## Catch-up cursor and health warnings
+
+- The catch-up uses the Eastern date (NHL schedule dates are Eastern), not UTC.
+- A tracked game that is not final holds the cursor on its day for up to 2 days
+  (`WAIT_FOR_UNFINISHED_DAYS`). Postponed games (`gameScheduleState != OK`) and games
+  still unfinished after that do not block it. Held games appear as `waiting_on`.
+- `GET /api/admin/stats-status` now returns `warnings`: failed refresh, renamed NHL
+  fields, no refresh in 36 hours, catch-up more than 3 days behind, games that failed
+  repeatedly. Staleness warnings apply only October to June.
+
+## Running on several replicas, corrections, first-deploy backfill
+
+- **One replica at a time.** Both loops take a lease (`services/worker_lease.py`, collection
+  `worker_leases`) before each run. The lease also remembers when the job last finished, so
+  replicas waking minutes apart do not each run it within one interval. A crashed holder's
+  lease expires (20 min for the catch-up, 15 min for season totals).
+- **Corrections.** After each catch-up run, games that finished in the last 3 days are
+  re-read (at least 6 hours apart, at most 4 times each). Only players whose numbers
+  changed are written. Summary: `system_state` `game_catchup.latest_recheck`.
+  Matchup totals already stored as completed are not recomputed by this.
+- **First deploy.** Box scores are fetched 4 at a time (`GAME_CATCHUP_CONCURRENCY`), and
+  while there is still a gap the next run follows after 5 seconds instead of 10 minutes,
+  so about 60 days of games should clear in minutes, not an hour. Failed games still hold
+  the cursor until they hit the 5-attempt cap.
+
+## Closing a week, and season fantasy points
+
+- `POST /matchups/simulate-week` closes a week and refuses (409) until it is ready
+  (`services/week_readiness.py`): its last day has passed (Eastern), the catch-up has
+  collected through that day, and no recorded game in it is unfinished. Leagues with no
+  `season_start_date`, or where the stats feed has never run, are not held.
+- **A closed week is not final** (`services/matchup_rescore.py`). It is re-scored when
+  (a) the NHL corrects a game or the catch-up backfills one into that week (done by the
+  catch-up loop right after the re-read), or (b) the commissioner calls
+  `POST /matchups/rescore-week` or `POST /matchups/{id}/score-adjustment` (points added
+  to either side, with a required reason; kept through later corrections). In category
+  leagues the override is by category instead: `category_stat_adjustments` (stats added or
+  taken off per side) and/or `category_winners` (a category assigned to home, away or tie
+  while the stats stay as they were; shown as `overridden` in `category_results`). A flipped result (win, loss or tie) also updates both teams' wins, losses, ties
+  and points, the week summary, the ELO change (redone from the pre-game ratings; later
+  games are not replayed), the next playoff slot, and notifies both owners. Each change is
+  written to `audit_log` (`matchup_rescored`) with before and after; adjustments are in
+  `adjustment_log` on the matchup.
+- Not reversed: XP already granted for a win. Refused with a reason: a playoff flip once
+  the next round has been played, a flipped final after the champion was crowned, a
+  playoff tie, and results set by hand with mark-winner.
+- Season fantasy points come from `services/condition_metrics.season_points_in_league`
+  (stats under the league's scoring). `players.fantasy_points` is not maintained by any
+  job and is used only when a player has no stats at all.
+
+## Showing members what changed
+
+Matchup endpoints (`/matchups/{league}`, `/current-week`, `/results`) add an `intervention`
+summary to any matchup that was re-scored or adjusted: `rescored`, `rescore_count`,
+`adjusted`, the adjusted and awarded categories, and a `history` of commissioner
+adjustments with their reasons (the commissioner is shown as "Commissioner", not by id).
+Web (`ScoreAdjustmentNotice`) and mobile (`ScoreAdjustmentNotice`) show it to every
+member as an amber strip (commissioner) or blue strip (NHL correction). The commissioner
+alone gets "Adjust score" on a closed week (points, or per-category stats and awards).

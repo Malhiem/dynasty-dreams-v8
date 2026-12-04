@@ -15,6 +15,8 @@
  *   POST /api/trades/{id}/respond          – { action: "accept" | "reject", reason? }
  *   POST /api/trades/{id}/cancel           – proposer cancels
  */
+import { deadlineText } from "@/lovable/lib/tradeDeadline";
+import { useLeagueCapEnabled } from "@/hooks/use-league-cap-enabled";
 import { useEffect, useState } from "react";
 import { useParams, useNavigate, Link } from "react-router-dom";
 import { AppLayout } from "@/components/layout/AppLayout";
@@ -42,6 +44,7 @@ const STATUS_META: Record<string, { label: string; tone: string }> = {
 };
 
 function AssetList({ title, assets, testId }: { title: string; assets: any[]; testId: string }) {
+  const capEnabled = useLeagueCapEnabled();
   return (
     <div className="space-y-2" data-testid={testId}>
       <p className="text-xs uppercase tracking-wider text-[#A1A1AA] font-semibold">{title}</p>
@@ -61,7 +64,7 @@ function AssetList({ title, assets, testId }: { title: string; assets: any[]; te
                     ? `${a.pick_year || ""} ${a.pick_round ? `R${a.pick_round}` : ""} pick`.trim()
                     : a.asset_type || "Asset")}
               </span>
-              {a.salary != null && (
+              {capEnabled && a.salary != null && (
                 <span className="text-xs text-[#A1A1AA] shrink-0">${(Number(a.salary) / 1_000_000).toFixed(1)}M</span>
               )}
             </li>
@@ -197,9 +200,9 @@ export default function TradeDetail() {
   // Banner — surfaces the state in the user's terms.
   const banner =
     canRespond
-      ? { tone: "border-amber-500/40 bg-amber-500/10 text-amber-200", text: "Pending Response — review the offer below and Accept or Reject." }
+      ? { tone: "border-amber-500/40 bg-amber-500/10 text-amber-200", text: `Pending Response — review the offer below and Accept or Reject. ${trade.response_expires_at ? deadlineText(trade.response_expires_at) + "." : ""}` }
       : isProposer && status === "proposed"
-      ? { tone: "border-cyan-500/40 bg-cyan-500/10 text-cyan-200", text: `Pending Response from ${trade.target_team_name}.` }
+      ? { tone: "border-cyan-500/40 bg-cyan-500/10 text-cyan-200", text: `Pending Response from ${trade.target_team_name}. ${trade.response_expires_at ? deadlineText(trade.response_expires_at) + "." : ""}` }
       : status === "pending"
       ? { tone: "border-cyan-500/40 bg-cyan-500/10 text-cyan-200", text: `Pending Review — accepted by ${trade.target_team_name}, now in the league review window.` }
       : null;

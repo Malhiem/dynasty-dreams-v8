@@ -11,7 +11,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from bson import ObjectId
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
+from routes.draft_access import league_member
 from pydantic import BaseModel
 
 from trade_waiver_engine import (
@@ -125,12 +126,58 @@ def _trades_cfg(league: dict) -> dict:
     return (league.get("transactions_config") or {}).get("trades") or {}
 
 
+async def _validate_player_conditions(db, league_id: str, input) -> None:
+    """Player conditions must use stats that fit the player: skater stats for
+    skaters, goalie stats for goalies, limited to categories the league tracks.
+    Fantasy points and games played apply to both."""
+    from services.condition_metrics import (
+        metric_group, metric_applies, allowed_metrics, is_goalie,
+        SKATER_CATEGORY_TO_METRIC, GOALIE_CATEGORY_TO_METRIC,
+    )
+    conds = list(getattr(input, "conditions", None) or [])
+    conds += [u.condition for u in (getattr(input, "pick_upgrades", None) or []) if getattr(u, "condition", None)]
+    if not conds:
+        return
+    cfg = await db.scoring_configs.find_one({"league_id": league_id})
+    if not cfg:
+        from routes.scoring import DEFAULT_SKATER_SCORING, DEFAULT_GOALIE_SCORING
+        cfg = {"skater_scoring": DEFAULT_SKATER_SCORING, "goalie_scoring": DEFAULT_GOALIE_SCORING}
+    for c in conds:
+        if (c.subject_type or "player") != "player":
+            continue
+        metric = c.metric.value if hasattr(c.metric, "value") else str(c.metric)
+        group = metric_group(metric)
+        if group is None:
+            raise HTTPException(status_code=400, detail=f"'{metric}' is not a player stat.")
+        if not c.player_id:
+            continue    # judged on the best of the offered players; non-matching positions score 0
+        try:
+            player = await db.players.find_one({"_id": ObjectId(c.player_id)})
+        except Exception:
+            player = None
+        if not player:
+            raise HTTPException(status_code=400, detail="Condition player not found.")
+        if not metric_applies(player, metric):
+            kind = "goalie" if is_goalie(player) else "skater"
+            other = "skater" if kind == "goalie" else "goalie"
+            raise HTTPException(
+                status_code=400,
+                detail=f"{player.get('name', 'This player')} is a {kind}; {other} stats can't be used for their condition.",
+            )
+        if metric not in allowed_metrics(player, cfg):
+            raise HTTPException(
+                status_code=400,
+                detail="This league doesn't track that stat for this position.",
+            )
+
+
 async def _enforce_trade_config(
     db,
     league: dict,
     *,
     proposer_team_ids: list,
     has_conditions: bool,
+    condition_input=None,
 ) -> None:
     """Iter 231j — Apply the Commissioner-configured trade rules.
 
@@ -144,6 +191,9 @@ async def _enforce_trade_config(
     """
     cfg = _trades_cfg(league)
     league_id = str(league["_id"])
+
+    if condition_input is not None:
+        await _validate_player_conditions(db, league_id, condition_input)
 
     # ── Conditional trades master toggle ─────────────────────────
     if has_conditions and not cfg.get("conditional_trades_enabled", False):
@@ -258,6 +308,7 @@ def _enforce_trade_deadline(league: dict) -> None:
 # Iter 230 — Source of truth lives in `routes/notification_events.py`. We
 # re-export the trade-related constants here for backward-compat with the
 # existing call-sites.
+from services.trade_deadline import deadline_fields, expire_if_overdue, AWAITING_STATUSES, DEADLINE_LABELS
 from routes.notification_events import (
     EVT_TRADE_PROPOSED as NT_TRADE_PROPOSED,
     EVT_TRADE_ACCEPTED_MINE as NT_TRADE_ACCEPTED,
@@ -280,11 +331,12 @@ from routes.notification_events import (
 async def propose_in_draft_pick_trade(league_id: str, request: Request):
     db = _db()
     user = await _get_user(request)
+    # League members only: this trade moves picks and players between teams.
+    from routes.league_guards import require_league_member
+    league = await require_league_member(db, user, league_id)
     payload = await request.json()
-
-    league = await db.leagues.find_one({"_id": ObjectId(league_id)})
-    if not league:
-        raise HTTPException(status_code=404, detail="League not found")
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="Invalid trade payload")
 
     # Validation — proposer must own a team in this league and the trade
     # must include at least one pick asset on either side. We trust the
@@ -294,14 +346,44 @@ async def propose_in_draft_pick_trade(league_id: str, request: Request):
     receiver_team_id = payload.get("receiver_team_id")
     proposer_assets = payload.get("proposer_assets") or []
     receiver_assets = payload.get("receiver_assets") or []
+    if not isinstance(proposer_assets, list) or not isinstance(receiver_assets, list):
+        raise HTTPException(status_code=400, detail="Trade assets must be lists")
     if not proposer_team_id or not receiver_team_id:
         raise HTTPException(status_code=400, detail="proposer_team_id + receiver_team_id required")
+    if not all(isinstance(a, dict) for a in list(proposer_assets) + list(receiver_assets)):
+        raise HTTPException(status_code=400, detail="Trade assets must be objects")
     has_pick = any(a.get("type") == "pick" for a in proposer_assets + receiver_assets)
     if not has_pick:
         raise HTTPException(status_code=400, detail="At least one pick asset required for in-draft trade")
 
+    # Both teams must be real teams of THIS league, and the caller must act for
+    # the proposing team (owner / co-owner) or be a commissioner / admin.
+    async def _team(team_id):
+        try:
+            return await db.teams.find_one({"_id": ObjectId(str(team_id))})
+        except Exception:
+            return None
+    proposer_team, receiver_team = await _team(proposer_team_id), await _team(receiver_team_id)
+    if not proposer_team or not receiver_team:
+        raise HTTPException(status_code=404, detail="Team not found")
+    if proposer_team.get("league_id") != league_id or receiver_team.get("league_id") != league_id:
+        raise HTTPException(status_code=400, detail="Both teams must belong to this league")
+    if str(proposer_team["_id"]) == str(receiver_team["_id"]):
+        raise HTTPException(status_code=400, detail="A team cannot trade with itself")
+    from routes.league_guards import is_league_manager
+    uid = str(user["_id"])
+    acts_for_proposer = (
+        str(proposer_team.get("owner_id")) == uid
+        or uid in [str(c) for c in proposer_team.get("co_owner_ids") or []]
+        or is_league_manager(user, league)
+    )
+    if not acts_for_proposer:
+        raise HTTPException(status_code=403, detail="Only the proposing team's owner or a commissioner can propose this trade")
+    _check_trade_assets(proposer_assets, receiver_assets, proposer_team, receiver_team)
+
+    # The proposer's acceptance is implied; the trade waits on the receiving
+    # team and only enters the league review window once they accept.
     review_minutes = int(league.get("draft_trade_review_minutes") or 30)
-    review_expires_at = datetime.now(timezone.utc) + timedelta(minutes=max(0, review_minutes))
 
     trade_doc = {
         "league_id": league_id,
@@ -309,8 +391,11 @@ async def propose_in_draft_pick_trade(league_id: str, request: Request):
         "receiver_team_id": receiver_team_id,
         "proposer_assets": proposer_assets,
         "receiver_assets": receiver_assets,
-        "status": "pending_draft_review",
-        "review_expires_at": review_expires_at.isoformat(),
+        "status": "pending_acceptance",
+        **deadline_fields(payload.get("response_deadline")),
+        "awaiting_team_id": str(receiver_team["_id"]),
+        "last_edited_by_team_id": str(proposer_team["_id"]),
+        "review_expires_at": None,
         "post_review_action": league.get("draft_trade_post_delay_action") or "auto_execute",
         "votes": {"approve": 0, "veto": 0, "voters": [], "choices": {}},
         "created_at": datetime.now(timezone.utc).isoformat(),
@@ -329,8 +414,8 @@ async def propose_in_draft_pick_trade(league_id: str, request: Request):
             "type": "draft_chat",
             "kind": "pick_trade_proposed",
             "trade_id": trade_id,
-            "review_expires_at": review_expires_at.isoformat(),
-            "message": f"📈 {proposer_name} proposed a pick trade with {receiver_name}. Review window: {review_minutes} min.",
+            "awaiting_team_id": trade_doc["awaiting_team_id"],
+            "message": f"📈 {proposer_name} proposed a pick trade to {receiver_name}. Waiting for {receiver_name} to respond.",
         })
     except Exception:
         # Broadcast failure is non-fatal — the trade still persists.
@@ -338,10 +423,180 @@ async def propose_in_draft_pick_trade(league_id: str, request: Request):
 
     return {
         "trade_id": trade_id,
-        "status": "pending_draft_review",
-        "review_expires_at": review_expires_at.isoformat(),
+        "status": "pending_acceptance",
+        "awaiting_team_id": trade_doc["awaiting_team_id"],
+        "review_expires_at": None,
+        "response_deadline": trade_doc["response_deadline"],
+        "response_expires_at": trade_doc["response_expires_at"],
         "post_review_action": trade_doc["post_review_action"],
     }
+
+
+def _check_trade_assets(proposer_assets, receiver_assets, proposer_team, receiver_team):
+    """Shared validation for proposing and editing an in-draft pick trade:
+    well-formed assets, at least one pick, and every player on offer on the
+    roster of the team giving them up."""
+    if not isinstance(proposer_assets, list) or not isinstance(receiver_assets, list):
+        raise HTTPException(status_code=400, detail="Trade assets must be lists")
+    if not all(isinstance(a, dict) for a in proposer_assets + receiver_assets):
+        raise HTTPException(status_code=400, detail="Trade assets must be objects")
+    if not any(a.get("type") == "pick" for a in proposer_assets + receiver_assets):
+        raise HTTPException(status_code=400, detail="At least one pick asset required for in-draft trade")
+    for assets, team in ((proposer_assets, proposer_team), (receiver_assets, receiver_team)):
+        roster = {str(p) for p in team.get("roster") or []}
+        for a in assets:
+            if a.get("type") == "player" and str(a.get("player_id")) not in roster:
+                raise HTTPException(status_code=400, detail="A traded player is not on that team's roster")
+
+
+def _acts_for_team(user, team) -> bool:
+    uid = str(user["_id"])
+    return str(team.get("owner_id")) == uid or uid in [str(c) for c in team.get("co_owner_ids") or []]
+
+
+async def _load_awaiting_trade(db, user, league_id, trade_id):
+    """Load a pick trade that is waiting on a team's response and confirm the
+    caller owns (or co-owns) that team. Commissioners cannot answer for a
+    team: consent has to come from the team itself."""
+    try:
+        trade = await db.trades.find_one({"_id": ObjectId(trade_id), "league_id": league_id, "is_in_draft_pick_trade": True})
+    except Exception:
+        trade = None
+    if not trade:
+        raise HTTPException(status_code=404, detail="In-draft pick trade not found")
+    if trade.get("status") != "pending_acceptance":
+        raise HTTPException(status_code=400, detail=f"Trade is not awaiting a response (status={trade.get('status')})")
+    await expire_if_overdue(db, trade)
+    team = await db.teams.find_one({"_id": ObjectId(trade["awaiting_team_id"])})
+    if not team or not _acts_for_team(user, team):
+        raise HTTPException(status_code=403, detail="Only the team this trade is waiting on can respond")
+    return trade, team
+
+
+async def _can_respond(db, user, trade) -> bool:
+    """True when the trade is waiting on a team the caller owns or co-owns."""
+    if trade.get("status") != "pending_acceptance" or not trade.get("awaiting_team_id"):
+        return False
+    try:
+        team = await db.teams.find_one({"_id": ObjectId(trade["awaiting_team_id"])})
+    except Exception:
+        return False
+    return bool(team) and _acts_for_team(user, team)
+
+
+async def _involves_user(db, user, trade) -> bool:
+    """True when the caller owns or co-owns the sending or receiving team."""
+    for key in ("proposer_team_id", "receiver_team_id"):
+        try:
+            team = await db.teams.find_one({"_id": ObjectId(trade[key])})
+        except Exception:
+            continue
+        if team and _acts_for_team(user, team):
+            return True
+    return False
+
+
+async def _team_names(db, trade):
+    names = {}
+    for key in ("proposer_team_id", "receiver_team_id"):
+        t = None
+        if ObjectId.is_valid(str(trade.get(key) or "")):
+            t = await db.teams.find_one({"_id": ObjectId(trade[key])}, {"name": 1})
+        names[key] = (t or {}).get("name") or "A team"
+    return names
+
+
+@router.post("/drafts/{league_id}/pick-trade/{trade_id}/accept", dependencies=[Depends(league_member(_deps))])
+async def accept_in_draft_pick_trade(league_id: str, trade_id: str, request: Request):
+    """The awaited team accepts the trade as it currently stands. The other
+    side's acceptance is implied by having sent or last edited it, so this
+    opens the league review window."""
+    db = _db()
+    user = await _get_user(request)
+    trade, _team = await _load_awaiting_trade(db, user, league_id, trade_id)
+    proposer = await db.teams.find_one({"_id": ObjectId(trade["proposer_team_id"])})
+    receiver = await db.teams.find_one({"_id": ObjectId(trade["receiver_team_id"])})
+    if not proposer or not receiver:
+        raise HTTPException(status_code=404, detail="Team not found")
+    _check_trade_assets(trade.get("proposer_assets") or [], trade.get("receiver_assets") or [], proposer, receiver)
+
+    league = await db.leagues.find_one({"_id": ObjectId(league_id)}) or {}
+    review_minutes = int(league.get("draft_trade_review_minutes") or 30)
+    expires = datetime.now(timezone.utc) + timedelta(minutes=max(0, review_minutes))
+    res = await db.trades.update_one(
+        {"_id": trade["_id"], "status": "pending_acceptance"},
+        {"$set": {"status": "pending_draft_review", "review_expires_at": expires.isoformat(),
+                  "accepted_by": str(user["_id"]), "accepted_at": datetime.now(timezone.utc).isoformat()}},
+    )
+    if not res.modified_count:
+        raise HTTPException(status_code=409, detail="Trade changed; reload and try again")
+    try:
+        names = await _team_names(db, trade)
+        await _broadcast(league_id, {
+            "type": "draft_chat", "kind": "pick_trade_accepted", "trade_id": trade_id,
+            "review_expires_at": expires.isoformat(),
+            "message": f"✅ {names['proposer_team_id']} and {names['receiver_team_id']} agreed to a pick trade. Review window: {review_minutes} min.",
+        })
+    except Exception:
+        pass
+    return {"trade_id": trade_id, "status": "pending_draft_review", "review_expires_at": expires.isoformat()}
+
+
+@router.post("/drafts/{league_id}/pick-trade/{trade_id}/decline", dependencies=[Depends(league_member(_deps))])
+async def decline_in_draft_pick_trade(league_id: str, trade_id: str, request: Request):
+    """The awaited team turns the trade down."""
+    db = _db()
+    user = await _get_user(request)
+    trade, _team = await _load_awaiting_trade(db, user, league_id, trade_id)
+    await db.trades.update_one(
+        {"_id": trade["_id"], "status": "pending_acceptance"},
+        {"$set": {"status": "declined", "declined_by": str(user["_id"]), "declined_at": datetime.now(timezone.utc).isoformat()}},
+    )
+    try:
+        await _broadcast(league_id, {"type": "draft_chat", "kind": "pick_trade_declined", "trade_id": trade_id})
+    except Exception:
+        pass
+    return {"trade_id": trade_id, "status": "declined"}
+
+
+@router.post("/drafts/{league_id}/pick-trade/{trade_id}/edit", dependencies=[Depends(league_member(_deps))])
+async def edit_in_draft_pick_trade(league_id: str, trade_id: str, request: Request):
+    """The awaited team counters by changing the assets. The edit counts as
+    their acceptance of the new terms, so the trade goes back to the other
+    team to accept (or decline, or edit again). Body:
+    `{proposer_assets: [...], receiver_assets: [...]}` in the trade's
+    original orientation."""
+    db = _db()
+    user = await _get_user(request)
+    trade, team = await _load_awaiting_trade(db, user, league_id, trade_id)
+    body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Invalid trade payload")
+    p_assets, r_assets = body.get("proposer_assets"), body.get("receiver_assets")
+    proposer = await db.teams.find_one({"_id": ObjectId(trade["proposer_team_id"])})
+    receiver = await db.teams.find_one({"_id": ObjectId(trade["receiver_team_id"])})
+    if not proposer or not receiver:
+        raise HTTPException(status_code=404, detail="Team not found")
+    _check_trade_assets(p_assets, r_assets, proposer, receiver)
+    editor_id = str(team["_id"])
+    other_id = trade["proposer_team_id"] if editor_id == trade["receiver_team_id"] else trade["receiver_team_id"]
+    res = await db.trades.update_one(
+        {"_id": trade["_id"], "status": "pending_acceptance", "awaiting_team_id": editor_id},
+        {"$set": {"proposer_assets": p_assets, "receiver_assets": r_assets,
+                  "awaiting_team_id": other_id, "last_edited_by_team_id": editor_id,
+                  # the other team gets a fresh clock, set by the editor
+                  **deadline_fields(body.get("response_deadline") or trade.get("response_deadline")),
+                  "votes": {"approve": 0, "veto": 0, "voters": [], "choices": {}}},
+         "$inc": {"revision": 1}},
+    )
+    if not res.modified_count:
+        raise HTTPException(status_code=409, detail="Trade changed; reload and try again")
+    try:
+        await _broadcast(league_id, {"type": "draft_chat", "kind": "pick_trade_edited", "trade_id": trade_id,
+                                     "awaiting_team_id": other_id})
+    except Exception:
+        pass
+    return {"trade_id": trade_id, "status": "pending_acceptance", "awaiting_team_id": other_id}
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -478,7 +733,7 @@ async def _execute_in_draft_pick_trade(db, trade: dict) -> dict:
     return {"trade_id": str(trade["_id"]), "status": "executed", "executed_at": now}
 
 
-@router.post("/drafts/{league_id}/pick-trade/{trade_id}/vote")
+@router.post("/drafts/{league_id}/pick-trade/{trade_id}/vote", dependencies=[Depends(league_member(_deps))])
 async def vote_in_draft_pick_trade(league_id: str, trade_id: str, request: Request):
     """Cast an approve/veto vote on a pending in-draft pick trade. Body:
     `{choice: "approve"|"veto"}`. Auto-executes / vetoes once the
@@ -574,8 +829,14 @@ async def resolve_pick_trade(league_id: str, trade_id: str, request: Request):
     now = datetime.now(timezone.utc)
 
     if decision == "execute":
+        # The commissioner can settle the league review, not stand in for a
+        # team's consent or re-run a finished trade.
+        if trade.get("status") != "pending_draft_review":
+            raise HTTPException(status_code=400, detail=f"Trade cannot be executed (status={trade.get('status')})")
         return await _execute_in_draft_pick_trade(db, trade)
     if decision == "veto":
+        if trade.get("status") not in ("pending_acceptance", "pending_draft_review"):
+            raise HTTPException(status_code=400, detail=f"Trade is already {trade.get('status')}")
         await db.trades.update_one({"_id": trade["_id"]}, {"$set": {"status": "vetoed", "vetoed_at": now.isoformat(), "vetoed_by": uid}})
         return {"trade_id": trade_id, "status": "vetoed"}
     if decision == "extend":
@@ -589,20 +850,21 @@ async def resolve_pick_trade(league_id: str, trade_id: str, request: Request):
         return {"trade_id": trade_id, "draft_paused": True}
 
 
-@router.get("/drafts/{league_id}/pick-trades/pending")
+@router.get("/drafts/{league_id}/pick-trades/pending", dependencies=[Depends(league_member(_deps))])
 async def list_pending_pick_trades(league_id: str, request: Request):
     """Return any in-flight `pending_draft_review` pick trades for the
     league. Used by the Draft Room on mount so a manager who refreshes
     mid-review still sees the floating review pill."""
     db = _db()
-    await _get_user(request)
+    user = await _get_user(request)
     rows = await db.trades.find({
         "league_id": league_id,
         "is_in_draft_pick_trade": True,
-        "status": "pending_draft_review",
+        "status": {"$in": ["pending_acceptance", "pending_draft_review"]},
     }).to_list(20)
     out = []
     for trade in rows:
+        names = await _team_names(db, trade)
         out.append({
             "trade_id": str(trade["_id"]),
             "status": trade.get("status"),
@@ -611,20 +873,31 @@ async def list_pending_pick_trades(league_id: str, request: Request):
             "post_review_action": trade.get("post_review_action"),
             "proposer_team_id": trade.get("proposer_team_id"),
             "receiver_team_id": trade.get("receiver_team_id"),
+            "awaiting_team_id": trade.get("awaiting_team_id"),
+            "can_respond": await _can_respond(db, user, trade),
+            "proposer_assets": trade.get("proposer_assets") or [],
+            "receiver_assets": trade.get("receiver_assets") or [],
+            "response_deadline": trade.get("response_deadline") or "indefinite",
+            "response_expires_at": trade.get("response_expires_at"),
+            "proposer_team_name": names["proposer_team_id"],
+            "receiver_team_name": names["receiver_team_id"],
+            "revision": trade.get("revision", 0),
+            "involves_me": await _involves_user(db, user, trade),
         })
     return {"pending": out}
 
 
-@router.get("/drafts/{league_id}/pick-trade/{trade_id}")
+@router.get("/drafts/{league_id}/pick-trade/{trade_id}", dependencies=[Depends(league_member(_deps))])
 async def get_in_draft_pick_trade(league_id: str, trade_id: str, request: Request):
     """Return current state of a single in-draft pick trade for polling
     fallback when the WebSocket connection drops."""
     db = _db()
-    await _get_user(request)
+    user = await _get_user(request)
     trade = await db.trades.find_one({"_id": ObjectId(trade_id), "league_id": league_id, "is_in_draft_pick_trade": True})
     if not trade:
         raise HTTPException(status_code=404, detail="Trade not found")
     return {
+        "can_respond": await _can_respond(db, user, trade),
         "trade_id": trade_id,
         "status": trade.get("status"),
         "review_expires_at": trade.get("review_expires_at"),
@@ -632,6 +905,9 @@ async def get_in_draft_pick_trade(league_id: str, trade_id: str, request: Reques
         "post_review_action": trade.get("post_review_action"),
         "proposer_team_id": trade.get("proposer_team_id"),
         "receiver_team_id": trade.get("receiver_team_id"),
+        "awaiting_team_id": trade.get("awaiting_team_id"),
+        "proposer_assets": trade.get("proposer_assets") or [],
+        "receiver_assets": trade.get("receiver_assets") or [],
     }
 
 
@@ -684,11 +960,46 @@ async def _expire_pending_pick_trades(db) -> int:
     return resolved
 
 
+async def _expire_unanswered_trades(db) -> int:
+    """Background sweeper: trades still waiting for an answer after their
+    response deadline become `expired`, and the sender is told. Indefinite
+    trades (no `response_expires_at`) are never touched."""
+    now_iso = datetime.now(timezone.utc).isoformat()
+    rows = await db.trades.find({
+        "status": {"$in": list(AWAITING_STATUSES)},
+        "response_expires_at": {"$type": "string", "$lte": now_iso},
+    }).to_list(100)
+    done = 0
+    for trade in rows:
+        res = await db.trades.update_one(
+            {"_id": trade["_id"], "status": {"$in": list(AWAITING_STATUSES)}},
+            {"$set": {"status": "expired", "expired_at": now_iso, "expired_reason": "response_deadline"}},
+        )
+        if not res.modified_count:
+            continue
+        done += 1
+        league_id = str(trade.get("league_id") or "")
+        waited = DEADLINE_LABELS.get(trade.get("response_deadline"), "the deadline")
+        sender = trade.get("proposer_id") or trade.get("created_by")
+        try:
+            if sender:
+                await _create_notification(
+                    sender, NT_TRADE_PROPOSED, "Trade expired",
+                    f"Your trade was not answered within {waited} and has expired.",
+                    league_id, f"/transactions/trade/{trade['_id']}",
+                )
+            await _broadcast(f"league_{league_id}", "trade_expired", {"trade_id": str(trade["_id"])})
+        except Exception:
+            pass  # the trade is already expired; a missed notice is not worth failing the sweep
+    return done
+
+
 # ─── Trade Proposals (legacy 2-party) ────────────────────────────
 @router.post("/trades")
 async def create_trade_proposal(input: TradeProposalCreate, request: Request):
     db = _db()
     user = await _get_user(request)
+    deadline_fields(input.response_deadline)  # reject a bad deadline before any other work
 
     league = await db.leagues.find_one({"_id": ObjectId(input.league_id)})
     if not league:
@@ -769,6 +1080,7 @@ async def create_trade_proposal(input: TradeProposalCreate, request: Request):
         league,
         proposer_team_ids=[str(proposer_team["_id"]), str(target_team["_id"])],
         has_conditions=proposes_conditional,
+        condition_input=input,
     )
 
     # Iter 201e — platform-admin pair-lock gate. If the (proposer_id,
@@ -839,6 +1151,7 @@ async def create_trade_proposal(input: TradeProposalCreate, request: Request):
         # still see it under the same trades feed; the trade list endpoint
         # treats both statuses as "open" for display purposes.
         "status": "proposed",
+        **deadline_fields(input.response_deadline),
         "votes": {"approve": 0, "veto": 0, "voters": []},
         "submitted_at": datetime.now(timezone.utc).isoformat(),
         "processes_at": None,
@@ -994,6 +1307,7 @@ async def respond_to_trade_proposal(trade_id: str, request: Request):
             status_code=400,
             detail=f"Trade is not in 'proposed' state (current: {trade.get('status')}); cannot respond.",
         )
+    await expire_if_overdue(db, trade)
 
     # Authorisation — only the target team's owner or a co-owner may respond.
     target_team_id = trade.get("target_team_id")
@@ -1160,6 +1474,7 @@ async def respond_to_trade_proposal(trade_id: str, request: Request):
             "pick_upgrades": [],
             "message": counter_message,
             "status": "proposed",
+            **deadline_fields(body.get("response_deadline") or trade.get("response_deadline")),
             "votes": {"approve": 0, "veto": 0, "voters": []},
             "submitted_at": now_iso,
             "processes_at": None,
@@ -1563,21 +1878,26 @@ async def get_trades(
     request: Request = None,
 ):
     db = _db()
+    user = await _get_user(request)
+    from routes.league_guards import require_league_member
+    from routes.draft_access import member_league_ids, is_league_manager
     query: dict = {}
     if league_id:
+        await require_league_member(db, user, league_id)
         query["league_id"] = league_id
+    elif not is_league_manager(user, {}):
+        # Unscoped listing: only the leagues this user belongs to.
+        query["league_id"] = {"$in": await member_league_ids(db, user)}
     if status:
         query["status"] = status
 
     if my_trades:
-        try:
-            user = await _get_user(request)
-            query["$or"] = [
-                {"proposer_id": user["_id"]},
-                {"target_owner_id": user["_id"]},
-            ]
-        except Exception:
-            pass
+        query["$or"] = [
+            {"proposer_id": user["_id"]},
+            {"target_owner_id": user["_id"]},
+            # a team in the middle of a multi-team trade is neither of the two above
+            {"parties.owner_id": user["_id"]},
+        ]
 
     trades = await db.trades.find(query).sort("submitted_at", -1).to_list(200)
     for t in trades:
@@ -1587,11 +1907,16 @@ async def get_trades(
 
 
 @router.get("/trades/{trade_id}")
-async def get_trade(trade_id: str):
+async def get_trade(trade_id: str, request: Request):
     db = _db()
+    user = await _get_user(request)
+    if not ObjectId.is_valid(trade_id):
+        raise HTTPException(status_code=400, detail="Invalid trade id")
     trade = await db.trades.find_one({"_id": ObjectId(trade_id)})
     if not trade:
         raise HTTPException(status_code=404, detail="Trade not found")
+    from routes.league_guards import require_league_member
+    await require_league_member(db, user, str(trade.get("league_id") or ""))
     trade["_id"] = str(trade["_id"])
     await _hydrate_trade_assets(db, trade)
     return trade
@@ -1779,6 +2104,7 @@ async def accept_trade(trade_id: str, request: Request):
         raise HTTPException(status_code=403, detail="Only the target team can accept")
     if trade["status"] not in {"proposed", "pending"}:
         raise HTTPException(status_code=400, detail=f"Trade is not pending (status={trade['status']})")
+    await expire_if_overdue(db, trade)
 
     # Iter 231h — Legacy `/accept` endpoint also handles `proposed`
     # trades for back-compat. The newer `/respond` endpoint splits
@@ -1924,6 +2250,7 @@ async def create_multi_party_trade(input: MultiPartyTradeProposalCreate, request
     """
     db = _db()
     user = await _get_user(request)
+    deadline_fields(input.response_deadline)
 
     league = await db.leagues.find_one({"_id": ObjectId(input.league_id)})
     if not league:
@@ -1989,6 +2316,7 @@ async def create_multi_party_trade(input: MultiPartyTradeProposalCreate, request
         league,
         proposer_team_ids=[p["team_id"] for p in parties],
         has_conditions=has_conditions or bool(getattr(input, "pick_upgrades", None)),
+        condition_input=input,
     )
     review_period_hours = _resolve_review_period_hours(league)
     trade_doc = {
@@ -2014,6 +2342,7 @@ async def create_multi_party_trade(input: MultiPartyTradeProposalCreate, request
         # `pending` once that target accepts. Full N-party accept gating
         # is a follow-up (each party needs to accept before review).
         "status": "proposed",
+        **deadline_fields(input.response_deadline),
         "votes": {"approve": 0, "veto": 0, "voters": []},
         "submitted_at": datetime.now(timezone.utc).isoformat(),
         "processes_at": None,
@@ -2067,6 +2396,7 @@ async def party_respond_to_trade(trade_id: str, input: TradePartyResponse, reque
         raise HTTPException(status_code=400, detail="This trade does not support party-respond. Use /accept or /reject.")
     if trade.get("status") not in ("proposed", "pending"):
         raise HTTPException(status_code=400, detail=f"Trade status is {trade.get('status')}")
+    await expire_if_overdue(db, trade)
 
     party_idx = next((i for i, p in enumerate(parties) if p.get("owner_id") == user["_id"]), None)
     if party_idx is None:

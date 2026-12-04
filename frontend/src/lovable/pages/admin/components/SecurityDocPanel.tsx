@@ -222,7 +222,7 @@ export default function SecurityDocPanel() {
       const a = document.createElement("a");
       a.href = url;
       const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, "");
-      const fname = `dynasty-dreams-security-${stamp}.pdf`;
+      const fname = `dynastats-security-${stamp}.pdf`;
       a.download = fname;
       document.body.appendChild(a);
       a.click();

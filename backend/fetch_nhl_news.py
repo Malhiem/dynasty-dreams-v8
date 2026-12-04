@@ -31,7 +31,7 @@ RSS_FEEDS = [
 ]
 
 
-USER_AGENT = "Mozilla/5.0 (DynastyDreamsBot/1.0)"
+USER_AGENT = "Mozilla/5.0 (DynastatsBot/1.0)"
 
 
 def _parse_pub_date(s: str) -> datetime | None:

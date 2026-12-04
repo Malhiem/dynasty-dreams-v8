@@ -91,7 +91,8 @@ async def add_to_trade_block(input: TradeBlockItemCreate, request: Request):
         item_doc["points"] = int(season.get("points") or player.get("points") or 0)
         item_doc["plus_minus"] = int(season.get("plus_minus") or player.get("plus_minus") or 0)
         item_doc["games_played"] = gp
-        fpts = float(player.get("fantasy_points") or season.get("fantasy_points") or 0)
+        from services.condition_metrics import season_points_in_league
+        fpts = await season_points_in_league(db, player, input.league_id)
         item_doc["fantasy_points"] = round(fpts, 1)
         item_doc["fantasy_ppg"] = round(fpts / gp, 2) if gp else 0.0
 
@@ -213,6 +214,8 @@ async def get_trade_block(
     if owner_id:
         query["owner_id"] = owner_id
     items = await db.trade_block.find(query).sort("created_at", -1).to_list(500)
+    from services.cap_visibility import league_cap_enabled
+    cap_enabled_by_league: dict = {}
 
     # Batch-join contracts so the frontend can surface an AAV column when cap
     # is enabled. One-shot lookup avoids N+1 reads.
@@ -241,7 +244,11 @@ async def get_trade_block(
         item["_id"] = str(item["_id"])
         if item.get("player_id"):
             info = salary_map.get(item["player_id"]) or {}
-            item["aav"] = info.get("aav") or info.get("salary") or info.get("cap_hit")
+            lid = item.get("league_id")
+            if lid not in cap_enabled_by_league:
+                cap_enabled_by_league[lid] = await league_cap_enabled(db, lid)
+            cap_enabled = cap_enabled_by_league[lid]
+            item["aav"] = (info.get("aav") or info.get("salary") or info.get("cap_hit")) if cap_enabled else None
     return items
 
 
@@ -444,7 +451,8 @@ async def refresh_trade_block_stats(league_id: str, request: Request):
             continue
         season = player.get("season_stats") or {}
         gp = int(season.get("games_played") or player.get("games_played") or 0)
-        fpts = float(player.get("fantasy_points") or season.get("fantasy_points") or 0)
+        from services.condition_metrics import season_points_in_league
+        fpts = await season_points_in_league(db, player, league_id)
         patch = {
             "goals": int(season.get("goals") or player.get("goals") or 0),
             "assists": int(season.get("assists") or player.get("assists") or 0),

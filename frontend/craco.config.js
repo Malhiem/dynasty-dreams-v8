@@ -32,6 +32,12 @@ let webpackConfig = {
       },
     },
   },
+  // Lets `npm test` resolve the same `@/` imports the app uses.
+  jest: {
+    configure: {
+      moduleNameMapper: { '^@/(.*)$': '<rootDir>/src/$1' },
+    },
+  },
   webpack: {
     alias: {
       '@': path.resolve(__dirname, 'src'),

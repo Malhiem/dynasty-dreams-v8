@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Dynasty Dreams Trade Center & Waiver Wire Backend API Tests
+Dynastats Fantasy Sports Trade Center & Waiver Wire Backend API Tests
 Tests all trade and waiver-related endpoints for the NHL fantasy sports platform using pytest
 
 Trade Center Endpoints tested:
@@ -31,6 +31,7 @@ import pytest
 import requests
 import os
 from datetime import datetime
+from http_test_auth import test_admin_headers  # noqa: E402
 
 # Get BASE_URL from environment
 BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', '').rstrip('/')
@@ -407,19 +408,19 @@ class TestTradeProposalCreate:
 class TestTradeProposalList:
     """Tests for GET /api/trades - List trades"""
 
-    def test_get_all_trades(self, api_client):
+    def test_get_all_trades(self, authenticated_client):
         """Test GET /api/trades returns list of trades"""
-        response = api_client.get(f"{BASE_URL}/api/trades")
+        response = authenticated_client.get(f"{BASE_URL}/api/trades")
         assert response.status_code == 200
         data = response.json()
 
         assert isinstance(data, list)
         print(f"PASS: GET /api/trades returned {len(data)} trades")
 
-    def test_get_trades_by_league(self, api_client, test_league_and_teams):
+    def test_get_trades_by_league(self, authenticated_client, test_league_and_teams):
         """Test GET /api/trades?league_id={id} filters by league"""
         league_id = test_league_and_teams["league"]["id"]
-        response = api_client.get(f"{BASE_URL}/api/trades?league_id={league_id}")
+        response = authenticated_client.get(f"{BASE_URL}/api/trades?league_id={league_id}")
         assert response.status_code == 200
         data = response.json()
 
@@ -427,9 +428,9 @@ class TestTradeProposalList:
             assert trade["league_id"] == league_id
         print(f"PASS: Filtered trades by league, found {len(data)}")
 
-    def test_get_trades_by_status(self, api_client):
+    def test_get_trades_by_status(self, authenticated_client):
         """Test GET /api/trades?status=pending filters by status"""
-        response = api_client.get(f"{BASE_URL}/api/trades?status=pending")
+        response = authenticated_client.get(f"{BASE_URL}/api/trades?status=pending")
         assert response.status_code == 200
         data = response.json()
 
@@ -450,18 +451,18 @@ class TestTradeProposalList:
 class TestTradeProposalDetails:
     """Tests for GET /api/trades/{id} - Get trade details"""
 
-    def test_get_trade_not_found(self, api_client):
+    def test_get_trade_not_found(self, authenticated_client):
         """Test GET /api/trades/{id} with invalid id returns 404"""
-        response = api_client.get(f"{BASE_URL}/api/trades/000000000000000000000000")
+        response = authenticated_client.get(f"{BASE_URL}/api/trades/000000000000000000000000")
         assert response.status_code == 404
         print("PASS: GET trade with invalid id returns 404")
 
-    def test_get_trade_details(self, api_client):
+    def test_get_trade_details(self, authenticated_client):
         """Test GET /api/trades/{id} returns trade details"""
         if not hasattr(pytest, 'trade_id'):
             pytest.skip("No trade created in previous test")
 
-        response = api_client.get(f"{BASE_URL}/api/trades/{pytest.trade_id}")
+        response = authenticated_client.get(f"{BASE_URL}/api/trades/{pytest.trade_id}")
         assert response.status_code == 200
         data = response.json()
 
@@ -1003,7 +1004,7 @@ class TestExistingFeatures:
 
     def test_drafts_still_work(self, api_client):
         """Test GET /api/drafts still works"""
-        response = api_client.get(f"{BASE_URL}/api/drafts")
+        response = api_client.get(f"{BASE_URL}/api/drafts", headers=test_admin_headers())
         assert response.status_code == 200
         data = response.json()
         assert isinstance(data, list)

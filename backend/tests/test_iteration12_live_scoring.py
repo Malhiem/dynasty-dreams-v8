@@ -1,4 +1,4 @@
-"""Iteration 12 — Dynasty Dreams Phase 12 live-scoring + demo seed tests.
+"""Iteration 12 — Dynastats Fantasy Sports Phase 12 live-scoring + demo seed tests.
 
 Covers:
   - GET /api/live-scoring summary shape + non-empty games
@@ -9,8 +9,10 @@ Covers:
   - DB sanity: 86 teams total, 1038 players unchanged
   - Malformed IDs return HTTP 400 via _safe_object_id
 """
+from tests.demo_seed import require_demo_seed
 from tests.live_snapshot_fixture import live_snapshot_inputs
 import os
+import re
 import time
 import pytest
 import requests
@@ -45,6 +47,7 @@ def leagues(client):
     data = r.json()
     lst = data if isinstance(data, list) else data.get("leagues", [])
     by_name = {lg["name"]: lg for lg in lst}
+    require_demo_seed(by_name)
     return by_name
 
 
@@ -99,6 +102,12 @@ class TestLiveScoringRefresh:
     def test_refresh_returns_and_is_fast(self, client):
         t0 = time.time()
         r = client.post(f"{BASE_URL}/api/live-scoring/refresh", timeout=20)
+        if r.status_code == 429:
+            # Per-user 20s cooldown: an earlier test in this run may have just used it.
+            m = re.search(r"in (\d+)s", r.text)
+            time.sleep(int(m.group(1)) + 1 if m else 21)
+            t0 = time.time()
+            r = client.post(f"{BASE_URL}/api/live-scoring/refresh", timeout=20)
         elapsed = time.time() - t0
         assert r.status_code == 200, f"refresh failed {r.status_code}: {r.text[:200]}"
         assert elapsed < 15, f"refresh took {elapsed:.1f}s (>15s)"
@@ -166,7 +175,8 @@ class TestTeamLiveScoring:
 # ── DB sanity via public endpoints ────────────────────────────────────────
 class TestDbSanity:
     def test_total_teams_86(self, client, leagues):
-        total = sum(lg["current_teams"] for lg in leagues.values())
+        # Only the five demo leagues: other tests leave their own leagues behind.
+        total = sum(leagues[name]["current_teams"] for name in EXPECTED_LEAGUES)
         assert total == 86, f"expected 86 total teams across 5 demo leagues, got {total}"
 
     def test_players_unchanged_1038(self, client):

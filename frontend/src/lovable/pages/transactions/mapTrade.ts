@@ -74,6 +74,8 @@ export function mapTrade(t, { teamName, leagueTeamsCount, voteState, castVote })
       assetsFromA: fromAssets.map(mapAssetRow),
       assetsFromB: toAssets.map(mapAssetRow),
       status,
+      // only a trade still waiting for an answer has a live response clock
+      responseExpiresAt: rawStatus === "proposed" ? (t.response_expires_at || null) : null,
       submittedAt: (createdAt || "").slice(0, 16).replace("T", " "),
       processesAt: (t.expires_at || t.processes_at || "").slice(0, 16).replace("T", " "),
       votes: {

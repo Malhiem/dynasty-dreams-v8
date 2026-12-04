@@ -207,7 +207,8 @@ class TestBackfillIdempotency:
             f"{API}/leagues/nonexistent_league_id_xyz/backfill-week-summaries",
             timeout=15,
         )
-        assert r.status_code == 404
+        # A malformed league id is refused by the membership guard as a 400.
+        assert r.status_code in (400, 404)
 
 
 # ─── Seed integrity (DB-level) ─────────────────────────────

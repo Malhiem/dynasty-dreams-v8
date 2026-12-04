@@ -46,7 +46,7 @@ export default function CBABadge({ slots = 3, maxPct = 50, className = "", testI
       tip: [
         exceedsSlots ? `${slotsN} retention slots is more than the NHL allows (${NHL_CBA_MAX_SLOTS}).` : null,
         exceedsPct ? `${pctN}% max retention exceeds the NHL cap (${NHL_CBA_MAX_PCT}%).` : null,
-        "Dynasty / deep-keeper leagues sometimes go beyond — Dynasty Dreams will honor your setting.",
+        "Dynasty / deep-keeper leagues sometimes go beyond — Dynastats Fantasy Sports will honor your setting.",
       ].filter(Boolean).join(" "),
     },
     strict: {

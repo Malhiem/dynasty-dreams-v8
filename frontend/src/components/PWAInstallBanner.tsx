@@ -2,7 +2,7 @@
  * Iter 231an — `<PWAInstallBanner />`
  *
  * A dismissible mobile-only banner that prompts the user to install
- * DynastyDreams to their home screen. Two flavours:
+ * Dynastats to their home screen. Two flavours:
  *
  *   • Android / Chromium browsers fire the `beforeinstallprompt` event
  *     ahead of the install heuristic. We capture it and surface a tappable
@@ -189,7 +189,7 @@ export default function PWAInstallBanner() {
     <div
       className="fixed left-3 right-3 bottom-3 z-[1000] md:hidden rounded-xl border border-[#00D2FF]/30 bg-[#0F0F14]/95 backdrop-blur-md p-3 shadow-lg shadow-[#00D2FF]/10"
       role="dialog"
-      aria-label="Install DynastyDreams"
+      aria-label="Install Dynastats Fantasy Sports"
       data-testid="pwa-install-banner"
     >
       <div className="flex items-start gap-3">
@@ -198,7 +198,7 @@ export default function PWAInstallBanner() {
         </div>
         <div className="flex-1 min-w-0">
           <p className="text-sm font-semibold text-white leading-tight">
-            Install DynastyDreams
+            Install Dynastats Fantasy Sports
           </p>
           {mode === "ios" ? (
             <p className="text-xs text-[#A1A1AA] mt-0.5 leading-snug">

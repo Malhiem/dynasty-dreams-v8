@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { ResponseDeadlineSelect } from "./ResponseDeadlineSelect";
 import { useNavigate } from "react-router-dom";
 import { ArrowUpDown, ChevronDown, ChevronUp, Plus, Send, X } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -401,7 +402,12 @@ export default function GlobalTradeBuilder() {
 
       {/* Footer */}
       {!builder.collapsed && (
-        <div className="flex items-center justify-between gap-2 px-4 py-3 border-t border-border bg-secondary/20 rounded-b-xl">
+        <div className="px-4 pt-3 border-t border-border bg-secondary/20">
+          <ResponseDeadlineSelect value={builder.responseDeadline} onChange={builder.setResponseDeadline} />
+        </div>
+      )}
+      {!builder.collapsed && (
+        <div className="flex items-center justify-between gap-2 px-4 py-3 bg-secondary/20 rounded-b-xl">
           <Button variant="outline" size="sm" className="text-xs"
             onClick={builder.closeBuilder} data-testid="tb-cancel">
             Cancel

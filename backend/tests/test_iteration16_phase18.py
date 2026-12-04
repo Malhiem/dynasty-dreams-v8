@@ -1,4 +1,5 @@
 """Phase 18 tests: League Constitution, Audit Log, co_commissioners, current matchup endpoint."""
+from tests.http_test_auth import test_admin_headers
 import os
 import pytest
 import requests
@@ -81,8 +82,10 @@ class TestLeagueCoCommissioners:
 
 # ─── 2. Constitution GET / PUT ───────────────────────────────────
 class TestConstitution:
-    def test_get_constitution_unauth_ok(self):
-        r = requests.get(f"{BASE_URL}/api/leagues/{ICE_KINGS_ID}/constitution")
+    def test_get_constitution_needs_login(self):
+        # League rules are a members-only read now.
+        assert requests.get(f"{BASE_URL}/api/leagues/{ICE_KINGS_ID}/constitution").status_code == 401
+        r = requests.get(f"{BASE_URL}/api/leagues/{ICE_KINGS_ID}/constitution", headers=test_admin_headers())
         assert r.status_code == 200
         data = r.json()
         assert data["league_id"] == ICE_KINGS_ID

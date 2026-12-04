@@ -21,7 +21,9 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from bson import ObjectId
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
+from routes.draft_access import draft_member, league_member, member_league_ids
+from routes.league_guards import is_league_manager, require_league_member
 
 from draft_engine import build_draft_board, get_team_for_pick
 
@@ -44,9 +46,14 @@ async def get_drafts(
     include_orphans: bool = False,
     request: Request = None,
 ):
+    # Drafts are league-private: sign in, and only list leagues the caller belongs to.
+    user = await _deps["get_current_user"](request)
     query: dict = {}
     if league_id:
+        await require_league_member(_db(), user, league_id)
         query["league_id"] = league_id
+    elif not is_league_manager(user, {}):
+        query["league_id"] = {"$in": await member_league_ids(_db(), user)}
     # Iter 228d — hide soft-deleted drafts by default
     if not include_archived:
         query["status"] = {"$ne": "archived"}
@@ -64,7 +71,7 @@ async def get_drafts(
 
 
 
-@router.get("/drafts/{draft_id}/edit-preview")
+@router.get("/drafts/{draft_id}/edit-preview", dependencies=[Depends(draft_member(_deps))])
 async def edit_draft_preview(
     draft_id: str, total_rounds: int = 0, request: Request = None
 ):
@@ -112,7 +119,7 @@ async def edit_draft_preview(
     }
 
 
-@router.get("/leagues/{league_id}/upcoming-drafts")
+@router.get("/leagues/{league_id}/upcoming-drafts", dependencies=[Depends(league_member(_deps))])
 async def get_upcoming_drafts(
     league_id: str,
     days: int = 30,
@@ -191,7 +198,7 @@ async def get_upcoming_drafts(
     }
 
 
-@router.get("/drafts/{draft_id}")
+@router.get("/drafts/{draft_id}", dependencies=[Depends(draft_member(_deps))])
 async def get_draft(draft_id: str):
     draft = await _db().drafts.find_one({"_id": ObjectId(draft_id)})
     if not draft:
@@ -199,7 +206,7 @@ async def get_draft(draft_id: str):
     draft["_id"] = str(draft["_id"])
     return draft
 
-@router.get("/drafts/{draft_id}/board")
+@router.get("/drafts/{draft_id}/board", dependencies=[Depends(draft_member(_deps))])
 async def get_draft_board(draft_id: str):
     draft = await _db().drafts.find_one({"_id": ObjectId(draft_id)})
     if not draft:
@@ -231,7 +238,7 @@ async def get_draft_board(draft_id: str):
     }
 
 
-@router.get("/drafts/{draft_id}/stats")
+@router.get("/drafts/{draft_id}/stats", dependencies=[Depends(draft_member(_deps))])
 async def get_draft_stats(draft_id: str):
     """Iter 230aa — Compact stats summary for the Draft Live tile.
 
@@ -408,7 +415,7 @@ async def get_draft_stats(draft_id: str):
 # ─── Iter 231t — GET /drafts/{draft_id}/eligible-players ──────────────
 
 
-@router.get("/drafts/{draft_id}/eligible-players")
+@router.get("/drafts/{draft_id}/eligible-players", dependencies=[Depends(draft_member(_deps))])
 async def get_draft_eligible_players(
     draft_id: str,
     search: Optional[str] = None,
@@ -522,7 +529,9 @@ async def get_draft_eligible_players(
             query["_id"] = {"$nin": list(combined)}
 
     skip = (page - 1) * limit
-    players = await _db().players.find(query).sort("points", -1).skip(skip).limit(limit).to_list(limit)
+    # `_id` tiebreaker: many players share a points total, and without a unique
+    # sort key skip/limit paging repeats some players and drops others.
+    players = await _db().players.find(query).sort([("points", -1), ("_id", 1)]).skip(skip).limit(limit).to_list(limit)
     total = await _db().players.count_documents(query)
 
     result = []
@@ -588,7 +597,7 @@ async def get_draft_eligible_players(
 # ─── Iter 231v — Endpoints relocated from drafts.py ────────────────────
 
 
-@router.get("/drafts/{league_id}/picks")
+@router.get("/drafts/{league_id}/picks", dependencies=[Depends(league_member(_deps))])
 async def get_draft_picks(
     league_id: str,
     year: Optional[int] = None,
@@ -658,7 +667,7 @@ async def get_draft_picks(
 # either (a) a drafted player or (b) any pick used in or scheduled for
 # this draft. Powers the "Related Trades" section on the Draft History
 # page so managers can audit how a draft was shaped by trades.
-@router.get("/drafts/{draft_id}/related-trades")
+@router.get("/drafts/{draft_id}/related-trades", dependencies=[Depends(draft_member(_deps))])
 async def get_draft_related_trades(draft_id: str):
     db = _db()
     if not ObjectId.is_valid(draft_id):
@@ -759,7 +768,7 @@ async def get_draft_related_trades(draft_id: str):
 #   3. Award gold/silver/bronze medals to the top-3 producers PER
 #      position group (C, W combining LW/RW, D, G), ranked by total
 #      career fantasy points against the league's scoring config.
-@router.get("/drafts/{draft_id}/player-stats")
+@router.get("/drafts/{draft_id}/player-stats", dependencies=[Depends(draft_member(_deps))])
 async def get_draft_player_stats(draft_id: str):
     db = _db()
     if not ObjectId.is_valid(draft_id):
@@ -905,94 +914,3 @@ async def get_draft_player_stats(draft_id: str):
         "is_h2h": is_h2h,
         "picks": sorted(out_rows, key=lambda x: x.get("overall") or 0),
     }
-
-
-# Iter 166 — Per-team draft picks (currently owned). Powers the
-# Roster page's Draft Picks section + the team's pick provenance chips.
-@router.get("/teams/{team_id}/draft-picks")
-async def get_team_draft_picks(team_id: str, request: Request, year: Optional[int] = None):
-    """Return every pick currently owned by this team.
-
-    A pick is considered "currently owned" when its `current_team_id`
-    matches the requested team_id — regardless of who held the slot
-    originally. Each pick carries its full `trade_history` so the
-    front-end can render the provenance chain.
-
-    Iter 228o — Each pick is decorated with `draft_id` + `draft_name`
-    so the Roster page can group picks by parent draft (e.g. "TFHL
-    Inaugural Draft" vs "TFHL 2026 Entry Draft") instead of just by
-    calendar year. Mapping prefers an explicit `pick.draft_id` field
-    (set on newly-seeded picks), then falls back to matching the pick's
-    `(league_id, year)` against the league's drafts collection.
-    """
-    db = _db()
-    # SEC-002 — auth + league-membership guard
-    get_current_user = _deps["get_current_user"]
-    user = await get_current_user(request)
-    team = await db.teams.find_one({"_id": ObjectId(team_id)}, {"league_id": 1})
-    if not team:
-        raise HTTPException(status_code=404, detail="Team not found")
-    from routes.league_guards import require_league_member
-    await require_league_member(db, user, team.get("league_id") or "")
-    query = {"current_team_id": team_id}
-    if year:
-        query["year"] = int(year)
-    picks = await db.draft_picks.find(query).sort([("year", 1), ("round", 1)]).to_list(1000)
-
-    # ─── Build a year → (draft_id, draft_name) lookup for fallback ────
-    league_ids = list({p.get("league_id") for p in picks if p.get("league_id")})
-    drafts_by_year: dict = {}     # (league_id, year) → (draft_id, name)
-    drafts_by_id: dict = {}       # draft_id → name
-    drafts_meta_by_id: dict = {}  # draft_id → {name, scheduled_time}
-    if league_ids:
-        all_drafts = await db.drafts.find(
-            {"league_id": {"$in": league_ids},
-             "status": {"$ne": "archived"}},
-            {"_id": 1, "league_id": 1, "name": 1, "scheduled_time": 1,
-             "season": 1, "draft_type": 1},
-        ).to_list(500)
-        for d in all_drafts:
-            did = str(d["_id"])
-            name = d.get("name") or "Untitled Draft"
-            drafts_by_id[did] = name
-            # Iter 228s — also stash scheduled_time for chronological sort.
-            drafts_meta_by_id[did] = {
-                "name": name,
-                "scheduled_time": d.get("scheduled_time"),
-            }
-            # Derive year for the draft
-            yr = None
-            sched = d.get("scheduled_time")
-            if sched:
-                try:
-                    yr = int(str(sched)[:4])
-                except Exception:
-                    pass
-            if yr is None and d.get("season"):
-                try:
-                    yr = int(str(d["season"]).split("-")[0])
-                except Exception:
-                    pass
-            if yr is not None:
-                key = (d["league_id"], yr)
-                if key not in drafts_by_year:
-                    drafts_by_year[key] = (did, name)
-
-    for p in picks:
-        p["_id"] = str(p["_id"])
-        explicit_did = p.get("draft_id")
-        if explicit_did and explicit_did in drafts_by_id:
-            p["draft_name"] = drafts_by_id[explicit_did]
-            p["draft_scheduled_time"] = (drafts_meta_by_id.get(explicit_did) or {}).get("scheduled_time")
-        else:
-            key = (p.get("league_id"), int(p.get("year") or 0))
-            mapped = drafts_by_year.get(key)
-            if mapped:
-                p["draft_id"] = mapped[0]
-                p["draft_name"] = mapped[1]
-                p["draft_scheduled_time"] = (drafts_meta_by_id.get(mapped[0]) or {}).get("scheduled_time")
-            else:
-                p["draft_name"] = f"{p.get('year') or 'Unknown'} Draft"
-                p["draft_scheduled_time"] = None
-
-    return {"team_id": team_id, "year": year, "picks": picks}

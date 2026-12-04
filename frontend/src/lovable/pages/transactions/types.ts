@@ -42,6 +42,7 @@ export interface PendingTrade {
   assetsFromB: TradeAsset[];
   status: "pending" | "accepted" | "vetoed" | "processed" | string;
   submittedAt: string;
+  responseExpiresAt?: string | null;
   processesAt: string;
   votes: { approve: number; veto: number; total: number };
   salaryRetained?: { team: string; amount: string; duration: string };

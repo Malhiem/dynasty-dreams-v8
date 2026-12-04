@@ -16,10 +16,10 @@ SERVER = Path("/app/backend/server.py")
 def test_draft_queue_routes_live_in_new_module():
     src = DRAFT_QUEUE.read_text()
     for route in (
-        '@router.put("/teams/{team_id}/draft-queue")',
-        '@router.get("/teams/{team_id}/draft-queue")',
-        '@router.put("/teams/{team_id}/shortlist")',
-        '@router.get("/teams/{team_id}/shortlist")',
+        '@router.put("/teams/{team_id}/draft-queue"',
+        '@router.get("/teams/{team_id}/draft-queue"',
+        '@router.put("/teams/{team_id}/shortlist"',
+        '@router.get("/teams/{team_id}/shortlist"',
     ):
         assert route in src, f"missing {route} in draft_queue.py"
 
@@ -27,11 +27,11 @@ def test_draft_queue_routes_live_in_new_module():
 def test_auction_routes_live_in_new_module():
     src = DRAFT_AUCTION.read_text()
     for route in (
-        '@router.post("/drafts/{draft_id}/auction/nominate")',
-        '@router.post("/drafts/{draft_id}/auction/bid")',
-        '@router.post("/drafts/{draft_id}/auction/resolve")',
-        '@router.get("/drafts/{draft_id}/auction/state")',
-        '@router.post("/drafts/{draft_id}/auction/init-budgets")',
+        '@router.post("/drafts/{draft_id}/auction/nominate"',
+        '@router.post("/drafts/{draft_id}/auction/bid"',
+        '@router.post("/drafts/{draft_id}/auction/resolve"',
+        '@router.get("/drafts/{draft_id}/auction/state"',
+        '@router.post("/drafts/{draft_id}/auction/init-budgets"',
     ):
         assert route in src, f"missing {route} in draft_auction.py"
 
@@ -39,13 +39,13 @@ def test_auction_routes_live_in_new_module():
 def test_extracted_routes_no_longer_in_drafts():
     src = DRAFTS.read_text()
     for route in (
-        '@router.put("/teams/{team_id}/draft-queue")',
-        '@router.put("/teams/{team_id}/shortlist")',
-        '@router.post("/drafts/{draft_id}/auction/nominate")',
-        '@router.post("/drafts/{draft_id}/auction/bid")',
-        '@router.post("/drafts/{draft_id}/auction/resolve")',
-        '@router.get("/drafts/{draft_id}/auction/state")',
-        '@router.post("/drafts/{draft_id}/auction/init-budgets")',
+        '@router.put("/teams/{team_id}/draft-queue"',
+        '@router.put("/teams/{team_id}/shortlist"',
+        '@router.post("/drafts/{draft_id}/auction/nominate"',
+        '@router.post("/drafts/{draft_id}/auction/bid"',
+        '@router.post("/drafts/{draft_id}/auction/resolve"',
+        '@router.get("/drafts/{draft_id}/auction/state"',
+        '@router.post("/drafts/{draft_id}/auction/init-budgets"',
     ):
         assert route not in src, f"{route} still in drafts.py — extraction incomplete"
 

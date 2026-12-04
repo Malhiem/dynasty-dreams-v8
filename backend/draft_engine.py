@@ -1,5 +1,5 @@
 """
-Draft Engine - Backend logic for the Dynasty Dreams draft room.
+Draft Engine - Backend logic for the Dynastats Fantasy Sports draft room.
 Handles draft lifecycle, pick management, timer, snake ordering, and WebSocket events.
 """
 from datetime import datetime, timezone, timedelta

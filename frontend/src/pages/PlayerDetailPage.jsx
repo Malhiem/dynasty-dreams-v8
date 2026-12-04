@@ -642,14 +642,14 @@ export default function PlayerDetailPage() {
                   <Trophy className="h-4 w-4 text-amber-400" /> Dynasty Career
                 </CardTitle>
                 <p className="text-xs text-[#A1A1AA]">
-                  Per-season ownership + fantasy production across every Dynasty Dreams league this player has been on.
+                  Per-season ownership + fantasy production across every Dynastats Fantasy Sports league this player has been on.
                 </p>
               </CardHeader>
               <CardContent>
                 {!dynastyCareer ? (
                   <p className="text-sm text-[#A1A1AA] py-3">Loading dynasty history…</p>
                 ) : dynastyCareer.history.length === 0 ? (
-                  <p className="text-sm text-[#A1A1AA] py-3">No completed Dynasty Dreams seasons featuring this player yet.</p>
+                  <p className="text-sm text-[#A1A1AA] py-3">No completed Dynastats Fantasy Sports seasons featuring this player yet.</p>
                 ) : (
                   <>
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">

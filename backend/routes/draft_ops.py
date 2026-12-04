@@ -439,7 +439,7 @@ async def ping_offline_owner(
                 html += f"<p><i>“{custom}”</i></p>"
             html += (
                 f"<p><a href=\"{frontend_link}\">Open the Draft Room →</a></p>"
-                f"<p style=\"color:#888;font-size:12px\">Sent by your league commissioner via Dynasty Dreams.</p>"
+                f"<p style=\"color:#888;font-size:12px\">Sent by your league commissioner via Dynastats Fantasy Sports.</p>"
             )
             send_email(target_email, title, html)
             channels_fired.append("email")

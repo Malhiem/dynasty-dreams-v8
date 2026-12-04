@@ -4,7 +4,7 @@ The 31 original cases are identified by `H2H-01` through `H2H-31`. `H2H-32` cove
 
 ## Run against an isolated stack
 
-From the existing Dynasty Dreams repository in WSL, with Podman Compose installed:
+From the existing Dynastats Fantasy Sports repository in WSL, with Podman Compose installed:
 
 ```sh
 podman compose -p dynasty-h2h-review -f docker-compose.h2h.yml build backend web e2e

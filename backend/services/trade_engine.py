@@ -129,32 +129,37 @@ async def _notify_conditional_resolution(trade, idx, *, up, cond, met, actual,
         pass
 
 
-def _metric_value_for_player(player: dict, metric: str) -> float:
-    if metric == "nhl_points":
-        return float(player.get("points", 0) or 0)
-    if metric == "nhl_goals":
-        return float(player.get("goals", 0) or 0)
-    if metric == "nhl_assists":
-        return float(player.get("assists", 0) or 0)
-    if metric == "nhl_wins":
-        return float(player.get("wins", 0) or 0)
+def _metric_value_for_player(player: dict, metric: str, scoring_cfg: dict = None) -> float:
+    """A player's value for a condition metric. `scoring_cfg` is the league's
+    scoring settings; fantasy points are worked out from it."""
+    from services.condition_metrics import (
+        metric_applies, metric_field, season_fantasy_points, live_fantasy_points,
+    )
+    # A skater has no goalie stats and a goalie no skater stats.
+    if not metric_applies(player, metric):
+        return 0.0
+    field = metric_field(metric)
+    if field:
+        return float(player.get(field, 0) or 0)
     if metric == "games_played":
         return float(player.get("games_played", 0) or 0)
     if metric == "fantasy_points":
-        return float(player.get("fantasy_points", 0) or 0)
+        return season_fantasy_points(player, scoring_cfg)
     if metric == "live_fantasy_points":
-        live = player.get("live_stats") or {}
-        total = 0.0
-        for _, ls in live.items():
-            total += (ls.get("goals", 0) or 0) * 3 + (ls.get("assists", 0) or 0) * 2
-        return total
+        return live_fantasy_points(player, scoring_cfg)
     return 0.0
+
+
+async def _league_scoring(league_id) -> dict:
+    cfg = await _db().scoring_configs.find_one({"league_id": str(league_id)}) if league_id else None
+    return cfg or {}
 
 
 async def _evaluate_conditions(trade: dict) -> dict:
     results = []
     all_met = True
     league_id = trade.get("league_id")
+    scoring_cfg = await _league_scoring(league_id)
     for cond in (trade.get("conditions") or []):
         subject_type = cond.get("subject_type", "player")
         subject = cond.get("subject", "offered")
@@ -239,7 +244,7 @@ async def _evaluate_conditions(trade: dict) -> dict:
                 try:
                     player = await _db().players.find_one({"_id": ObjectId(pid)})
                     if player:
-                        val = _metric_value_for_player(player, metric)
+                        val = _metric_value_for_player(player, metric, scoring_cfg)
                         if val > best:
                             best = val
                 except Exception:
@@ -783,7 +788,7 @@ async def _execute_multi_party_trade_impl(trade: dict) -> dict:
                 "is_multi_party": True,
                 "all_team_names": names,
                 "asset_count": sum(len(p.get("sends") or []) for p in parties),
-            })
+            }, room=f"league_{league_id}")
         except Exception as e:
             _logger().debug(f"trade_processed multi-party sio.emit skipped: {e}")
     # Initial pick-upgrade eval. Mid-season / not-yet-finalized triggers stay
@@ -1115,7 +1120,7 @@ async def _execute_trade_impl(trade: dict) -> dict:
                         len(trade.get("assets_offered") or [])
                         + len(trade.get("assets_requested") or [])
                     ),
-                })
+                }, room=f"league_{league_id}")
             except Exception as e:
                 _logger().debug(f"trade_processed sio.emit skipped: {e}")
     except Exception as e:

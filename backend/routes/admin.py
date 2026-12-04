@@ -155,6 +155,75 @@ async def admin_health_deep(
 # ─── Helpers ─────────────────────────────────────────────────────────
 
 
+def stats_warnings(totals: dict, catchup: dict, failed_games: int, now=None) -> list:
+    """What needs attention in the stats pipeline, in plain words. Empty when fine.
+    Staleness only counts in the NHL season (October to June)."""
+    from datetime import date, datetime, timedelta, timezone
+    now = now or datetime.now(timezone.utc)
+    out = []
+    latest = (totals or {}).get("latest") or {}
+    in_season = now.month >= 10 or now.month <= 6
+    if latest and not latest.get("ok"):
+        out.append(f"Last season-totals refresh failed: {latest.get('error')}")
+    if latest.get("missing_fields"):
+        out.append(f"NHL report fields not found (renamed?): {', '.join(latest['missing_fields'])}")
+    ran = latest.get("ran_at")
+    try:
+        ran_dt = datetime.fromisoformat(ran) if ran else None
+    except ValueError:
+        ran_dt = None
+    if in_season and (ran_dt is None or now - ran_dt > timedelta(hours=36)):
+        out.append("Season totals have not refreshed in over 36 hours" if ran_dt else "Season totals have never refreshed")
+    through = (catchup or {}).get("through")
+    if in_season and through:
+        try:
+            if date.fromisoformat(through) < now.date() - timedelta(days=3):
+                out.append(f"Game catch-up is behind: processed through {through}")
+        except ValueError:
+            pass
+    if failed_games:
+        out.append(f"{failed_games} game(s) could not be fetched after repeated tries")
+    return out
+
+
+@router.post("/admin/season-totals/refresh")
+async def admin_refresh_season_totals(request: Request):
+    """Site-admin trigger: pull official NHL season totals onto players now."""
+    user = await _get_user(request)
+    if not _is_site_admin(user):
+        raise HTTPException(status_code=403, detail="Site admin only")
+    from services.season_totals import refresh_official_totals
+    return await refresh_official_totals(_db())
+
+
+@router.post("/admin/game-catchup/run")
+async def admin_run_game_catchup(request: Request, max_days: int = Query(10, ge=1, le=60)):
+    """Site-admin trigger: record finished games the live worker missed
+    (up to `max_days` days from the saved cursor)."""
+    user = await _get_user(request)
+    if not _is_site_admin(user):
+        raise HTTPException(status_code=403, detail="Site admin only")
+    from services.game_catchup import catch_up
+    return await catch_up(_db(), max_days=max_days)
+
+
+@router.get("/admin/stats-status")
+async def admin_stats_status(request: Request):
+    """When season totals last refreshed and how far game catch-up has got."""
+    user = await _get_user(request)
+    if not _is_site_admin(user):
+        raise HTTPException(status_code=403, detail="Site admin only")
+    db = _db()
+    totals = await db.system_state.find_one({"_id": "season_totals"}) or {}
+    catchup = await db.system_state.find_one({"_id": "game_catchup"}) or {}
+    failed = await db.processed_games.count_documents({"state": "failed"})
+    return {
+        "season_totals": totals.get("latest"),
+        "game_catchup": {"through": catchup.get("through"), "latest": catchup.get("latest"), "failed_games": failed},
+        "warnings": stats_warnings(totals, catchup, failed),
+    }
+
+
 def _task_alive(task) -> bool:
     """An asyncio task is 'alive' if it exists and isn't done/cancelled."""
     if task is None:

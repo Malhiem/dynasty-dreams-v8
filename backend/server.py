@@ -272,10 +272,13 @@ LEAGUE_PREMIUM_FEATURES = [
 ]
 
 # Create FastAPI app
-fastapi_app = FastAPI(title="Dynasty Dreams API", version="1.0.0")
+fastapi_app = FastAPI(title="Dynastats Fantasy Sports API", version="1.0.0")
 
-# Create API router
-api_router = APIRouter(prefix="/api")
+# Create API router. Every league/team/draft-scoped route is member-only by
+# default (routes/scope_guard.py); stricter per-route rules sit on top.
+from routes.scope_guard import make_scope_guard  # noqa: E402
+
+api_router = APIRouter(prefix="/api", dependencies=[Depends(make_scope_guard(lambda: db, lambda request: get_current_user(request)))])
 
 # Socket.IO Setup
 # SEC-001 fix — restrict CORS to the same FRONTEND_URL used by REST, and
@@ -443,6 +446,17 @@ async def connect(sid, environ, auth=None):
         raise socketio.exceptions.ConnectionRefusedError("authentication required")
     # Stash the verified user on the session so join_room can trust it.
     await sio.save_session(sid, {"user_id": user["user_id"], "email": user.get("email")})
+    # League-wide broadcasts (trade processed, champion crowned, ...) go to
+    # ``league_{id}`` rooms only. Enter the rooms the verified user belongs to
+    # so those events reach members and nobody else. Derived from the database,
+    # never from anything the client sends.
+    try:
+        await sio.enter_room(sid, f"user_{user['user_id']}")
+        from routes.draft_access import member_league_ids
+        for lid in await member_league_ids(db, {"_id": user["user_id"]}):
+            await sio.enter_room(sid, f"league_{lid}")
+    except Exception as e:  # never block a connection on a room lookup
+        logger.warning(f"socket auto-join failed for {sid}: {e}")
     logger.info(f"Client connected: {sid} (user_id={user['user_id']})")
 
 @sio.event
@@ -471,9 +485,9 @@ async def join_room(sid, data):
     The caller must pass server-side membership checks for the
     requested `room_id`.
     """
-    room_id = data.get("room_id")
-    if not room_id:
-        logger.warning(f"join_room called without room_id for {sid}")
+    room_id = data.get("room_id") if isinstance(data, dict) else None
+    if not room_id or not isinstance(room_id, str):
+        logger.warning(f"join_room called without a valid room_id for {sid}")
         return
 
     session = await sio.get_session(sid)
@@ -518,7 +532,7 @@ async def join_room(sid, data):
 
 @sio.event
 async def leave_room(sid, data):
-    room_id = data.get("room_id")
+    room_id = data.get("room_id") if isinstance(data, dict) else None
     if room_id:
         await sio.leave_room(sid, room_id)
         logger.info(f"Client {sid} left room {room_id}")
@@ -810,14 +824,14 @@ LEAGUE_PREMIUM_FEATURES = payments_routes.LEAGUE_PREMIUM_FEATURES
 # Health check
 @api_router.get("/")
 async def root():
-    return {"message": "Dynasty Dreams API", "version": "1.0.0"}
+    return {"message": "Dynastats Fantasy Sports API", "version": "1.0.0"}
 
 @api_router.get("/health")
 async def health():
     return {"status": "healthy"}
 
 # ─── Wire modular routers (awards, drafts, matchups) ──────────
-from routes import awards as awards_routes, drafts as drafts_routes, draft_config as draft_config_routes, draft_inspection as draft_inspection_routes, draft_queue as draft_queue_routes, draft_auction as draft_auction_routes, draft_picks as draft_picks_routes, draft_pick_actions as draft_pick_actions_routes, draft_helpers as draft_helpers_module, draft_lifecycle as draft_lifecycle_routes, draft_admin as draft_admin_routes, draft_order as draft_order_routes, draft_bonus_picks as draft_bonus_picks_routes, draft_chat_config as draft_chat_config_routes, draft_leaderboard as draft_leaderboard_routes, draft_ops as draft_ops_routes, draft_cap_view as draft_cap_view_routes, admin_players as admin_players_routes, matchups as matchups_routes, analytics as analytics_routes, waivers as waivers_routes, players as players_routes, trades as trades_routes, comparisons as comparisons_routes, chat as chat_routes, auth as auth_routes, trade_analyzer as trade_analyzer_routes, users as users_routes, leagues as leagues_routes, push as push_routes, seasons as seasons_routes, teams as teams_routes, ratings as ratings_routes, notifications as notifications_routes, notification_preferences as notification_preferences_routes, contracts as contracts_routes, activity as activity_routes, trade_block as trade_block_routes, roster as roster_routes, constitution_audit as constitution_audit_routes, live_scoring as live_scoring_routes, scoring as scoring_routes, lineup as lineup_routes, league_invites as league_invites_routes, team_invites as team_invites_routes, recommendations as recommendations_routes, sports as sports_routes, admin as admin_routes, transactions_config as transactions_config_routes, cap_floor as cap_floor_routes, matchup_stars as matchup_stars_routes, monitors as monitors_routes, ops_console as ops_console_routes, admin_platform as admin_platform_routes, user_reports as user_reports_routes, moderation as moderation_routes, platform_ops as platform_ops_routes, admin_user_actions as admin_user_actions_routes, forum as forum_routes, roster_snapshots as roster_snapshots_routes, analytics_ux as analytics_ux_routes, db_hygiene as db_hygiene_routes, teams_admin as teams_admin_routes, prospects as prospects_routes, client_errors as client_errors_routes, admin_test_sandbox as admin_test_sandbox_routes, roto as roto_routes
+from routes import awards as awards_routes, drafts as drafts_routes, draft_config as draft_config_routes, draft_inspection as draft_inspection_routes, draft_team_picks as draft_team_picks_routes, matchup_rescore as matchup_rescore_routes, draft_queue as draft_queue_routes, draft_auction as draft_auction_routes, draft_picks as draft_picks_routes, draft_pick_actions as draft_pick_actions_routes, draft_helpers as draft_helpers_module, draft_lifecycle as draft_lifecycle_routes, draft_admin as draft_admin_routes, draft_order as draft_order_routes, draft_bonus_picks as draft_bonus_picks_routes, draft_chat_config as draft_chat_config_routes, draft_leaderboard as draft_leaderboard_routes, draft_ops as draft_ops_routes, draft_cap_view as draft_cap_view_routes, admin_players as admin_players_routes, matchups as matchups_routes, analytics as analytics_routes, waivers as waivers_routes, players as players_routes, trades as trades_routes, comparisons as comparisons_routes, chat as chat_routes, auth as auth_routes, trade_analyzer as trade_analyzer_routes, users as users_routes, leagues as leagues_routes, push as push_routes, seasons as seasons_routes, teams as teams_routes, ratings as ratings_routes, notifications as notifications_routes, notification_preferences as notification_preferences_routes, contracts as contracts_routes, activity as activity_routes, trade_block as trade_block_routes, roster as roster_routes, constitution_audit as constitution_audit_routes, live_scoring as live_scoring_routes, scoring as scoring_routes, lineup as lineup_routes, league_invites as league_invites_routes, team_invites as team_invites_routes, recommendations as recommendations_routes, sports as sports_routes, admin as admin_routes, transactions_config as transactions_config_routes, cap_floor as cap_floor_routes, matchup_stars as matchup_stars_routes, monitors as monitors_routes, ops_console as ops_console_routes, admin_platform as admin_platform_routes, user_reports as user_reports_routes, moderation as moderation_routes, platform_ops as platform_ops_routes, admin_user_actions as admin_user_actions_routes, forum as forum_routes, roster_snapshots as roster_snapshots_routes, analytics_ux as analytics_ux_routes, db_hygiene as db_hygiene_routes, teams_admin as teams_admin_routes, prospects as prospects_routes, client_errors as client_errors_routes, admin_test_sandbox as admin_test_sandbox_routes, roto as roto_routes
 
 _router_deps = {
     "db": db,
@@ -856,6 +870,8 @@ awards_routes.setup(_router_deps)
 drafts_routes.setup(_router_deps)
 draft_config_routes.setup(_router_deps)
 draft_inspection_routes.setup(_router_deps)
+draft_team_picks_routes.setup(_router_deps)
+matchup_rescore_routes.setup(_router_deps)
 draft_queue_routes.setup(_router_deps)
 draft_auction_routes.setup(_router_deps)
 draft_picks_routes.setup(_router_deps)
@@ -948,6 +964,8 @@ api_router.include_router(awards_routes.router)
 api_router.include_router(drafts_routes.router)
 api_router.include_router(draft_config_routes.router)
 api_router.include_router(draft_inspection_routes.router)
+api_router.include_router(draft_team_picks_routes.router)
+api_router.include_router(matchup_rescore_routes.router)
 api_router.include_router(draft_queue_routes.router)
 api_router.include_router(draft_auction_routes.router)
 api_router.include_router(draft_picks_routes.router)
@@ -1077,7 +1095,7 @@ fastapi_app.add_middleware(
 # Startup events
 @fastapi_app.on_event("startup")
 async def startup():
-    logger.info("Starting Dynasty Dreams API...")
+    logger.info("Starting Dynastats Fantasy Sports API...")
     
     # Create indexes
     await db.users.create_index("email", unique=True)
@@ -1146,10 +1164,11 @@ async def startup():
     # trades every 30 seconds. Lightweight (only touches `pending_draft_review`
     # rows with elapsed `review_expires_at`).
     async def _pick_trade_sweeper():
-        from routes.trades import _expire_pending_pick_trades
+        from routes.trades import _expire_pending_pick_trades, _expire_unanswered_trades
         while True:
             try:
                 await _expire_pending_pick_trades(db)
+                await _expire_unanswered_trades(db)
             except Exception as e:
                 logger.error(f"pick-trade sweeper error: {e}")
             await asyncio.sleep(30)
@@ -1507,6 +1526,25 @@ async def startup():
     except Exception as e:
         logger.warning(f"Could not start live scoring worker: {e}")
 
+    # Season totals (official NHL numbers onto players.*) and catch-up for
+    # games the live worker missed. Skipped in tests and the E2E stack so they
+    # never reach the public NHL API.
+    _is_test_stack = bool(os.environ.get("PYTEST_CURRENT_TEST")) or os.environ.get("E2E_MODE", "").lower() in ("true", "1", "yes")
+    if not _is_test_stack and os.environ.get("SEASON_TOTALS_ENABLED", "true").lower() != "false":
+        try:
+            from services.season_totals import season_totals_loop
+            fastapi_app.state.season_totals_task = asyncio.get_event_loop().create_task(season_totals_loop(db))
+            logger.info("Season totals worker scheduled")
+        except Exception as e:
+            logger.warning(f"Could not start season totals worker: {e}")
+    if not _is_test_stack and os.environ.get("GAME_CATCHUP_ENABLED", "true").lower() != "false":
+        try:
+            from services.game_catchup import game_catchup_loop
+            fastapi_app.state.game_catchup_task = asyncio.get_event_loop().create_task(game_catchup_loop(db, notify=create_notification))
+            logger.info("Game catch-up worker scheduled")
+        except Exception as e:
+            logger.warning(f"Could not start game catch-up worker: {e}")
+
     # Kick off daily ownership snapshot worker (writes one row per player
     # per day to `ownership_snapshots`, used by /players → pct_change_7d).
     try:
@@ -1554,6 +1592,10 @@ async def shutdown():
     snap_task = getattr(fastapi_app.state, "ownership_snapshot_task", None)
     if snap_task:
         snap_task.cancel()
+    for _name in ("season_totals_task", "game_catchup_task"):
+        _t = getattr(fastapi_app.state, _name, None)
+        if _t:
+            _t.cancel()
     tbd_task = getattr(fastapi_app.state, "tbd_deadline_task", None)
     if tbd_task:
         tbd_task.cancel()
