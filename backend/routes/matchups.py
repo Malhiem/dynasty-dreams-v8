@@ -1451,7 +1451,7 @@ async def simulate_week(input: SimulateWeekRequest, request: Request):
     # ─── Division-winner auto-crown ──────────────────────────────
     # Fire when the just-simulated week is the FINAL regular-season week:
     #   last_regular_season_week = max(week) among matchups with is_playoff != True
-    # Uses `services/standings_rank.crown_order`: wins, wins within the division, points for.
+    # The crown goes to 1st in the division by the standings ranking (`services/standings_rank.rank_teams`).
     # Idempotent: skips teams that already have `division_winner_at` set.
     try:
         rs_agg = await db.matchups.aggregate([
@@ -1468,26 +1468,13 @@ async def simulate_week(input: SimulateWeekRequest, request: Request):
             divisions_seen = {t.get("division") for t in all_league_teams if t.get("division")}
             if len(divisions_seen) >= 2:
                 now = datetime.now(timezone.utc)
-                # Compute each team's division-win count from completed matchups
+                # Closed matchups, for the head-to-head tiebreakers
                 completed = await db.matchups.find({
                     "league_id": input.league_id,
                     "status": {"$in": ["completed", "final"]},
                 }).to_list(5000)
-                team_div = {str(t["_id"]): t.get("division") for t in all_league_teams}
-                div_wins: dict = {str(t["_id"]): 0 for t in all_league_teams}
-                for mm in completed:
-                    hid = mm.get("home_team_id")
-                    aid = mm.get("away_team_id")
-                    if not hid or not aid:
-                        continue
-                    # Only count intra-division games
-                    if team_div.get(hid) and team_div.get(hid) == team_div.get(aid):
-                        hs = float(mm.get("home_score") or 0)
-                        as_ = float(mm.get("away_score") or 0)
-                        if hs > as_:
-                            div_wins[hid] = div_wins.get(hid, 0) + 1
-                        elif as_ > hs:
-                            div_wins[aid] = div_wins.get(aid, 0) + 1
+                from services.standings_rank import head_to_head, rank_teams
+                h2h = head_to_head(completed)
 
                 for div_name in divisions_seen:
                     div_teams = [t for t in all_league_teams if t.get("division") == div_name]
@@ -1496,8 +1483,7 @@ async def simulate_week(input: SimulateWeekRequest, request: Request):
                     # Skip if someone in this division already crowned this season
                     if any(t.get("division_winner_at") for t in div_teams):
                         continue
-                    from services.standings_rank import crown_order
-                    div_teams_sorted = crown_order(div_teams, div_wins)
+                    div_teams_sorted = rank_teams(div_teams, h2h)   # 1st in the division, as the standings show it
                     winner_team = div_teams_sorted[0]
                     winner_id = str(winner_team["_id"])
                     winner_name = winner_team.get("name", "Unknown")
@@ -1522,7 +1508,7 @@ async def simulate_week(input: SimulateWeekRequest, request: Request):
                             "winner_team_id": winner_id,
                             "division": div_name,
                             "wins": winner_team.get("wins", 0),
-                            "division_wins": div_wins.get(winner_id, 0),
+                            "division_wins": sum(h2h.get(winner_id, {}).get(str(t["_id"]), {}).get("wins", 0) for t in div_teams),
                             "points_for": winner_team.get("points_for", 0.0),
                             "reason": "end_of_regular_season",
                         },

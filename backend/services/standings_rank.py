@@ -1,5 +1,5 @@
 """Ranking teams for standings, division/conference ranks and playoff seeding,
-and for crowning division and conference winners.
+and for crowning division winners.
 
 Shared ranking (`rank_teams`), best first:
   1. most wins;
@@ -8,8 +8,7 @@ Shared ranking (`rank_teams`), best first:
   4. most points scored against the other teams tied with them.
 A final sort on team id only keeps the order stable when two teams are level on all of it.
 
-Winner crown (`crown_order`): most wins, then most wins against teams in the same
-division (or conference), then most points scored.
+A division winner is the team ranked 1st among that division's teams by the same rule.
 
 Head-to-head comes from the closed regular-season matchup rows, so a re-scored
 or commissioner-adjusted result is counted as it now stands.
@@ -80,12 +79,3 @@ def rank_teams(teams: List[dict], h2h: Optional[HeadToHead] = None) -> List[dict
             str(t.get("_id") or ""),
         )))
     return ranked
-
-
-def crown_order(teams: List[dict], group_wins: Dict[str, int]) -> List[dict]:
-    """Teams of one division or conference, best first: wins, wins inside the group, points scored.
-    `group_wins` maps team id to wins against teams in that same division or conference."""
-    return sorted(teams, key=lambda t: (
-        -_wins(t), -int(group_wins.get(str(t["_id"]), 0) or 0), -float(t.get("points_for", 0) or 0),
-        str(t.get("_id") or ""),
-    ))

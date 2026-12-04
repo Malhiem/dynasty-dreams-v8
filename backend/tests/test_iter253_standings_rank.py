@@ -1,6 +1,6 @@
 """Standings order: wins, wins against the tied teams, points, points against the tied teams.
 Winner crown: wins, wins inside the division or conference, points."""
-from services.standings_rank import crown_order, head_to_head, rank_teams
+from services.standings_rank import head_to_head, rank_teams
 
 
 def team(name, wins, pf=0.0):
@@ -55,7 +55,7 @@ def test_head_to_head_ignores_playoffs_open_games_and_uses_the_score_when_no_win
     assert h2h["b"]["a"] == {"wins": 0, "points": 150.0}
 
 
-def test_crown_is_wins_then_wins_in_the_division_then_points():
-    teams = [team("a", 9, 900), team("b", 9, 800), team("c", 9, 700), team("d", 8, 2000)]
-    div_wins = {"a": 2, "b": 4, "c": 4, "d": 6}
-    assert [t["_id"] for t in crown_order(teams, div_wins)] == ["b", "c", "a", "d"]
+def test_division_leader_is_first_among_the_division_by_the_same_rule():
+    division = [team("a", 9, 900), team("b", 9, 800), team("c", 3, 0)]       # a and b tied; b swept a
+    games = [game("b", "a", 100, 90), game("a", "b", 80, 95)]
+    assert order(division, games)[0] == "b"                                  # the crown goes to b, as the table shows
