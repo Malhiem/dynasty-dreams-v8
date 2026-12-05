@@ -2,9 +2,11 @@
 and for crowning division winners.
 
 Shared ranking (`rank_teams`), best first: most wins, then the league's tiebreakers in the
-order its league manager chose (`standings_tiebreakers`, one of TIEBREAKER_OPTIONS each). The
-default is: wins against the other tied teams, points scored (season, plus any live points),
-points scored against the other tied teams. A final sort on team id only keeps the order
+order its league manager chose (`standings_tiebreakers`, each one of POINTS_OPTIONS or, in a
+category league, CATEGORY_OPTIONS). The points-league default is: wins against the other tied teams, points scored (season, plus any live points),
+points scored against the other tied teams. The category-league default is: most categories won,
+categories won against the other tied teams, categories won inside the division, inside the conference,
+points scored. A final sort on team id only keeps the order
 stable when two teams are level on all of it.
 
 A division winner is the team ranked 1st among that division's teams by the same rule.
@@ -17,7 +19,8 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import Dict, Iterable, List, Optional
 
-# {team_id: {opponent_id: {"wins": n, "points": scored against that opponent}}}
+# {team_id: {opponent_id: {"wins": n, "points": scored against that opponent,
+#                          "cat_wins": categories won against that opponent}}}
 HeadToHead = Dict[str, Dict[str, Dict[str, float]]]
 
 
@@ -31,7 +34,7 @@ def points_scored(team: dict) -> float:
 
 def head_to_head(matchups: Iterable[dict]) -> HeadToHead:
     """Wins and points scored between each pair of teams, from closed regular-season matchups."""
-    table: HeadToHead = defaultdict(lambda: defaultdict(lambda: {"wins": 0, "points": 0.0}))
+    table: HeadToHead = defaultdict(lambda: defaultdict(lambda: {"wins": 0, "points": 0.0, "cat_wins": 0}))
     for m in matchups:
         if m.get("status") not in ("completed", "final") or m.get("is_playoff") or m.get("is_consolation"):
             continue
@@ -41,6 +44,8 @@ def head_to_head(matchups: Iterable[dict]) -> HeadToHead:
         hs, as_ = float(m.get("home_score") or 0), float(m.get("away_score") or 0)
         table[home][away]["points"] += hs
         table[away][home]["points"] += as_
+        table[home][away]["cat_wins"] += int(m.get("home_categories_won") or 0)
+        table[away][home]["cat_wins"] += int(m.get("away_categories_won") or 0)
         winner = m.get("winner")
         if winner not in (home, away):          # no recorded winner: points leagues fall back to the score
             winner = home if hs > as_ else away if as_ > hs else None
@@ -54,30 +59,54 @@ async def load_head_to_head(db, league_id: str) -> HeadToHead:
         {"league_id": league_id, "status": {"$in": ["completed", "final"]},
          "is_playoff": {"$ne": True}, "is_consolation": {"$ne": True}},
         {"home_team_id": 1, "away_team_id": 1, "home_score": 1, "away_score": 1, "winner": 1,
-         "status": 1, "is_playoff": 1, "is_consolation": 1}).to_list(10000)
+         "home_categories_won": 1, "away_categories_won": 1, "status": 1, "is_playoff": 1, "is_consolation": 1}).to_list(10000)
     return head_to_head(rows)
 
 
-# What a league manager can choose to break ties on wins, in the order they pick.
-TIEBREAKER_OPTIONS = {
+# What a league manager can choose to break ties on wins, in the order they pick. Points leagues
+# and category leagues (matchups decided by categories won) have their own rules.
+POINTS_OPTIONS = {
     "head_to_head_wins": "Most wins against the other tied teams",
     "division_wins": "Most wins against teams in their own division",
     "conference_wins": "Most wins against teams in their own conference",
     "points_for": "Most points scored",
     "head_to_head_points": "Most points scored against the other tied teams",
 }
+CATEGORY_OPTIONS = {
+    "category_wins": "Most categories won",
+    "head_to_head_category_wins": "Most categories won against the other tied teams",
+    "division_category_wins": "Most categories won against teams in their own division",
+    "conference_category_wins": "Most categories won against teams in their own conference",
+    "points_for": "Most points scored",
+}
+TIEBREAKER_OPTIONS = {**POINTS_OPTIONS, **CATEGORY_OPTIONS}
 DEFAULT_TIEBREAKERS = ["head_to_head_wins", "points_for", "head_to_head_points"]
+DEFAULT_CATEGORY_TIEBREAKERS = ["category_wins", "head_to_head_category_wins", "division_category_wins",
+                                "conference_category_wins", "points_for"]
 
 
-def valid_tiebreakers(value) -> bool:
+def is_category_league(league: Optional[dict]) -> bool:
+    return (league or {}).get("scoring_format") == "h2h-categories"
+
+
+def options_for(league: Optional[dict]) -> Dict[str, str]:
+    return CATEGORY_OPTIONS if is_category_league(league) else POINTS_OPTIONS
+
+
+def default_tiebreakers(league: Optional[dict]) -> List[str]:
+    return list(DEFAULT_CATEGORY_TIEBREAKERS if is_category_league(league) else DEFAULT_TIEBREAKERS)
+
+
+def valid_tiebreakers(value, options: Optional[Dict[str, str]] = None) -> bool:
     return (isinstance(value, list) and len(value) == len(set(value))
-            and all(v in TIEBREAKER_OPTIONS for v in value))
+            and all(v in (options or TIEBREAKER_OPTIONS) for v in value))
 
 
 def tiebreaker_order(league: Optional[dict]) -> List[str]:
-    """The league's chosen order, or the default when it has none (or a stale one)."""
+    """The league's chosen order, or its format's default when it has none (or one that does not
+    fit the format, such as points rules left over after switching to categories)."""
     chosen = (league or {}).get("standings_tiebreakers")
-    return list(chosen) if valid_tiebreakers(chosen) else list(DEFAULT_TIEBREAKERS)
+    return list(chosen) if valid_tiebreakers(chosen, options_for(league)) else default_tiebreakers(league)
 
 
 def _against(h2h: Optional[HeadToHead], team: dict, others: List[dict], field: str) -> float:
@@ -85,12 +114,12 @@ def _against(h2h: Optional[HeadToHead], team: dict, others: List[dict], field: s
     return sum(mine.get(str(o["_id"]), {}).get(field, 0) for o in others if o is not team)
 
 
-def _wins_in_group(h2h: Optional[HeadToHead], team: dict, group_of: Dict[str, object]) -> float:
-    """Wins against every team that shares the team's division (or conference)."""
+def _wins_in_group(h2h: Optional[HeadToHead], team: dict, group_of: Dict[str, object], field: str = "wins") -> float:
+    """Wins (or categories won) against every team that shares the team's division (or conference)."""
     group = group_of.get(str(team["_id"]))
     if not group:
         return 0
-    return sum(rec.get("wins", 0) for opp, rec in (h2h or {}).get(str(team["_id"]), {}).items()
+    return sum(rec.get(field, 0) for opp, rec in (h2h or {}).get(str(team["_id"]), {}).items()
                if group_of.get(opp) == group)
 
 
@@ -116,6 +145,14 @@ def rank_teams(teams: List[dict], h2h: Optional[HeadToHead] = None, league: Opti
             return _wins_in_group(h2h, t, division_of)
         if name == "conference_wins":
             return _wins_in_group(h2h, t, conference_of)
+        if name == "category_wins":
+            return sum(rec.get("cat_wins", 0) for rec in (h2h or {}).get(str(t["_id"]), {}).values())
+        if name == "head_to_head_category_wins":
+            return _against(h2h, t, tied, "cat_wins")
+        if name == "division_category_wins":
+            return _wins_in_group(h2h, t, division_of, "cat_wins")
+        if name == "conference_category_wins":
+            return _wins_in_group(h2h, t, conference_of, "cat_wins")
         return points_scored(t)
 
     ranked: List[dict] = []

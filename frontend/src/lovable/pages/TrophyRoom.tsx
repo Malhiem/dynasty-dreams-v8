@@ -15,6 +15,7 @@ const BANNER_COLOR: Record<string, string> = {
   conference: "#0a1a3a",          // dark navy
   division: "#1a4220",            // forest green
   consolation: "#3a2510",         // brown
+  runner_up: "#3a3f4a",           // silver-grey
 };
 
 const BANNER_TITLE: Record<string, string> = {
@@ -23,6 +24,7 @@ const BANNER_TITLE: Record<string, string> = {
   conference: "Conference Champ",
   division: "Division Champ",
   consolation: "Consolation Cup",
+  runner_up: "Runner-up",
 };
 
 const BANNER_ICON: Record<string, any> = {
@@ -31,10 +33,12 @@ const BANNER_ICON: Record<string, any> = {
   conference: Trophy,
   division: Shield,
   consolation: Medal,
+  runner_up: Medal,
 };
 
 const TROPHY_ICON: Record<string, any> = {
   "Season MVP": Star,
+  "Playoff MVP": Crown,
   "Best Goalie": Shield,
   "Best Defenseman": Award,
 };
@@ -269,6 +273,7 @@ export function TrophyRoomView({
     for (const s of data.seasons) {
       if (yearFilter != null && Number(s.season_year) !== yearFilter) continue;
       if (s.season_mvp) out.push({ ...s.season_mvp, _year: s.season_year });
+      if (s.playoff_mvp) out.push({ ...s.playoff_mvp, _year: s.season_year });
       if (s.best_goalie) out.push({ ...s.best_goalie, _year: s.season_year });
       if (s.best_defenseman) out.push({ ...s.best_defenseman, _year: s.season_year });
     }

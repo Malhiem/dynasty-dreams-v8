@@ -192,6 +192,7 @@ class LeagueResponse(BaseModel):
     playoff_roto_fresh_totals: Optional[bool] = None
     playoff_seeding_method: Optional[str] = None
     standings_tiebreakers: Optional[List[str]] = None
+    trophies_enabled: Optional[dict] = None
     playoff_custom_matchups: Optional[List[dict]] = None
     consolation_teams: Optional[int] = None
     consolation_seeding_method: Optional[str] = None
@@ -422,6 +423,7 @@ def _league_to_response(league: dict) -> LeagueResponse:
         playoff_roto_fresh_totals=league.get("playoff_roto_fresh_totals", True),
         playoff_seeding_method=league.get("playoff_seeding_method"),
         standings_tiebreakers=league.get("standings_tiebreakers"),
+        trophies_enabled=league.get("trophies_enabled"),
         playoff_custom_matchups=league.get("playoff_custom_matchups"),
         consolation_teams=league.get("consolation_teams"),
         consolation_seeding_method=league.get("consolation_seeding_method"),
@@ -2033,7 +2035,17 @@ class LeagueUpdate(BaseModel):
     # Order of the tiebreakers after wins for standings, seeding and division crowns
     # (see services/standings_rank.TIEBREAKER_OPTIONS).
     standings_tiebreakers: Optional[list[str]] = None
+    # Trophy key -> on/off (see services/trophies.TROPHIES); a missing key is on.
+    trophies_enabled: Optional[dict] = None
     roto_playoffs_enabled: Optional[bool] = None
+
+    @field_validator("trophies_enabled")
+    @classmethod
+    def _known_trophies(cls, value):
+        from services.trophies import valid_toggles, TROPHIES
+        if value is not None and not valid_toggles(value):
+            raise ValueError("trophies_enabled must map these trophies to true or false: " + ", ".join(TROPHIES))
+        return value
 
     @field_validator("standings_tiebreakers")
     @classmethod
@@ -2172,7 +2184,7 @@ _LEAGUE_UPDATE_ALLOWED = {
     # Iter 232N.83 — Duplicate-player mode toggle.
     "allow_duplicate_players",
     # Iter 232N.86 — Rotisserie configuration.
-    "roto_categories", "roto_period_length_weeks", "roto_tiebreak", "standings_tiebreakers",
+    "roto_categories", "roto_period_length_weeks", "roto_tiebreak", "standings_tiebreakers", "trophies_enabled",
     "roto_playoffs_enabled", "roto_auto_recompute",
     "trade_review_period_hours", "trade_veto_threshold_pct", "trade_deadline_week",
     "trade_deadline_at",
@@ -2257,6 +2269,13 @@ async def update_league(league_id: str, payload: LeagueUpdate, request: Request)
         if new_val != old_val:
             update[field] = new_val
             diff[field] = {"from": old_val, "to": new_val}
+
+    if update.get("standings_tiebreakers") is not None:
+        from services.standings_rank import options_for, valid_tiebreakers
+        effective = {**league, **update}
+        if not valid_tiebreakers(update["standings_tiebreakers"], options_for(effective)):
+            raise HTTPException(status_code=400, detail="Those tiebreakers are not available for this league's scoring format: "
+                                + ", ".join(options_for(effective)))
 
     # Iter 232N.83 — Enforce the max_teams > 32 → duplicate-mode gate on
     # both create + update paths so admins can't sneak a 100-team league

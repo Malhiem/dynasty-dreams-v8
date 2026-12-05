@@ -6,19 +6,21 @@ import { useActiveLeague } from "@/hooks/use-active-league";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
-import { DEFAULT_TIEBREAKERS, TIEBREAKER_OPTIONS, activeTiebreakers, move, sameOrder } from "./tiebreakers";
-
-const labelOf = (id: string) => TIEBREAKER_OPTIONS.find((o) => o.id === id)!;
+import { activeTiebreakers, defaultsFor, isCategoryLeague, move, optionsFor, sameOrder } from "./tiebreakers";
 
 /** League Administration: the order that breaks ties between teams level on wins. */
 export default function StandingsTiebreakersCard() {
   const { league, reloadMyLeagues } = useActiveLeague();
-  const saved = activeTiebreakers(league?.standings_tiebreakers);
-  const [order, setOrder] = useState<string[]>(saved);
+  const options = optionsFor(league);
+  const labelOf = (id: string) => options.find((o) => o.id === id)!;
+  const saved = activeTiebreakers(league?.standings_tiebreakers, league);
+  const [chosen, setOrder] = useState<string[]>(saved);
+  // The league can load, or change format, after this mounts: never show a rule its format does not have.
+  const order = chosen.filter((id) => options.some((o) => o.id === id));
   const [saving, setSaving] = useState(false);
-  useEffect(() => setOrder(activeTiebreakers(league?.standings_tiebreakers)), [league?.id, league?.standings_tiebreakers]);
+  useEffect(() => setOrder(activeTiebreakers(league?.standings_tiebreakers, league)), [league?.id, league?.standings_tiebreakers, league?.scoring_format]);
 
-  const unused = TIEBREAKER_OPTIONS.filter((o) => !order.includes(o.id));
+  const unused = options.filter((o) => !order.includes(o.id));
   const changed = !sameOrder(order, saved);
 
   const save = async () => {
@@ -41,6 +43,7 @@ export default function StandingsTiebreakersCard() {
         <p className="text-sm text-muted-foreground">
           Teams are ranked by most wins first. When teams are level, these rules are applied in the order below.
           The same order sets playoff seeds and decides who wins each division.
+          {isCategoryLeague(league) && " This league decides each matchup by categories won, so ties are broken on categories won."}
         </p>
       </CardHeader>
       <CardContent className="space-y-3">
@@ -80,7 +83,7 @@ export default function StandingsTiebreakersCard() {
           </p>
         )}
         <div className="flex gap-2 justify-end">
-          <Button variant="outline" disabled={sameOrder(order, DEFAULT_TIEBREAKERS)} onClick={() => setOrder([...DEFAULT_TIEBREAKERS])}
+          <Button variant="outline" disabled={sameOrder(order, defaultsFor(league))} onClick={() => setOrder(defaultsFor(league))}
                   data-testid="tiebreakers-reset"><RotateCcw className="h-4 w-4 mr-2" />Reset to default</Button>
           <Button disabled={!changed || saving} onClick={save} data-testid="tiebreakers-save">
             {saving ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Save className="h-4 w-4 mr-2" />}Save

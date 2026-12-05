@@ -10,6 +10,7 @@ import { toast } from "sonner";
 import { Network, Plus, Trash2, Save, Lock, Unlock } from "lucide-react";
 import { useActiveLeague } from "@/hooks/use-active-league";
 import InfoHint from "@/components/ui/info-hint";
+import LeagueStructureAwardsSections from "@/lovable/components/admin/LeagueStructureAwardsSections";
 import {
   RegularSeasonScheduleCard,
   PlayoffsCard,
@@ -541,6 +542,7 @@ export default function DivisionsTab({ leagueId }: { leagueId: string | null | u
               <ConsolationCard league={activeLeague} reloadLeague={reloadLeague} teams={teams} />
             </>
           )}
+          <LeagueStructureAwardsSections />
         </>
       )}
     </div>

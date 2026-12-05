@@ -1,7 +1,7 @@
 /** Tiebreakers a league manager can use after "most wins" (mirrors backend services/standings_rank.py). */
 export interface TiebreakerOption { id: string; label: string; hint: string }
 
-export const TIEBREAKER_OPTIONS: TiebreakerOption[] = [
+export const POINTS_OPTIONS: TiebreakerOption[] = [
   { id: "head_to_head_wins", label: "Wins against the tied teams", hint: "Counts only games between the teams that are level on wins." },
   { id: "division_wins", label: "Wins in their own division", hint: "Games against teams in the same division." },
   { id: "conference_wins", label: "Wins in their own conference", hint: "Games against teams in the same conference." },
@@ -9,13 +9,29 @@ export const TIEBREAKER_OPTIONS: TiebreakerOption[] = [
   { id: "head_to_head_points", label: "Points scored against the tied teams", hint: "Points scored in games between the teams that are level." },
 ];
 
-export const DEFAULT_TIEBREAKERS = ["head_to_head_wins", "points_for", "head_to_head_points"];
+/** Category leagues decide each matchup by categories won, so ties are broken on categories won. */
+export const CATEGORY_OPTIONS: TiebreakerOption[] = [
+  { id: "category_wins", label: "Most categories won", hint: "Categories won across all of the season's matchups." },
+  { id: "head_to_head_category_wins", label: "Categories won against the tied teams", hint: "Only matchups between the teams that are level." },
+  { id: "division_category_wins", label: "Categories won in their own division", hint: "Matchups against teams in the same division." },
+  { id: "conference_category_wins", label: "Categories won in their own conference", hint: "Matchups against teams in the same conference." },
+  { id: "points_for", label: "Most points scored", hint: "Season points." },
+];
 
-/** The league's saved order, or the default when it has none. Unknown or repeated ids are dropped. */
-export function activeTiebreakers(saved?: string[] | null): string[] {
-  if (!saved) return [...DEFAULT_TIEBREAKERS];
-  const known = new Set(TIEBREAKER_OPTIONS.map((o) => o.id));
-  return saved.filter((id, i) => known.has(id) && saved.indexOf(id) === i);
+export const TIEBREAKER_OPTIONS = POINTS_OPTIONS;
+export const DEFAULT_TIEBREAKERS = ["head_to_head_wins", "points_for", "head_to_head_points"];
+export const DEFAULT_CATEGORY_TIEBREAKERS = ["category_wins", "head_to_head_category_wins", "division_category_wins", "conference_category_wins", "points_for"];
+
+export const isCategoryLeague = (league?: { scoring_format?: string } | null) => league?.scoring_format === "h2h-categories";
+export const optionsFor = (league?: { scoring_format?: string } | null) => (isCategoryLeague(league) ? CATEGORY_OPTIONS : POINTS_OPTIONS);
+export const defaultsFor = (league?: { scoring_format?: string } | null) => [...(isCategoryLeague(league) ? DEFAULT_CATEGORY_TIEBREAKERS : DEFAULT_TIEBREAKERS)];
+
+/** The league's saved order, or its format's default when it has none or one that does not fit the format. */
+export function activeTiebreakers(saved: string[] | null | undefined, league?: { scoring_format?: string } | null): string[] {
+  if (!saved) return defaultsFor(league);
+  const known = new Set(optionsFor(league).map((o) => o.id));
+  const clean = saved.filter((id, i) => known.has(id) && saved.indexOf(id) === i);
+  return clean.length === saved.length ? clean : defaultsFor(league);
 }
 
 export function move<T>(list: T[], index: number, by: -1 | 1): T[] {

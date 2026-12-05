@@ -1,19 +1,33 @@
-import { DEFAULT_TIEBREAKERS, TIEBREAKER_OPTIONS, activeTiebreakers, move, sameOrder } from "../tiebreakers";
+import { CATEGORY_OPTIONS, DEFAULT_CATEGORY_TIEBREAKERS, DEFAULT_TIEBREAKERS, POINTS_OPTIONS, activeTiebreakers, defaultsFor, move, optionsFor, sameOrder } from "../tiebreakers";
 
-test("a league with no saved order uses the default", () => {
-  expect(activeTiebreakers(null)).toEqual(DEFAULT_TIEBREAKERS);
+const points = { scoring_format: "head_to_head" };
+const categories = { scoring_format: "h2h-categories" };
+
+test("a league with no saved order uses its format's default", () => {
+  expect(activeTiebreakers(null, points)).toEqual(DEFAULT_TIEBREAKERS);
   expect(activeTiebreakers(undefined)).toEqual(DEFAULT_TIEBREAKERS);
+  expect(activeTiebreakers(null, categories)).toEqual(DEFAULT_CATEGORY_TIEBREAKERS);
 });
 
-test("a saved order, including an empty one, is kept; unknown or repeated rules are dropped", () => {
-  expect(activeTiebreakers([])).toEqual([]);
-  expect(activeTiebreakers(["points_for", "division_wins"])).toEqual(["points_for", "division_wins"]);
-  expect(activeTiebreakers(["points_for", "bogus", "points_for"])).toEqual(["points_for"]);
+test("a saved order, including an empty one, is kept", () => {
+  expect(activeTiebreakers([], points)).toEqual([]);
+  expect(activeTiebreakers(["points_for", "division_wins"], points)).toEqual(["points_for", "division_wins"]);
+  expect(activeTiebreakers(["points_for", "category_wins"], categories)).toEqual(["points_for", "category_wins"]);
 });
 
-test("every default rule is an offered option", () => {
-  const ids = TIEBREAKER_OPTIONS.map((o) => o.id);
-  expect(DEFAULT_TIEBREAKERS.every((id) => ids.includes(id))).toBe(true);
+test("an order that does not fit the format falls back to the default", () => {
+  expect(activeTiebreakers(["points_for", "bogus"], points)).toEqual(DEFAULT_TIEBREAKERS);
+  expect(activeTiebreakers(["head_to_head_wins"], categories)).toEqual(DEFAULT_CATEGORY_TIEBREAKERS);   // left over after switching format
+  expect(activeTiebreakers(["points_for", "points_for"], points)).toEqual(DEFAULT_TIEBREAKERS);
+});
+
+test("category leagues are offered categories-won rules, points leagues are not", () => {
+  expect(optionsFor(categories)).toBe(CATEGORY_OPTIONS);
+  expect(optionsFor(points)).toBe(POINTS_OPTIONS);
+  expect(CATEGORY_OPTIONS.map((o) => o.id)).toEqual(expect.arrayContaining(["category_wins", "head_to_head_category_wins", "division_category_wins", "conference_category_wins", "points_for"]));
+  expect(POINTS_OPTIONS.map((o) => o.id)).not.toContain("category_wins");
+  expect(defaultsFor(categories).every((id) => CATEGORY_OPTIONS.some((o) => o.id === id))).toBe(true);
+  expect(defaultsFor(points).every((id) => POINTS_OPTIONS.some((o) => o.id === id))).toBe(true);
 });
 
 test("move shifts a rule one place and stops at the ends", () => {

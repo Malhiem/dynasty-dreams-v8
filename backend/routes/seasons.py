@@ -354,6 +354,7 @@ async def complete_season(league_id: str, payload: CompleteSeasonInput, request:
                 "division_winner_at": t.get("division_winner_at"),
                 "conference_winner_at": t.get("conference_winner_at"),
                 "playoffs_reached_at": t.get("playoffs_reached_at"),
+                "runner_up_at": t.get("playoff_runner_up_at"),
             },
         }
         if t.get("championship_won_at"):
@@ -420,6 +421,12 @@ async def complete_season(league_id: str, payload: CompleteSeasonInput, request:
         except Exception:
             pass
 
+    try:
+        from services.trophies import playoff_mvp
+        playoff_mvp_card = await playoff_mvp(db, league)
+    except Exception:
+        playoff_mvp_card = None          # a failure here must not block completing the season
+
     # Capture league config for "use last year's settings" pre-fill
     snapshot_doc = {
         "league_id": league_id,
@@ -447,6 +454,7 @@ async def complete_season(league_id: str, payload: CompleteSeasonInput, request:
         "teams": teams_snapshot,
         "awards": awards,
         "players": player_snapshot,
+        "playoff_mvp": playoff_mvp_card,
     }
 
     # Upsert — replay-safe
@@ -607,8 +615,10 @@ def _player_points(p: dict) -> float:
     return float(ss.get("points") or 0) + 0.1 * float(ss.get("plus_minus") or 0)
 
 
-def _build_season_trophies(snapshot: dict) -> dict:
-    """Compute per-season trophy assignments from a league_seasons snapshot."""
+def _build_season_trophies(snapshot: dict, league: dict = None) -> dict:
+    """Compute per-season trophy assignments from a league_seasons snapshot. Trophies the league
+    has switched off are left out (see services/trophies.py)."""
+    from services.trophies import is_enabled
     teams = snapshot.get("teams") or []
     players = snapshot.get("players") or []
 
@@ -623,6 +633,7 @@ def _build_season_trophies(snapshot: dict) -> dict:
     division_winners = [t for t in teams if (t.get("awards") or {}).get("division_winner_at")]
     conference_winners = [t for t in teams if (t.get("awards") or {}).get("conference_winner_at")]
     consolation = next((t for t in teams if (t.get("awards") or {}).get("consolation_won_at")), None)
+    runner_up = next((t for t in teams if (t.get("awards") or {}).get("runner_up_at")), None)
 
     # Player-level trophies
     if players:
@@ -660,31 +671,31 @@ def _build_season_trophies(snapshot: dict) -> dict:
             "owner_team_name": owner.get("team_name"),
         }
 
+    def _team_card(t, **extra):
+        return {"team_id": t["team_id"], "team_name": t["team_name"], "logo_url": t.get("logo_url"), **extra}
+
+    mvp = snapshot.get("playoff_mvp")
+    playoff_mvp_card = ({
+        "label": "Playoff MVP", "player_id": mvp.get("player_id"), "player_name": mvp.get("name"),
+        "position": mvp.get("position"), "team": mvp.get("team"), "points": mvp.get("points"),
+        "owner_team_id": mvp.get("owner_team_id"), "owner_team_name": mvp.get("owner_team_name"),
+    } if mvp else None)
+
+    on = lambda key: is_enabled(league, key)
     return {
         "season_year": snapshot.get("season_year"),
-        "champion": (
-            {"team_id": champion["team_id"], "team_name": champion["team_name"], "logo_url": champion.get("logo_url")}
-            if champion else None
-        ),
+        "champion": _team_card(champion) if champion and on("champion") else None,
+        "runner_up": _team_card(runner_up) if runner_up and on("runner_up") else None,
         "presidents_trophy": (
-            {"team_id": presidents["team_id"], "team_name": presidents["team_name"], "logo_url": presidents.get("logo_url"), "points_for": presidents.get("points_for")}
-            if presidents else None
+            _team_card(presidents, points_for=presidents.get("points_for")) if presidents and on("presidents_trophy") else None
         ),
-        "division_winners": [
-            {"team_id": t["team_id"], "team_name": t["team_name"], "logo_url": t.get("logo_url"), "division": t.get("division")}
-            for t in division_winners
-        ],
-        "conference_winners": [
-            {"team_id": t["team_id"], "team_name": t["team_name"], "logo_url": t.get("logo_url"), "conference": t.get("conference")}
-            for t in conference_winners
-        ],
-        "consolation_winner": (
-            {"team_id": consolation["team_id"], "team_name": consolation["team_name"], "logo_url": consolation.get("logo_url")}
-            if consolation else None
-        ),
-        "season_mvp": _player_card(season_mvp, "Season MVP"),
-        "best_goalie": _player_card(best_goalie, "Best Goalie"),
-        "best_defenseman": _player_card(best_defender, "Best Defenseman"),
+        "division_winners": [_team_card(t, division=t.get("division")) for t in division_winners] if on("division_winners") else [],
+        "conference_winners": [_team_card(t, conference=t.get("conference")) for t in conference_winners] if on("conference_winners") else [],
+        "consolation_winner": _team_card(consolation) if consolation and on("consolation_winner") else None,
+        "season_mvp": _player_card(season_mvp, "Season MVP") if on("season_mvp") else None,
+        "playoff_mvp": playoff_mvp_card if on("playoff_mvp") else None,
+        "best_goalie": _player_card(best_goalie, "Best Goalie") if on("best_goalie") else None,
+        "best_defenseman": _player_card(best_defender, "Best Defenseman") if on("best_defenseman") else None,
     }
 
 
@@ -692,12 +703,12 @@ def _build_season_trophies(snapshot: dict) -> dict:
 async def get_league_trophy_room(league_id: str):
     """Return all-time trophies + hall of fame for the league."""
     db = _deps["db"]
-    await _league_or_404(league_id)
+    league = await _league_or_404(league_id)
 
     cursor = db.league_seasons.find({"league_id": league_id}).sort("season_year", -1)
     season_trophies: list = []
     async for snap in cursor:
-        season_trophies.append(_build_season_trophies(snap))
+        season_trophies.append(_build_season_trophies(snap, league))
 
     # Aggregate banners per team
     team_banners: dict = {}
@@ -719,12 +730,13 @@ async def get_league_trophy_room(league_id: str):
     for s in season_trophies:
         yr = s["season_year"]
         if s["champion"]: _add_banner(s["champion"], "championship", yr)
+        if s["runner_up"]: _add_banner(s["runner_up"], "runner_up", yr)
         if s["presidents_trophy"]: _add_banner(s["presidents_trophy"], "presidents_trophy", yr)
         for d in s["division_winners"]: _add_banner(d, "division", yr, {"division": d.get("division")})
         for c in s["conference_winners"]: _add_banner(c, "conference", yr, {"conference": c.get("conference")})
         if s["consolation_winner"]: _add_banner(s["consolation_winner"], "consolation", yr)
 
-        for ptrophy in (s["season_mvp"], s["best_goalie"], s["best_defenseman"]):
+        for ptrophy in (s["season_mvp"], s["playoff_mvp"], s["best_goalie"], s["best_defenseman"]):
             if not ptrophy or not ptrophy.get("player_id"):
                 continue
             pid = ptrophy["player_id"]
@@ -783,8 +795,8 @@ async def get_player_dynasty_career(player_id: str):
                 break
         # Award detection: did this player win a per-season trophy?
         awards = []
-        season_card = _build_season_trophies(snap)
-        for key in ("season_mvp", "best_goalie", "best_defenseman"):
+        season_card = _build_season_trophies(snap, await db.leagues.find_one({"_id": ObjectId(snap["league_id"])}) if ObjectId.is_valid(snap.get("league_id", "")) else None)
+        for key in ("season_mvp", "playoff_mvp", "best_goalie", "best_defenseman"):
             ptrophy = season_card.get(key)
             if ptrophy and ptrophy.get("player_id") == player_id:
                 awards.append({"label": ptrophy["label"], "year": snap.get("season_year")})
@@ -1053,6 +1065,7 @@ async def get_team_trophy_room(team_id: str):
         raise HTTPException(status_code=404, detail="Team not found")
 
     league_id = team["league_id"]
+    league_doc = await db.leagues.find_one({"_id": ObjectId(league_id)}) if ObjectId.is_valid(league_id) else None
     cursor = db.league_seasons.find({"league_id": league_id}).sort("season_year", -1)
     banners: list = []
     individual_awards: list = []
@@ -1072,25 +1085,29 @@ async def get_team_trophy_room(team_id: str):
             "rank": None,  # could be computed if needed
         })
         awards = my_team.get("awards") or {}
-        if awards.get("championship_won_at"):
+        from services.trophies import is_enabled
+        on = lambda key: is_enabled(league_doc, key)
+        if awards.get("championship_won_at") and on("champion"):
             banners.append({"type": "championship", "year": yr})
+        if awards.get("runner_up_at") and on("runner_up"):
+            banners.append({"type": "runner_up", "year": yr})
         # President's Trophy: did this team have the highest points_for that year?
         teams_in_season = snap.get("teams") or []
-        if teams_in_season:
+        if teams_in_season and on("presidents_trophy"):
             top_pf_team = max(teams_in_season, key=lambda t: float(t.get("points_for", 0)))
             if top_pf_team.get("team_id") == team_id:
                 banners.append({"type": "presidents_trophy", "year": yr})
-        if awards.get("division_winner_at"):
+        if awards.get("division_winner_at") and on("division_winners"):
             banners.append({"type": "division", "year": yr, "division": my_team.get("division")})
-        if awards.get("conference_winner_at"):
+        if awards.get("conference_winner_at") and on("conference_winners"):
             banners.append({"type": "conference", "year": yr, "conference": my_team.get("conference")})
-        if awards.get("consolation_won_at"):
+        if awards.get("consolation_won_at") and on("consolation_winner"):
             banners.append({"type": "consolation", "year": yr})
 
         # Individual: which of MY rostered players won league-wide trophies that year?
         my_pids = set(map(str, my_team.get("roster") or []))
-        season_card = _build_season_trophies(snap)
-        for ptrophy_key in ("season_mvp", "best_goalie", "best_defenseman"):
+        season_card = _build_season_trophies(snap, league_doc)
+        for ptrophy_key in ("season_mvp", "playoff_mvp", "best_goalie", "best_defenseman"):
             ptrophy = season_card.get(ptrophy_key)
             if ptrophy and ptrophy.get("player_id") in my_pids:
                 individual_awards.append({

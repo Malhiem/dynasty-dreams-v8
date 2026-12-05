@@ -139,3 +139,18 @@ the last regular-season week closes: the team ranked 1st among that division's t
 crown always matches the division table. Head-to-head is read from closed regular-season matchup rows, so
 re-scored and commissioner-adjusted results count as they now stand. The conference winner is crowned by
 winning the conference final, not by a tiebreak.
+
+Category leagues (`scoring_format: h2h-categories`) rank on most wins, then their own tiebreakers, because each matchup
+is decided by categories won (`home_categories_won` / `away_categories_won` on the closed matchup): most categories won,
+categories won against the other tied teams, categories won inside the division, inside the conference, then points
+scored (`CATEGORY_OPTIONS`; the league manager can reorder or switch any off). Points rules saved before a league
+switched to categories are ignored in favour of this default. True rotisserie leagues are ranked by roto points
+(`roto_tiebreak`), not by this module.
+
+## Trophies
+
+`services/trophies.py`, shown in the Trophy Room and League History. New: Runner-up (the team that lost the
+championship final, `playoff_runner_up_at`) and Playoff MVP (the player with the most fantasy points for his team across the
+playoff weeks, computed when the season is completed and saved in the season snapshot). A league manager can switch any
+trophy off (`trophies_enabled`, League Structure > Trophies); a missing key is on. Switching one off hides it and
+deletes nothing. Team awards that conditional trades read (division winner, champion, ...) are not affected.

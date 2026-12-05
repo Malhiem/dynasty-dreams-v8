@@ -1,6 +1,6 @@
 """Standings order: wins, wins against the tied teams, points, points against the tied teams.
 Winner crown: wins, wins inside the division or conference, points."""
-from services.standings_rank import DEFAULT_TIEBREAKERS, head_to_head, rank_teams, tiebreaker_order
+from services.standings_rank import DEFAULT_CATEGORY_TIEBREAKERS, DEFAULT_TIEBREAKERS, head_to_head, rank_teams, tiebreaker_order
 
 
 def team(name, wins, pf=0.0):
@@ -51,8 +51,8 @@ def test_head_to_head_ignores_playoffs_open_games_and_uses_the_score_when_no_win
         {"status": "scheduled", "home_team_id": "a", "away_team_id": "b", "home_score": 0, "away_score": 0},
         {"status": "completed", "home_team_id": "b", "away_team_id": "a", "home_score": 60, "away_score": 80},   # no winner field
     ])
-    assert h2h["a"]["b"] == {"wins": 2, "points": 180.0}
-    assert h2h["b"]["a"] == {"wins": 0, "points": 150.0}
+    assert h2h["a"]["b"] == {"wins": 2, "points": 180.0, "cat_wins": 0}
+    assert h2h["b"]["a"] == {"wins": 0, "points": 150.0, "cat_wins": 0}
 
 
 def test_division_leader_is_first_among_the_division_by_the_same_rule():
@@ -105,6 +105,51 @@ def test_group_wins_use_the_whole_league_when_only_some_teams_are_ranked():
     rules = league("division_wins", "points_for")
     assert [t["_id"] for t in rank_teams(pair, h2h, rules)] == ["b", "a"]                          # z unknown: no division win
     assert [t["_id"] for t in rank_teams(pair, h2h, rules, universe=pair + [third])] == ["a", "b"]
+
+
+# ── category leagues: matchups are decided by categories won ─────────────────
+CATS = {"scoring_format": "h2h-categories"}
+
+
+def cat_game(home, away, hcats, acats):
+    return {"status": "completed", "home_team_id": home, "away_team_id": away, "home_score": hcats, "away_score": acats,
+            "winner": home if hcats > acats else away if acats > hcats else None,
+            "home_categories_won": hcats, "away_categories_won": acats}
+
+
+def cat_order(teams, games, *rules, **league_extra):
+    lg = {**CATS, **({"standings_tiebreakers": list(rules)} if rules else {}), **league_extra}
+    return [t["_id"] for t in rank_teams(teams, head_to_head(games), lg)]
+
+
+def test_category_leagues_default_to_category_rules_and_ignore_points_rules():
+    assert tiebreaker_order(CATS) == DEFAULT_CATEGORY_TIEBREAKERS
+    assert tiebreaker_order({**CATS, "standings_tiebreakers": ["head_to_head_wins"]}) == DEFAULT_CATEGORY_TIEBREAKERS
+    assert tiebreaker_order({"standings_tiebreakers": ["category_wins"]}) == DEFAULT_TIEBREAKERS    # not a category league
+
+
+def test_most_categories_won_comes_before_head_to_head_and_points():
+    teams = [team("a", 4, 900), team("b", 4, 100), team("z", 0, 0)]
+    games = [cat_game("a", "z", 5, 4), cat_game("b", "z", 9, 0), cat_game("a", "b", 5, 4)]   # a beat b but won fewer categories overall
+    assert cat_order(teams, games) == ["b", "a", "z"]                                          # b: 9+4=13; a: 5+5=10
+
+
+def test_categories_won_against_the_tied_teams_decide_next():
+    teams = [team("a", 3, 100), team("b", 3, 900), team("z", 0, 0)]
+    games = [cat_game("a", "z", 6, 3), cat_game("b", "z", 6, 3),            # level on categories won overall
+             cat_game("a", "b", 4, 5), cat_game("b", "a", 5, 4)]            # ...and 8-10 against each other
+    assert cat_order(teams, games) == ["b", "a", "z"]                       # b has 10 in the head-to-head
+    assert cat_order(teams, games, "points_for") == ["b", "a", "z"]
+    assert cat_order(teams, games, "category_wins", "points_for") == ["b", "a", "z"]
+
+
+def test_division_and_conference_category_wins_count_the_whole_group():
+    teams = [dict(team("a", 2, 100), division="East", conference="X"), dict(team("b", 2, 900), division="West", conference="X"),
+             dict(team("c", 0, 0), division="East", conference="X"), dict(team("d", 0, 0), division="West", conference="Y")]
+    games = [cat_game("a", "c", 5, 5), cat_game("b", "d", 5, 5)]                     # level overall
+    assert cat_order(teams, games, "division_category_wins", "points_for")[:2] == ["b", "a"]   # b: 5 vs d in West? d is West: yes; a: 5 vs c in East: equal -> points
+    games2 = [cat_game("a", "c", 8, 2), cat_game("b", "d", 5, 5), cat_game("b", "c", 3, 7)]   # a: 8, b: 8 overall
+    assert cat_order(teams, games2, "conference_category_wins", "points_for")[:2] == ["a", "b"]  # a: 8 in X; b: 3 vs c in X, 5 vs d in Y
 
 
 # ── the setting, over HTTP ───────────────────────────────────────────────────
