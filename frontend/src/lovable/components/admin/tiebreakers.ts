@@ -22,7 +22,7 @@ export const TIEBREAKER_OPTIONS = POINTS_OPTIONS;
 export const DEFAULT_TIEBREAKERS = ["head_to_head_wins", "points_for", "head_to_head_points"];
 export const DEFAULT_CATEGORY_TIEBREAKERS = ["category_wins", "head_to_head_category_wins", "division_category_wins", "conference_category_wins", "points_for"];
 
-export const isCategoryLeague = (league?: { scoring_format?: string } | null) => league?.scoring_format === "h2h-categories";
+export const isCategoryLeague = (league?: { scoring_format?: string } | null) => (league?.scoring_format === "h2h-categories" || league?.scoring_format === "h2h-each");
 export const optionsFor = (league?: { scoring_format?: string } | null) => (isCategoryLeague(league) ? CATEGORY_OPTIONS : POINTS_OPTIONS);
 export const defaultsFor = (league?: { scoring_format?: string } | null) => [...(isCategoryLeague(league) ? DEFAULT_CATEGORY_TIEBREAKERS : DEFAULT_TIEBREAKERS)];
 

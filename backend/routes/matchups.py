@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 
 from routes import awards as awards_module
 from routes.league_guards import require_league_member, verify_team_in_league
+from services.standings_rank import uses_category_matchups
 
 router = APIRouter()
 _deps: dict = {}
@@ -1047,7 +1048,7 @@ async def simulate_week(input: SimulateWeekRequest, request: Request):
             winner = m["away_team_id"]
 
         category_fields = {}
-        if scoring_format == "h2h-categories":
+        if uses_category_matchups({"scoring_format": scoring_format}):
             from services.h2h_scoring import category_result
             category_fields = await category_result(db, league, m["home_team_id"], m["away_team_id"], input.week)
             winner = category_fields["winner"]
@@ -1395,6 +1396,10 @@ async def simulate_week(input: SimulateWeekRequest, request: Request):
             "winner": m["home_team_name"] if winner == m["home_team_id"]
                       else m["away_team_name"] if winner else "Tie",
         })
+
+    if uses_category_matchups({"scoring_format": scoring_format}):
+        from services.category_record import rebuild_category_record
+        await rebuild_category_record(db, input.league_id)
 
     if scoring_format == "all_play":
         all_teams = await db.teams.find({"league_id": input.league_id}).to_list(100)

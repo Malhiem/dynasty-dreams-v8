@@ -9,6 +9,8 @@ from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from services.standings_rank import uses_category_matchups
+
 router = APIRouter()
 _deps: dict = {}
 
@@ -75,7 +77,7 @@ async def adjust_matchup_score(matchup_id: str, input: ScoreAdjustmentRequest, r
     user, league = await _commissioner_league(request, m["league_id"])
     if m.get("status") != "completed":
         raise HTTPException(status_code=400, detail="Only a closed week can be adjusted; close the week first")
-    is_categories = league.get("scoring_format") == "h2h-categories"
+    is_categories = uses_category_matchups(league)
     has_cat = bool(input.category_stat_adjustments or input.category_winners)
     if is_categories and (input.home_adjustment or input.away_adjustment):
         raise HTTPException(status_code=400, detail="Category leagues are adjusted by category (stat adjustments or an assigned category winner), not by points")

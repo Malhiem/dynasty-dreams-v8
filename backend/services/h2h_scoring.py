@@ -66,4 +66,5 @@ async def category_result(db, league, home_id, away_id, week, adjustments=None):
     winner = None if wins[home_id] == wins[away_id] else max(wins, key=wins.get)
     return {"winner": winner, "home_category_stats": home, "away_category_stats": away,
             "category_results": results, "home_categories_won": wins[home_id],
-            "away_categories_won": wins[away_id]}
+            "away_categories_won": wins[away_id],
+            "categories_tied": sum(1 for row in results if not row["winner"])}

@@ -86,7 +86,12 @@ DEFAULT_CATEGORY_TIEBREAKERS = ["category_wins", "head_to_head_category_wins", "
 
 
 def is_category_league(league: Optional[dict]) -> bool:
-    return (league or {}).get("scoring_format") == "h2h-categories"
+    return (league or {}).get("scoring_format") in ("h2h-categories", "h2h-each")
+
+
+def uses_category_matchups(league: Optional[dict]) -> bool:
+    """Weekly matchups decided on categories (head-to-head categories and each category)."""
+    return (league or {}).get("scoring_format") in ("h2h-categories", "h2h-each")
 
 
 def scoring_family(league: Optional[dict]) -> str:
@@ -142,9 +147,11 @@ def rank_teams(teams: List[dict], h2h: Optional[HeadToHead] = None, league: Opti
     everyone = universe if universe is not None else teams
     division_of = {str(t["_id"]): t.get("division") for t in everyone}
     conference_of = {str(t["_id"]): t.get("conference") for t in everyone}
+    # Each-category leagues are won on the category record, every other league on matchup wins.
+    primary = (lambda t: int(t.get("category_wins") or 0)) if (league or {}).get("scoring_format") == "h2h-each" else _wins
     by_wins: Dict[int, List[dict]] = defaultdict(list)
     for t in teams:
-        by_wins[_wins(t)].append(t)
+        by_wins[primary(t)].append(t)
 
     def value(name: str, t: dict, tied: List[dict]) -> float:
         if name == "head_to_head_wins":

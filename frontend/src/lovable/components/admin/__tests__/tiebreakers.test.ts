@@ -1,4 +1,4 @@
-import { CATEGORY_OPTIONS, DEFAULT_CATEGORY_TIEBREAKERS, DEFAULT_TIEBREAKERS, POINTS_OPTIONS, activeTiebreakers, defaultsFor, move, optionsFor, sameOrder } from "../tiebreakers";
+import { CATEGORY_OPTIONS, DEFAULT_CATEGORY_TIEBREAKERS, DEFAULT_TIEBREAKERS, POINTS_OPTIONS, activeTiebreakers, isCategoryLeague, defaultsFor, move, optionsFor, sameOrder } from "../tiebreakers";
 
 const points = { scoring_format: "head_to_head" };
 const categories = { scoring_format: "h2h-categories" };
@@ -37,4 +37,8 @@ test("move shifts a rule one place and stops at the ends", () => {
   expect(move(["a", "b", "c"], 2, 1)).toEqual(["a", "b", "c"]);
   expect(sameOrder(["a", "b"], ["a", "b"])).toBe(true);
   expect(sameOrder(["a", "b"], ["b", "a"])).toBe(false);
+});
+
+test("each-category leagues get the category tiebreaker options", () => {
+  expect(isCategoryLeague({ scoring_format: "h2h-each" })).toBe(true);
 });

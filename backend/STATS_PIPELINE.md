@@ -171,8 +171,14 @@ scoring formats into three families: **points** (total points, head-to-head poin
   Defenseman use fantasy points in a points league; elsewhere a player's output is the average, over the league's
   categories that apply to his position, of his total as a share of the best at that position (lower-is-better
   categories inverted), 0-100. Playoff MVP is points-based and is not given in category or roto leagues.
-- `h2h-each` is treated as a category league for settings and awards, but the backend only scores category
-  matchups for `h2h-categories` (see `services/h2h_scoring`), so its tiebreakers and `categories_won` stay empty.
+- `h2h-each` is scored like `h2h-categories`: weekly matchups are decided on categories won
+  (`services/standings_rank.uses_category_matchups`), and its standings are ranked on the **category record**
+  (`category_wins`, then the league's tiebreakers) instead of matchup wins.
+- **Category record** (`services/category_record.py`): each closed matchup stores `home_categories_won`,
+  `away_categories_won` and `categories_tied`; the team counters `category_wins` / `category_losses` /
+  `category_ties` are rebuilt from the closed regular-season matchup rows after a week closes and after every
+  re-score or commissioner adjustment, never incremented, so they cannot drift. Matchups closed before this
+  change have no `categories_tied`; it is counted from `category_results` when missing.
 - **Category winners**: at season completion, category and roto leagues get one award per scoring category
   (`services/trophies.category_awards`): the team with the best season total in it (lowest for lower-is-better
   categories; ties share it; a category nobody scored in, or everyone tied, is skipped). Stored in the snapshot as

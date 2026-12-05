@@ -377,3 +377,25 @@ def test_the_matchup_endpoints_carry_the_summary_over_http(security_db, security
         assert "adjustment_log" not in m
     finally:
         w.cleanup()
+
+
+def test_category_record_is_rebuilt_from_the_matchup_after_every_rescore(cat_world):
+    w = cat_world
+    rescore(w)                                          # 1 each, 1 tied
+    h, a = w.team(w.home), w.team(w.away)
+    assert (h["category_wins"], h["category_losses"], h["category_ties"]) == (1, 1, 1)
+    assert (a["category_wins"], a["category_losses"], a["category_ties"]) == (1, 1, 1)
+    w.stats[str(w.away)]["hits"] = 40                   # correction: Home now takes hits too
+    rescore(w)
+    h, a = w.team(w.home), w.team(w.away)
+    assert (h["category_wins"], h["category_losses"], h["category_ties"]) == (2, 0, 1)
+    assert (a["category_wins"], a["category_losses"], a["category_ties"]) == (0, 2, 1)
+    rescore(w)                                          # nothing new: counters are not added to again
+    assert w.team(w.home)["category_wins"] == 2
+
+
+def test_each_category_leagues_are_scored_on_categories_too(cat_world):
+    w = cat_world
+    w.db.leagues.update_one({"_id": w.lid}, {"$set": {"scoring_format": "h2h-each"}})
+    assert rescore(w)["changed"]
+    assert w.db.matchups.find_one({"_id": w.mid})["home_categories_won"] == 1

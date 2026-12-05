@@ -21,6 +21,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from bson import ObjectId
 
+from services.standings_rank import uses_category_matchups
 from utils.scoring_roster import week_to_time_range
 
 logger = logging.getLogger("matchup_rescore")
@@ -146,7 +147,7 @@ async def rescore_matchup(db, league: dict, m: dict, *, config: Optional[dict] =
     category_fields: dict = {}
     home_pts = await week_team_score(db, league, config, m["home_team_id"], week, fallback_points)
     away_pts = await week_team_score(db, league, config, m["away_team_id"], week, fallback_points)
-    if league.get("scoring_format") == "h2h-categories":
+    if uses_category_matchups(league):
         # Categories decide the winner; points are shown as scored. The commissioner's
         # category adjustments and forced category winners are applied inside.
         from services.h2h_scoring import category_result
@@ -179,6 +180,9 @@ async def rescore_matchup(db, league: dict, m: dict, *, config: Optional[dict] =
         **category_fields, "home_score": home, "away_score": away, "winner": winner,
         "rescored_at": now.isoformat(), "rescored_by": actor, "rescore_reason": reason},
         "$inc": {"rescore_count": 1}})
+    if category_fields and not m.get("is_playoff") and not m.get("is_consolation"):
+        from services.category_record import rebuild_category_record
+        await rebuild_category_record(db, str(league["_id"]))
     changes = _record_change(old, new)
     for side in ("home", "away"):
         if changes[side]:
