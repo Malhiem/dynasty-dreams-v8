@@ -429,6 +429,12 @@ async def complete_season(league_id: str, payload: CompleteSeasonInput, request:
         playoff_mvp_card = await playoff_mvp(db, league)
     except Exception:
         playoff_mvp_card = None          # a failure here must not block completing the season
+    try:
+        from services.standings_rank import scoring_family
+        from services.trophies import category_awards
+        category_awards_card = await category_awards(db, league) if scoring_family(league) != "points" else []
+    except Exception:
+        category_awards_card = []
 
     # Capture league config for "use last year's settings" pre-fill
     snapshot_doc = {
@@ -458,6 +464,7 @@ async def complete_season(league_id: str, payload: CompleteSeasonInput, request:
         "awards": awards,
         "players": player_snapshot,
         "playoff_mvp": playoff_mvp_card,
+        "category_awards": category_awards_card,
     }
 
     # Upsert — replay-safe
@@ -738,6 +745,8 @@ def _build_season_trophies(snapshot: dict, league: dict = None) -> dict:
         "consolation_winner": _team_card(consolation) if consolation and on("consolation_winner") else None,
         "season_mvp": _player_card(season_mvp, "Season MVP") if on("season_mvp") else None,
         "playoff_mvp": playoff_mvp_card if on("playoff_mvp") and not by_categories else None,
+        "category_winners": list(snapshot.get("category_awards") or [])
+        if on("category_winners") and by_categories else [],
         "scoring_family": family,
         "best_goalie": _player_card(best_goalie, "Best Goalie") if on("best_goalie") else None,
         "best_defenseman": _player_card(best_defender, "Best Defenseman") if on("best_defenseman") else None,
@@ -780,6 +789,9 @@ async def get_league_trophy_room(league_id: str):
         for d in s["division_winners"]: _add_banner(d, "division", yr, {"division": d.get("division")})
         for c in s["conference_winners"]: _add_banner(c, "conference", yr, {"conference": c.get("conference")})
         if s["consolation_winner"]: _add_banner(s["consolation_winner"], "consolation", yr)
+        for award in s.get("category_winners") or []:
+            for w in award["winners"]:
+                _add_banner(w, "category", yr, {"category": award["label"]})
 
         for ptrophy in (s["season_mvp"], s["playoff_mvp"], s["best_goalie"], s["best_defenseman"]):
             if not ptrophy or not ptrophy.get("player_id"):

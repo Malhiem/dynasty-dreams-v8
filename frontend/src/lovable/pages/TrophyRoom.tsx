@@ -16,6 +16,7 @@ const BANNER_COLOR: Record<string, string> = {
   division: "#1a4220",            // forest green
   consolation: "#3a2510",         // brown
   runner_up: "#3a3f4a",           // silver-grey
+  category: "#2a1a4a",            // purple
 };
 
 const BANNER_TITLE: Record<string, string> = {
@@ -25,6 +26,7 @@ const BANNER_TITLE: Record<string, string> = {
   division: "Division Champ",
   consolation: "Consolation Cup",
   runner_up: "Runner-up",
+  category: "Category Winner",
 };
 
 const BANNER_ICON: Record<string, any> = {
@@ -34,6 +36,7 @@ const BANNER_ICON: Record<string, any> = {
   division: Shield,
   consolation: Medal,
   runner_up: Medal,
+  category: Award,
 };
 
 const TROPHY_ICON: Record<string, any> = {
@@ -61,7 +64,7 @@ const Banner = ({ banner, onClick }: { banner: BannerData; onClick?: () => void 
   const color = BANNER_COLOR[banner.type] || "#3a2510";
   const Icon = BANNER_ICON[banner.type] || Trophy;
   const title = BANNER_TITLE[banner.type] || banner.type;
-  const detail = banner.division || banner.conference || "";
+  const detail = banner.division || banner.conference || (banner as any).category || "";
   return (
     <button
       type="button"

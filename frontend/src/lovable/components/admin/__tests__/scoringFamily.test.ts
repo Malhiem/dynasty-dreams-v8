@@ -25,3 +25,9 @@ test("category leagues judge awards on categories and have no playoff MVP", () =
   expect(pres("categories")).toMatch(/categories won/);
   expect(trophiesFor("categories").find((t) => t.id === "season_mvp")!.hint).toMatch(/categories/);
 });
+
+test("category winners are a category-league trophy only", () => {
+  expect(trophiesFor("categories").map((t) => t.id)).toContain("category_winners");
+  expect(trophiesFor("roto").map((t) => t.id)).toContain("category_winners");
+  expect(trophiesFor("points").map((t) => t.id)).not.toContain("category_winners");
+});

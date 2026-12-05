@@ -12,12 +12,13 @@ export const TROPHIES: { id: string; label: string; hint: string }[] = [
   { id: "playoff_mvp", label: "Playoff MVP", hint: "Most fantasy points for a team across the playoff weeks." },
   { id: "best_goalie", label: "Best Goalie", hint: "Best goalie of the regular season." },
   { id: "best_defenseman", label: "Best Defenseman", hint: "Best defenseman of the regular season." },
+  { id: "category_winners", label: "Category winners", hint: "One award per scoring category, to the team with the best season total in it." },
 ];
 
 /** The trophies a league of this scoring family gives out, with hints that say what they are judged on. */
 export function trophiesFor(family: ScoringFamily) {
   const byCategories = family !== "points";
-  return TROPHIES.filter((t) => !(byCategories && t.id === "playoff_mvp")).map((t) => {
+  return TROPHIES.filter((t) => (byCategories ? t.id !== "playoff_mvp" : t.id !== "category_winners")).map((t) => {
     if (t.id === "presidents_trophy") {
       return { ...t, hint: byCategories ? "Best regular season (most categories won)." : t.hint };
     }

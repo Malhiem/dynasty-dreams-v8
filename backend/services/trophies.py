@@ -22,6 +22,7 @@ TROPHIES: Dict[str, str] = {
     "playoff_mvp": "Playoff MVP",
     "best_goalie": "Best Goalie",
     "best_defenseman": "Best Defenseman",
+    "category_winners": "Category winners (one per scoring category)",
 }
 
 
@@ -66,3 +67,23 @@ async def playoff_mvp(db, league: dict) -> Optional[Dict[str, Any]]:
             "position": (player or {}).get("position"), "team": (player or {}).get("team"),
             "points": round(best["fpts"], 2), "games": best["games"],
             "owner_team_id": best["team_id"], "owner_team_name": (owner or {}).get("name")}
+
+
+async def category_awards(db, league: dict):
+    """One award per scoring category: the team with the best season total in it (lowest for
+    'lower is better' categories). Ties share the award; a category nobody scored in is skipped."""
+    from routes.roto import CATEGORY_BY_KEY, DEFAULT_ROTO_CATEGORIES, _team_stat_totals
+
+    totals = await _team_stat_totals(db, str(league["_id"]), None)
+    awards = []
+    for key in league.get("roto_categories") or DEFAULT_ROTO_CATEGORIES:
+        meta = CATEGORY_BY_KEY.get(key)
+        values = {tid: float(row["stats"].get(key) or 0) for tid, row in totals.items()}
+        if not meta or not any(values.values()):
+            continue
+        best = max(values.values()) if meta["higher_is_better"] else min(v for v in values.values())
+        winners = [{"team_id": tid, "team_name": totals[tid]["team_name"]} for tid, v in values.items() if v == best]
+        if len(winners) == len(values) and len(values) > 1:
+            continue                                  # everyone level: nothing to award
+        awards.append({"category": key, "label": meta["label"], "value": round(best, 3), "winners": winners})
+    return awards

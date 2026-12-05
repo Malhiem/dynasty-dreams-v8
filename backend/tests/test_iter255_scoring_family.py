@@ -60,3 +60,29 @@ def test_nothing_to_award_president_when_no_output():
     for t in snap["teams"]:
         t["categories_won"], t["points_for"] = 0, 0.0
     assert _build_season_trophies(snap, {"scoring_format": "h2h-categories"})["presidents_trophy"] is None
+
+
+def test_each_category_has_an_award(monkeypatch):
+    import asyncio
+    import routes.roto as roto
+    from services.trophies import category_awards
+
+    async def fake_totals(db, league_id, period, periods=None):
+        return {"a": {"team_name": "A", "stats": {"goals": 50, "penalty_minutes": 80, "hits": 10}},
+                "b": {"team_name": "B", "stats": {"goals": 40, "penalty_minutes": 60, "hits": 10}}}
+    monkeypatch.setattr(roto, "_team_stat_totals", fake_totals)
+    league = {"_id": "x", "roto_categories": ["goals", "penalty_minutes", "hits", "wins"]}
+    awards = {a["category"]: a for a in asyncio.run(category_awards(None, league))}
+    assert [w["team_name"] for w in awards["goals"]["winners"]] == ["A"]
+    assert [w["team_name"] for w in awards["penalty_minutes"]["winners"]] == ["B"]   # fewer is better
+    assert "hits" not in awards and "wins" not in awards                              # level / nobody scored
+
+
+def test_category_winners_trophy_only_in_category_leagues():
+    snap = _snapshot("h2h-each")
+    snap["category_awards"] = [{"category": "goals", "label": "Goals (G)", "value": 50, "winners": [{"team_id": "a", "team_name": "A"}]}]
+    league = {"scoring_format": "h2h-each"}
+    assert _build_season_trophies(snap, league)["category_winners"][0]["label"] == "Goals (G)"
+    assert _build_season_trophies(snap, {**league, "trophies_enabled": {"category_winners": False}})["category_winners"] == []
+    snap["scoring_format"] = "h2h-points"
+    assert _build_season_trophies(snap, {"scoring_format": "h2h-points"})["category_winners"] == []

@@ -173,3 +173,8 @@ scoring formats into three families: **points** (total points, head-to-head poin
   categories inverted), 0-100. Playoff MVP is points-based and is not given in category or roto leagues.
 - `h2h-each` is treated as a category league for settings and awards, but the backend only scores category
   matchups for `h2h-categories` (see `services/h2h_scoring`), so its tiebreakers and `categories_won` stay empty.
+- **Category winners**: at season completion, category and roto leagues get one award per scoring category
+  (`services/trophies.category_awards`): the team with the best season total in it (lowest for lower-is-better
+  categories; ties share it; a category nobody scored in, or everyone tied, is skipped). Stored in the snapshot as
+  `category_awards`, shown as "Category Winner" banners in the Trophy Room, and switchable with the
+  `category_winners` trophy toggle. Not given in points leagues.
