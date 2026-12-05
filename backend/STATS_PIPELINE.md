@@ -154,3 +154,22 @@ championship final, `playoff_runner_up_at`) and Playoff MVP (the player with the
 playoff weeks, computed when the season is completed and saved in the season snapshot). A league manager can switch any
 trophy off (`trophies_enabled`, League Structure > Trophies); a missing key is on. Switching one off hides it and
 deletes nothing. Team awards that conditional trades read (division winner, champion, ...) are not affected.
+
+## Scoring format decides the settings and the awards
+
+`services/standings_rank.scoring_family(league)` (mirrored by the frontend `scoringFamily`) sorts the
+scoring formats into three families: **points** (total points, head-to-head points), **categories**
+(head-to-head categories, each category) and **roto** (rotisserie).
+
+- **League Administration → Scoring**: a points league shows the skater/goalie point values; a categories or
+  roto league shows only the category picker (a weekly matchup is won on categories, so there are no point
+  values). The scheduling-cadence, tiebreak and roto-playoff options appear for roto only. The tiebreaker order
+  card already offers points or category options by format.
+- **Awards** (`routes/seasons._build_season_trophies`): the President's Trophy goes to the most points scored in a
+  points league, and to the most categories won (then points scored) otherwise (`categories_won` is stored on each
+  team in the season snapshot, summed from the closed regular-season matchups). Season MVP, Best Goalie and Best
+  Defenseman use fantasy points in a points league; elsewhere a player's output is the average, over the league's
+  categories that apply to his position, of his total as a share of the best at that position (lower-is-better
+  categories inverted), 0-100. Playoff MVP is points-based and is not given in category or roto leagues.
+- `h2h-each` is treated as a category league for settings and awards, but the backend only scores category
+  matchups for `h2h-categories` (see `services/h2h_scoring`), so its tiebreakers and `categories_won` stay empty.

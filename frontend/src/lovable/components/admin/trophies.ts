@@ -1,3 +1,5 @@
+import type { ScoringFamily } from "./scoringFamily";
+
 /** Trophies a league can switch on or off (mirrors backend services/trophies.py). A missing key means on. */
 export const TROPHIES: { id: string; label: string; hint: string }[] = [
   { id: "champion", label: "Champion", hint: "Wins the championship final." },
@@ -11,6 +13,20 @@ export const TROPHIES: { id: string; label: string; hint: string }[] = [
   { id: "best_goalie", label: "Best Goalie", hint: "Best goalie of the regular season." },
   { id: "best_defenseman", label: "Best Defenseman", hint: "Best defenseman of the regular season." },
 ];
+
+/** The trophies a league of this scoring family gives out, with hints that say what they are judged on. */
+export function trophiesFor(family: ScoringFamily) {
+  const byCategories = family !== "points";
+  return TROPHIES.filter((t) => !(byCategories && t.id === "playoff_mvp")).map((t) => {
+    if (t.id === "presidents_trophy") {
+      return { ...t, hint: byCategories ? "Best regular season (most categories won)." : t.hint };
+    }
+    if (byCategories && ["season_mvp", "best_goalie", "best_defenseman"].includes(t.id)) {
+      return { ...t, hint: t.hint.replace("regular season.", "regular season, by how much of the league's scoring categories he supplies.") };
+    }
+    return t;
+  });
+}
 
 export const trophyOn = (toggles: Record<string, boolean> | null | undefined, id: string) => toggles?.[id] !== false;
 

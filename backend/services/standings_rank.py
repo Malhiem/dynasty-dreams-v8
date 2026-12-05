@@ -89,6 +89,16 @@ def is_category_league(league: Optional[dict]) -> bool:
     return (league or {}).get("scoring_format") == "h2h-categories"
 
 
+def scoring_family(league: Optional[dict]) -> str:
+    """Which settings and awards a league's scoring format calls for:
+    "points" (total points, head-to-head points), "categories" (head-to-head categories / each category)
+    or "roto" (rotisserie, ranked on category totals). Anything unrecognised counts as points."""
+    fmt = (league or {}).get("scoring_format")
+    if fmt in ("h2h-categories", "h2h-each"):
+        return "categories"
+    return "roto" if fmt == "rotisserie" else "points"
+
+
 def options_for(league: Optional[dict]) -> Dict[str, str]:
     return CATEGORY_OPTIONS if is_category_league(league) else POINTS_OPTIONS
 

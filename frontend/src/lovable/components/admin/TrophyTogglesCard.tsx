@@ -6,7 +6,8 @@ import { useActiveLeague } from "@/hooks/use-active-league";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
-import { TROPHIES, togglesToSave, trophyOn } from "./trophies";
+import { togglesToSave, trophiesFor, trophyOn } from "./trophies";
+import { scoringFamily } from "./scoringFamily";
 
 /** Which trophies the league gives out. Off trophies are hidden in the Trophy Room and League History. */
 export default function TrophyTogglesCard() {
@@ -46,7 +47,7 @@ export default function TrophyTogglesCard() {
         </p>
       </CardHeader>
       <CardContent className="space-y-2">
-        {TROPHIES.map((t) => (
+        {trophiesFor(scoringFamily(league)).map((t) => (
           <div key={t.id} className="flex items-center gap-3 rounded-lg border border-border p-3" data-testid={`trophy-row-${t.id}`}>
             <div className="flex-1 min-w-0">
               <p className="text-sm font-medium">{t.label}</p>

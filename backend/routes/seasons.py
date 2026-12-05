@@ -322,6 +322,8 @@ async def complete_season(league_id: str, payload: CompleteSeasonInput, request:
 
 
     # Snapshot teams' end-of-season records + roster + awards
+    from services.standings_rank import load_head_to_head
+    h2h_table = await load_head_to_head(db, league_id)
     teams_snapshot = []
     champion = None
     for t in teams:
@@ -342,6 +344,7 @@ async def complete_season(league_id: str, payload: CompleteSeasonInput, request:
             "ties": t.get("ties", 0),
             "points_for": float(t.get("points_for", 0.0) or 0.0),
             "points_against": float(t.get("points_against", 0.0) or 0.0),
+            "categories_won": int(sum(v.get("cat_wins", 0) for v in (h2h_table.get(str(t["_id"])) or {}).values())),
             "live_points": float(t.get("live_points", 0.0) or 0.0),
             "division": t.get("division"),
             "conference": t.get("conference"),
@@ -615,6 +618,30 @@ def _player_points(p: dict) -> float:
     return float(ss.get("points") or 0) + 0.1 * float(ss.get("plus_minus") or 0)
 
 
+def _category_scores(players: list, categories: list) -> dict:
+    """Category leagues have no fantasy points, so a player's output is how much of the league's
+    categories he supplies: for each category that applies to his position (skater or goalie), his
+    total as a share of the best total at that position (for 'lower is better' ones, the best total
+    divided by his), averaged over those categories. 0-100."""
+    from routes.roto import CATEGORY_BY_KEY
+    scores: dict = {}
+    for group in ("G", "S"):
+        pool = [p for p in players if ((p.get("position") or "").upper() == "G") == (group == "G")]
+        cats = [c for c in categories if CATEGORY_BY_KEY.get(c, {}).get("type") == ("goalie" if group == "G" else "skater")]
+        for key in cats:
+            vals = {p["player_id"]: float((p.get("season_stats") or {}).get(key) or 0) for p in pool}
+            positive = [v for v in vals.values() if v > 0]
+            if not positive:
+                continue
+            higher = CATEGORY_BY_KEY[key].get("higher_is_better", True)
+            best = max(positive) if higher else min(positive)
+            for pid, v in vals.items():
+                scores[pid] = scores.get(pid, 0) + (v / best if higher else best / v if v > 0 else 0)
+        for p in pool:
+            scores[p["player_id"]] = round(100 * scores.get(p["player_id"], 0) / len(cats), 1) if cats else 0
+    return scores
+
+
 def _build_season_trophies(snapshot: dict, league: dict = None) -> dict:
     """Compute per-season trophy assignments from a league_seasons snapshot. Trophies the league
     has switched off are left out (see services/trophies.py)."""
@@ -627,8 +654,18 @@ def _build_season_trophies(snapshot: dict, league: dict = None) -> dict:
     if snapshot.get("champion_team_name"):
         champion = next((t for t in teams if t.get("team_name") == snapshot["champion_team_name"]), None)
 
-    # President's Trophy = best regular-season points_for
-    presidents = max(teams, key=lambda t: float(t.get("points_for", 0)), default=None) if teams else None
+    from services.standings_rank import scoring_family
+    family = scoring_family({"scoring_format": snapshot.get("scoring_format") or (league or {}).get("scoring_format")})
+    by_categories = family != "points"
+
+    # President's Trophy = best regular season: most points scored in a points league, most categories won
+    # (then points scored) in a category league. Nothing to award when nobody has anything to show.
+    def season_output(t):
+        return (int(t.get("categories_won") or 0), float(t.get("points_for", 0))) if by_categories \
+            else (float(t.get("points_for", 0)),)
+    presidents = max(teams, key=season_output, default=None) if teams else None
+    if presidents and not any(season_output(presidents)):
+        presidents = None
 
     division_winners = [t for t in teams if (t.get("awards") or {}).get("division_winner_at")]
     conference_winners = [t for t in teams if (t.get("awards") or {}).get("conference_winner_at")]
@@ -640,9 +677,15 @@ def _build_season_trophies(snapshot: dict, league: dict = None) -> dict:
         skaters = [p for p in players if (p.get("position") or "").upper() != "G"]
         goalies = [p for p in players if (p.get("position") or "").upper() == "G"]
         defensemen = [p for p in skaters if (p.get("position") or "").upper() == "D"]
-        season_mvp = max(skaters, key=_player_points, default=None) if skaters else None
-        best_goalie = max(goalies, key=_player_points, default=None) if goalies else None
-        best_defender = max(defensemen, key=_player_points, default=None) if defensemen else None
+        from routes.roto import DEFAULT_ROTO_CATEGORIES
+        if by_categories:
+            cat_scores = _category_scores(players, (league or {}).get("roto_categories") or DEFAULT_ROTO_CATEGORIES)
+            output = lambda p: cat_scores.get(p["player_id"], 0)
+        else:
+            output = _player_points
+        season_mvp = max(skaters, key=output, default=None) if skaters else None
+        best_goalie = max(goalies, key=output, default=None) if goalies else None
+        best_defender = max(defensemen, key=output, default=None) if defensemen else None
     else:
         season_mvp = best_goalie = best_defender = None
 
@@ -666,7 +709,8 @@ def _build_season_trophies(snapshot: dict, league: dict = None) -> dict:
             "position": p.get("position"),
             "team": p.get("team"),
             "season_stats": p.get("season_stats") or {},
-            "points": round(_player_points(p), 2),
+            "points": round(output(p), 2),
+            "basis": "categories" if by_categories else "points",
             "owner_team_id": owner.get("team_id"),
             "owner_team_name": owner.get("team_name"),
         }
@@ -693,7 +737,8 @@ def _build_season_trophies(snapshot: dict, league: dict = None) -> dict:
         "conference_winners": [_team_card(t, conference=t.get("conference")) for t in conference_winners] if on("conference_winners") else [],
         "consolation_winner": _team_card(consolation) if consolation and on("consolation_winner") else None,
         "season_mvp": _player_card(season_mvp, "Season MVP") if on("season_mvp") else None,
-        "playoff_mvp": playoff_mvp_card if on("playoff_mvp") else None,
+        "playoff_mvp": playoff_mvp_card if on("playoff_mvp") and not by_categories else None,
+        "scoring_family": family,
         "best_goalie": _player_card(best_goalie, "Best Goalie") if on("best_goalie") else None,
         "best_defenseman": _player_card(best_defender, "Best Defenseman") if on("best_defenseman") else None,
     }
@@ -888,6 +933,8 @@ async def _maybe_auto_snapshot_season(league_id: str):
         team["retention_history"] = [{k: v for k, v in row.items() if k != "_id"}
                                      for row in await obligations(db, league, team, include_history=True)]
 
+    from services.standings_rank import load_head_to_head
+    h2h_table = await load_head_to_head(db, league_id)
     teams_snapshot = []
     champion = None
     for t in teams:
@@ -908,6 +955,7 @@ async def _maybe_auto_snapshot_season(league_id: str):
             "ties": t.get("ties", 0),
             "points_for": float(t.get("points_for", 0.0) or 0.0),
             "points_against": float(t.get("points_against", 0.0) or 0.0),
+            "categories_won": int(sum(v.get("cat_wins", 0) for v in (h2h_table.get(str(t["_id"])) or {}).values())),
             "live_points": float(t.get("live_points", 0.0) or 0.0),
             "division": t.get("division"),
             "conference": t.get("conference"),
