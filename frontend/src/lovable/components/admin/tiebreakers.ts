@@ -43,3 +43,15 @@ export function move<T>(list: T[], index: number, by: -1 | 1): T[] {
 }
 
 export const sameOrder = (a: string[], b: string[]) => a.length === b.length && a.every((v, i) => v === b[i]);
+
+export const STANDINGS_BASES = [
+  { id: "category_record", label: "Category record", hint: "Every category won counts: a week of 7 wins, 2 losses and 1 tie adds 7-2-1 to the team's record." },
+  { id: "matchup_record", label: "Matchup record", hint: "Each matchup is one win, loss or tie, decided by who takes more categories. Categories won break ties." },
+];
+
+/** The league's choice; each-category leagues default to the category record, the rest to matchups. */
+export function standingsBasis(league?: { scoring_format?: string; standings_basis?: string } | null): string {
+  const chosen = league?.standings_basis;
+  if (STANDINGS_BASES.some((b) => b.id === chosen)) return chosen as string;
+  return league?.scoring_format === "h2h-each" ? "category_record" : "matchup_record";
+}

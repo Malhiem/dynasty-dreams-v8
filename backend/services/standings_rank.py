@@ -94,6 +94,23 @@ def uses_category_matchups(league: Optional[dict]) -> bool:
     return (league or {}).get("scoring_format") in ("h2h-categories", "h2h-each")
 
 
+STANDINGS_BASES = ("category_record", "matchup_record")
+
+
+def standings_basis(league: Optional[dict]) -> str:
+    """What teams are ranked on first in a category league: their category record (categories won) or
+    their matchup record (matchups won, categories won breaking ties). The league's choice; otherwise
+    each-category leagues use the category record and head-to-head categories leagues the matchup record.
+    Every other format ranks on matchup wins."""
+    league = league or {}
+    if not is_category_league(league):
+        return "matchup_record"
+    chosen = league.get("standings_basis")
+    if chosen in STANDINGS_BASES:
+        return chosen
+    return "category_record" if league.get("scoring_format") == "h2h-each" else "matchup_record"
+
+
 def scoring_family(league: Optional[dict]) -> str:
     """Which settings and awards a league's scoring format calls for:
     "points" (total points, head-to-head points), "categories" (head-to-head categories / each category)
@@ -147,8 +164,8 @@ def rank_teams(teams: List[dict], h2h: Optional[HeadToHead] = None, league: Opti
     everyone = universe if universe is not None else teams
     division_of = {str(t["_id"]): t.get("division") for t in everyone}
     conference_of = {str(t["_id"]): t.get("conference") for t in everyone}
-    # Each-category leagues are won on the category record, every other league on matchup wins.
-    primary = (lambda t: int(t.get("category_wins") or 0)) if (league or {}).get("scoring_format") == "h2h-each" else _wins
+    # Ranked on the category record or on matchup wins, as the league chose (see standings_basis).
+    primary = (lambda t: int(t.get("category_wins") or 0)) if standings_basis(league) == "category_record" else _wins
     by_wins: Dict[int, List[dict]] = defaultdict(list)
     for t in teams:
         by_wins[primary(t)].append(t)

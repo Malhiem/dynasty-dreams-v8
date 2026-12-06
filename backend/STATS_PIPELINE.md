@@ -174,6 +174,11 @@ scoring formats into three families: **points** (total points, head-to-head poin
 - `h2h-each` is scored like `h2h-categories`: weekly matchups are decided on categories won
   (`services/standings_rank.uses_category_matchups`), and its standings are ranked on the **category record**
   (`category_wins`, then the league's tiebreakers) instead of matchup wins.
+- **Standings basis** (`standings_basis`, League Administration → League Structure): category leagues
+  (head-to-head categories and each category) choose what teams are ranked on first: `category_record` or
+  `matchup_record` (matchups won, categories won breaking ties). Default: `category_record` for each category,
+  `matchup_record` for head-to-head categories. Choosing `category_record` rebuilds the category record so
+  earlier weeks count. Ignored in points and roto leagues. It also decides playoff seeding and the division crown.
 - **Category record** (`services/category_record.py`): each closed matchup stores `home_categories_won`,
   `away_categories_won` and `categories_tied`; the team counters `category_wins` / `category_losses` /
   `category_ties` are rebuilt from the closed regular-season matchup rows after a week closes and after every

@@ -39,3 +39,30 @@ def test_formats():
     assert uses_category_matchups({"scoring_format": "h2h-each"}) and uses_category_matchups({"scoring_format": "h2h-categories"})
     assert not uses_category_matchups({"scoring_format": "h2h-points"})
     assert scoring_family({"scoring_format": "h2h-each"}) == "categories"
+
+
+def test_standings_basis_is_the_leagues_choice_else_the_formats_default():
+    from services.standings_rank import standings_basis
+    assert standings_basis({"scoring_format": "h2h-each"}) == "category_record"
+    assert standings_basis({"scoring_format": "h2h-categories"}) == "matchup_record"
+    assert standings_basis({"scoring_format": "h2h-each", "standings_basis": "matchup_record"}) == "matchup_record"
+    assert standings_basis({"scoring_format": "h2h-categories", "standings_basis": "category_record"}) == "category_record"
+    assert standings_basis({"scoring_format": "h2h-points", "standings_basis": "category_record"}) == "matchup_record"
+
+
+def test_ranking_follows_the_chosen_basis():
+    teams = [{"_id": "a", "wins": 5, "category_wins": 20}, {"_id": "b", "wins": 3, "category_wins": 30}]
+    each = {"scoring_format": "h2h-each"}
+    assert [t["_id"] for t in rank_teams(teams, None, each)] == ["b", "a"]
+    assert [t["_id"] for t in rank_teams(teams, None, {**each, "standings_basis": "matchup_record"})] == ["a", "b"]
+    cats = {"scoring_format": "h2h-categories", "standings_basis": "category_record"}
+    assert [t["_id"] for t in rank_teams(teams, None, cats)] == ["b", "a"]
+
+
+def test_league_update_accepts_only_known_standings_bases():
+    import pytest
+    from pydantic import ValidationError
+    from routes.leagues import LeagueUpdate
+    assert LeagueUpdate(standings_basis="category_record").standings_basis == "category_record"
+    with pytest.raises(ValidationError):
+        LeagueUpdate(standings_basis="whatever")
