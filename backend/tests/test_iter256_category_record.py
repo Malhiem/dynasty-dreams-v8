@@ -1,3 +1,4 @@
+from security_http_fixtures import security_db, security_users  # noqa: F401
 """Category record: rebuilt from closed matchup rows, so re-scores can't leave counters out of step."""
 from services.category_record import tally
 from services.standings_rank import rank_teams, scoring_family, uses_category_matchups
@@ -66,3 +67,36 @@ def test_league_update_accepts_only_known_standings_bases():
     assert LeagueUpdate(standings_basis="category_record").standings_basis == "category_record"
     with pytest.raises(ValidationError):
         LeagueUpdate(standings_basis="whatever")
+
+
+def test_standings_show_the_category_record_and_follow_the_chosen_basis(security_db, security_users):
+    import os
+    import requests
+    from bson import ObjectId
+    owner = security_users()
+    lid, a, b = ObjectId(), ObjectId(), ObjectId()
+    security_db.leagues.insert_one({"_id": lid, "name": "t256", "commissioner_id": owner["id"], "season": "2026-27",
+                                    "scoring_format": "h2h-categories"})
+    # A beat B on matchups (1-0) but B took more categories in total (b: 7 of 10 over two weeks vs a: 3).
+    security_db.teams.insert_many([
+        {"_id": a, "league_id": str(lid), "name": "A", "wins": 1, "losses": 0, "ties": 0, "points_for": 10, "owner_id": owner["id"]},
+        {"_id": b, "league_id": str(lid), "name": "B", "wins": 0, "losses": 1, "ties": 0, "points_for": 20},
+    ])
+    row = lambda hw, aw, week: {"league_id": str(lid), "week": week, "status": "completed", "home_team_id": str(a),
+                                "away_team_id": str(b), "home_categories_won": hw, "away_categories_won": aw,
+                                "category_results": [{"winner": str(a)}] * hw + [{"winner": str(b)}] * aw}
+    security_db.matchups.insert_many([row(3, 2, 1), row(0, 5, 2)])
+    base = f"{os.environ.get('BASE_URL', os.environ.get('REACT_APP_BACKEND_URL', 'http://web')).rstrip('/')}/api/leagues/{lid}"
+    try:
+        r = requests.get(base + "/standings", headers=owner["headers"]).json()
+        assert r["standings_basis"] == "matchup_record" and [t["team_name"] for t in r["standings"]] == ["A", "B"]
+        assert requests.put(base, json={"standings_basis": "category_record"}, headers=owner["headers"]).status_code == 200
+        r = requests.get(base + "/standings", headers=owner["headers"]).json()
+        assert [t["team_name"] for t in r["standings"]] == ["B", "A"]
+        by = {t["team_name"]: t["category_record"] for t in r["standings"]}
+        assert by["A"] == {"wins": 3, "losses": 7, "ties": 0} and by["B"] == {"wins": 7, "losses": 3, "ties": 0}
+    finally:
+        security_db.leagues.delete_one({"_id": lid})
+        security_db.teams.delete_many({"league_id": str(lid)})
+        security_db.matchups.delete_many({"league_id": str(lid)})
+        security_db.audit_log.delete_many({"league_id": str(lid)})

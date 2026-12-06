@@ -648,7 +648,7 @@ async def get_standings(league_id: str, request: Request):
     _recompute_team_salary_used = _deps["_recompute_team_salary_used"]
 
     teams = await db.teams.find({"league_id": league_id}).to_list(100)
-    from services.standings_rank import load_head_to_head
+    from services.standings_rank import is_category_league, load_head_to_head, standings_basis
     h2h = await load_head_to_head(db, league_id)
 
     league = await db.leagues.find_one({"_id": ObjectId(league_id)})
@@ -759,6 +759,9 @@ async def get_standings(league_id: str, request: Request):
             "ties": team.get("ties", 0),
             "points_for": team.get("points_for", 0),
             "points_against": team.get("points_against", 0),
+            # Categories won-lost-tied, for category leagues only.
+            "category_record": ({"wins": int(team.get("category_wins") or 0), "losses": int(team.get("category_losses") or 0),
+                                 "ties": int(team.get("category_ties") or 0)} if is_category_league(league) else None),
             "games_back": gb,
             "games_back_division": gb_division,
             "salary_cap_enabled": cap_enabled,
@@ -770,6 +773,7 @@ async def get_standings(league_id: str, request: Request):
 
     return {
         "standings": standings,
+        "standings_basis": standings_basis(league),
         "has_divisions": has_divisions,
         "has_conferences": has_conferences,
         "divisions": sorted(divisions_map.keys()),

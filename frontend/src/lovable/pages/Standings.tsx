@@ -48,6 +48,7 @@ interface StandingsTeam {
   wins: number;
   losses: number;
   ties: number;
+  catRecord?: { wins: number; losses: number; ties: number } | null;
   points: number;
   pointsFor: number;
   pointsAgainst: number;
@@ -127,6 +128,7 @@ interface ColumnConfig {
   wins: boolean;
   losses: boolean;
   ties: boolean;
+  catRecord?: boolean;
   last5: boolean;
   pf: boolean;
   pa: boolean;
@@ -139,7 +141,7 @@ interface ColumnConfig {
 }
 
 const DEFAULT_COLUMNS: ColumnConfig = {
-  wins: true, losses: true, ties: true, last5: true,
+  wins: true, losses: true, ties: true, catRecord: true, last5: true,
   pf: true, pa: true, diff: true, gb: true, divRecord: true, confRecord: true, streak: true,
   capRemaining: true,
 };
@@ -186,6 +188,7 @@ const CustomizationModal = ({
     { key: "wins", label: "Wins (W)" },
     { key: "losses", label: "Losses (L)" },
     { key: "ties", label: "Ties (T)" },
+    { key: "catRecord", label: "Category Record (category leagues)" },
     { key: "last5", label: "Last 5 Sparkline" },
     { key: "pf", label: "Points For (PF)" },
     { key: "pa", label: "Points Against (PA)" },
@@ -275,6 +278,7 @@ const StandingsTable = ({
   streaks?: Record<string, any>;
 }) => {
   const navigate = useNavigate();
+  const showCatRecord = columns.catRecord !== false && teams.some((t) => t.catRecord);
   return (
   <div className="stat-card p-0 overflow-hidden">
     <div className="overflow-x-auto">
@@ -286,6 +290,7 @@ const StandingsTable = ({
             {columns.wins && <th className="w-10 py-2.5 text-center">W</th>}
             {columns.losses && <th className="w-10 py-2.5 text-center">L</th>}
             {columns.ties && <th className="w-10 py-2.5 text-center">T</th>}
+            {showCatRecord && <th className="w-20 py-2.5 text-center" data-testid="standings-col-category-record">Cat. W-L-T</th>}
             {columns.last5 && <th className="w-14 py-2.5 text-center">Last 5</th>}
             {columns.pf && <th className="w-14 py-2.5 text-right">PF</th>}
             {columns.pa && <th className="w-14 py-2.5 text-right">PA</th>}
@@ -377,6 +382,7 @@ const StandingsTable = ({
                 {columns.wins && <td className="py-2.5 text-center font-medium">{team.wins}</td>}
                 {columns.losses && <td className="py-2.5 text-center text-muted-foreground">{team.losses}</td>}
                 {columns.ties && <td className="py-2.5 text-center text-muted-foreground">{team.ties}</td>}
+                {showCatRecord && <td className="py-2.5 text-center" data-testid="standings-cell-category-record">{team.catRecord ? `${team.catRecord.wins}-${team.catRecord.losses}-${team.catRecord.ties}` : "—"}</td>}
                 {columns.last5 && <td className="py-2.5"><div className="flex justify-center"><Sparkline results={team.last5} /></div></td>}
                 {columns.pf && <td className="py-2.5 text-right font-medium">{team.pointsFor}</td>}
                 {columns.pa && <td className="py-2.5 text-right text-muted-foreground">{team.pointsAgainst}</td>}
@@ -771,6 +777,7 @@ const StandingsPage = () => {
         wins: t.wins || 0,
         losses: t.losses || 0,
         ties: t.ties || 0,
+        catRecord: backend?.category_record ?? null,
         points: Math.round((t.points_for || 0) + (t.live_points || 0)),
         pointsFor: Math.round((t.points_for || 0) + (t.live_points || 0)),
         pointsAgainst: Math.round(t.points_against || 0),

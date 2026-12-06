@@ -1,3 +1,4 @@
+import { categoryRecordLabel, recordLabel } from '../lib/standingsRecord';
 import React, { useState, useEffect } from 'react';
 import { View, Text, FlatList, StyleSheet, SafeAreaView, RefreshControl } from 'react-native';
 import api from '../lib/api';
@@ -63,7 +64,7 @@ export default function StandingsScreen({ route }) {
                   size="sm"
                 />
                 <View style={s.info}><Text style={s.teamName}>{t.team_name}</Text><Text style={s.owner}>{t.owner_name}</Text></View>
-                <Text style={s.record}>{t.wins}W-{t.losses}L</Text>
+                <Text style={s.record}>{recordLabel(t)}{categoryRecordLabel(t) ? `  ·  ${categoryRecordLabel(t)}` : ''}</Text>
                 <Text style={s.pf}>{(t.points_for || 0).toFixed(0)} PF</Text>
               </View>
             );
