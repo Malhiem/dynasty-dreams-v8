@@ -174,8 +174,9 @@ const Sparkline = ({ results }: { results: ("W" | "L" | "T" | null)[] }) => {
 
 // ─── Customization Cog Modal ──────────────────────────────────────────────────
 const CustomizationModal = ({
-  open, onClose, columns, onColumnsChange,
+  open, onClose, columns, onColumnsChange, categoryLeague,
 }: {
+  categoryLeague?: boolean;
   open: boolean;
   onClose: () => void;
   columns: ColumnConfig;
@@ -207,7 +208,7 @@ const CustomizationModal = ({
         </DialogHeader>
         <p className="text-sm text-muted-foreground -mt-2">Toggle which columns appear in the standings table.</p>
         <div className="space-y-3 pt-1">
-          {columnDefs.map(({ key, label }) => (
+          {columnDefs.filter(({ key }) => (categoryLeague ? !["pf", "pa", "diff"].includes(key) : key !== "catRecord")).map(({ key, label }) => (
             <div key={key} className="flex items-center gap-3">
               <Checkbox
                 id={key}
@@ -278,7 +279,10 @@ const StandingsTable = ({
   streaks?: Record<string, any>;
 }) => {
   const navigate = useNavigate();
-  const showCatRecord = columns.catRecord !== false && teams.some((t) => t.catRecord);
+  // Points for/against belong to points leagues; a category league is decided on categories won.
+  const categoryLeague = teams.some((t) => t.catRecord);
+  const showCatRecord = columns.catRecord !== false && categoryLeague;
+  const showPoints = !categoryLeague;
   return (
   <div className="stat-card p-0 overflow-hidden">
     <div className="overflow-x-auto">
@@ -292,9 +296,9 @@ const StandingsTable = ({
             {columns.ties && <th className="w-10 py-2.5 text-center">T</th>}
             {showCatRecord && <th className="w-20 py-2.5 text-center" data-testid="standings-col-category-record">Cat. W-L-T</th>}
             {columns.last5 && <th className="w-14 py-2.5 text-center">Last 5</th>}
-            {columns.pf && <th className="w-14 py-2.5 text-right">PF</th>}
-            {columns.pa && <th className="w-14 py-2.5 text-right">PA</th>}
-            {columns.diff && <th className="w-14 py-2.5 text-right">+/-</th>}
+            {showPoints && columns.pf && <th className="w-14 py-2.5 text-right">PF</th>}
+            {showPoints && columns.pa && <th className="w-14 py-2.5 text-right">PA</th>}
+            {showPoints && columns.diff && <th className="w-14 py-2.5 text-right">+/-</th>}
             {columns.gb && <th className="w-12 py-2.5 text-right" data-testid="standings-col-gb">GB</th>}
             {columns.divRecord && <th className="w-16 py-2.5 text-center">Div</th>}
             {columns.confRecord && <th className="w-16 py-2.5 text-center">Conf</th>}
@@ -384,9 +388,9 @@ const StandingsTable = ({
                 {columns.ties && <td className="py-2.5 text-center text-muted-foreground">{team.ties}</td>}
                 {showCatRecord && <td className="py-2.5 text-center" data-testid="standings-cell-category-record">{team.catRecord ? `${team.catRecord.wins}-${team.catRecord.losses}-${team.catRecord.ties}` : "—"}</td>}
                 {columns.last5 && <td className="py-2.5"><div className="flex justify-center"><Sparkline results={team.last5} /></div></td>}
-                {columns.pf && <td className="py-2.5 text-right font-medium">{team.pointsFor}</td>}
-                {columns.pa && <td className="py-2.5 text-right text-muted-foreground">{team.pointsAgainst}</td>}
-                {columns.diff && (
+                {showPoints && columns.pf && <td className="py-2.5 text-right font-medium">{team.pointsFor}</td>}
+                {showPoints && columns.pa && <td className="py-2.5 text-right text-muted-foreground">{team.pointsAgainst}</td>}
+                {showPoints && columns.diff && (
                   <td className={`py-2.5 text-right font-medium ${diff > 0 ? "text-success" : diff < 0 ? "text-destructive" : "text-muted-foreground"}`}>
                     {diff > 0 ? "+" : ""}{diff}
                   </td>
@@ -1032,6 +1036,7 @@ const StandingsPage = () => {
       </div>
 
       <CustomizationModal
+        categoryLeague={liveTeams.some((t) => t.catRecord)}
         open={cogOpen}
         onClose={() => setCogOpen(false)}
         columns={columns}
