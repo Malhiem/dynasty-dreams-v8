@@ -179,6 +179,10 @@ scoring formats into three families: **points** (total points, head-to-head poin
   `matchup_record` (matchups won, categories won breaking ties). Default: `category_record` for each category,
   `matchup_record` for head-to-head categories. Choosing `category_record` rebuilds the category record so
   earlier weeks count. Ignored in points and roto leagues. It also decides playoff seeding and the division crown.
+- **Standings points** (`standings_points`, default `{"win": 2, "tie": 1, "loss": 0}`, each 0-10, set in the same
+  card): category leagues are ranked on points = wins x win + ties x tie + losses x loss, counted from the record
+  chosen as the standings basis (category record or matchup record), before the league's tiebreakers. This also
+  sets playoff seeding and the division crown. Points leagues are still ranked on wins.
   The standings endpoint returns `category_record` (`wins`/`losses`/`ties`, null outside category leagues) per team and the
   league's `standings_basis`; the web table shows it as a "Cat. W-L-T" column (toggleable) and the mobile row as "Cat W-L-T".
 - **Category record** (`services/category_record.py`): each closed matchup stores `home_categories_won`,

@@ -55,3 +55,12 @@ export function standingsBasis(league?: { scoring_format?: string; standings_bas
   if (STANDINGS_BASES.some((b) => b.id === chosen)) return chosen as string;
   return league?.scoring_format === "h2h-each" ? "category_record" : "matchup_record";
 }
+
+export const DEFAULT_STANDINGS_POINTS = { win: 2, tie: 1, loss: 0 };
+
+/** Standings points per win / tie / loss in a category league: the league's own values, else 2-1-0. */
+export function standingsPointsRule(league?: { standings_points?: Partial<typeof DEFAULT_STANDINGS_POINTS> | null } | null) {
+  const own = league?.standings_points || {};
+  const pick = (k: keyof typeof DEFAULT_STANDINGS_POINTS) => (typeof own[k] === "number" ? (own[k] as number) : DEFAULT_STANDINGS_POINTS[k]);
+  return { win: pick("win"), tie: pick("tie"), loss: pick("loss") };
+}

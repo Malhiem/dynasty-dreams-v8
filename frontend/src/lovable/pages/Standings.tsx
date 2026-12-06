@@ -49,6 +49,7 @@ interface StandingsTeam {
   losses: number;
   ties: number;
   catRecord?: { wins: number; losses: number; ties: number } | null;
+  standingsPts?: number | null;
   points: number;
   pointsFor: number;
   pointsAgainst: number;
@@ -294,7 +295,8 @@ const StandingsTable = ({
             {columns.wins && <th className="w-10 py-2.5 text-center">W</th>}
             {columns.losses && <th className="w-10 py-2.5 text-center">L</th>}
             {columns.ties && <th className="w-10 py-2.5 text-center">T</th>}
-            {showCatRecord && <th className="w-20 py-2.5 text-center" data-testid="standings-col-category-record">Cat. W-L-T</th>}
+            {showCatRecord && <th className="w-24 py-2.5 text-center whitespace-nowrap" data-testid="standings-col-category-record">Cat. W-L-T</th>}
+            {categoryLeague && <th className="w-12 py-2.5 text-center" data-testid="standings-col-points">Pts</th>}
             {columns.last5 && <th className="w-14 py-2.5 text-center">Last 5</th>}
             {showPoints && columns.pf && <th className="w-14 py-2.5 text-right">PF</th>}
             {showPoints && columns.pa && <th className="w-14 py-2.5 text-right">PA</th>}
@@ -386,7 +388,8 @@ const StandingsTable = ({
                 {columns.wins && <td className="py-2.5 text-center font-medium">{team.wins}</td>}
                 {columns.losses && <td className="py-2.5 text-center text-muted-foreground">{team.losses}</td>}
                 {columns.ties && <td className="py-2.5 text-center text-muted-foreground">{team.ties}</td>}
-                {showCatRecord && <td className="py-2.5 text-center" data-testid="standings-cell-category-record">{team.catRecord ? `${team.catRecord.wins}-${team.catRecord.losses}-${team.catRecord.ties}` : "—"}</td>}
+                {showCatRecord && <td className="py-2.5 text-center whitespace-nowrap" data-testid="standings-cell-category-record">{team.catRecord ? `${team.catRecord.wins}-${team.catRecord.losses}-${team.catRecord.ties}` : "—"}</td>}
+                {categoryLeague && <td className="py-2.5 text-center font-semibold" data-testid="standings-cell-points">{team.standingsPts ?? "—"}</td>}
                 {columns.last5 && <td className="py-2.5"><div className="flex justify-center"><Sparkline results={team.last5} /></div></td>}
                 {showPoints && columns.pf && <td className="py-2.5 text-right font-medium">{team.pointsFor}</td>}
                 {showPoints && columns.pa && <td className="py-2.5 text-right text-muted-foreground">{team.pointsAgainst}</td>}
@@ -782,6 +785,7 @@ const StandingsPage = () => {
         losses: t.losses || 0,
         ties: t.ties || 0,
         catRecord: backend?.category_record ?? null,
+        standingsPts: backend?.standings_points ?? null,
         points: Math.round((t.points_for || 0) + (t.live_points || 0)),
         pointsFor: Math.round((t.points_for || 0) + (t.live_points || 0)),
         pointsAgainst: Math.round(t.points_against || 0),

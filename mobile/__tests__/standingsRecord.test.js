@@ -9,3 +9,9 @@ test('a points league row has only the matchup record', () => {
 test('a category league row also shows categories won-lost-tied', () => {
   expect(categoryRecordLabel({ category_record: { wins: 31, losses: 12, ties: 7 } })).toBe('Cat 31-12-7');
 });
+
+test('category league rows show standings points', () => {
+  const { pointsLabel } = require('../src/lib/standingsRecord');
+  expect(pointsLabel({ standings_points: 23 })).toBe('23 pts');
+  expect(pointsLabel({ standings_points: null })).toBeNull();
+});

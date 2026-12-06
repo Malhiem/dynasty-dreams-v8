@@ -100,3 +100,23 @@ def test_standings_show_the_category_record_and_follow_the_chosen_basis(security
         security_db.teams.delete_many({"league_id": str(lid)})
         security_db.matchups.delete_many({"league_id": str(lid)})
         security_db.audit_log.delete_many({"league_id": str(lid)})
+
+
+def test_standings_points_default_to_2_1_0_and_can_be_changed():
+    from services.standings_rank import standings_points, standings_points_rule, valid_standings_points
+    team = {"category_wins": 10, "category_ties": 3, "category_losses": 7, "wins": 4, "ties": 1, "losses": 2}
+    each = {"scoring_format": "h2h-each"}
+    assert standings_points_rule(each) == {"win": 2, "tie": 1, "loss": 0}
+    assert standings_points(team, each) == 23                                   # category record: 10*2 + 3
+    assert standings_points(team, {**each, "standings_basis": "matchup_record"}) == 9
+    assert standings_points(team, {**each, "standings_points": {"win": 3, "tie": 1}}) == 33    # loss stays 0
+    assert valid_standings_points({"win": 3, "tie": 1, "loss": 0}) and valid_standings_points({"win": 2.5})
+    assert not valid_standings_points({"win": -1}) and not valid_standings_points({"draw": 1}) and not valid_standings_points({"win": True})
+
+
+def test_category_leagues_rank_on_standings_points():
+    teams = [{"_id": "a", "category_wins": 10, "category_ties": 0, "category_losses": 10},       # 20
+             {"_id": "b", "category_wins": 9, "category_ties": 4, "category_losses": 7}]         # 22
+    each = {"scoring_format": "h2h-each"}
+    assert [t["_id"] for t in rank_teams(teams, None, each)] == ["b", "a"]                      # ties count
+    assert [t["_id"] for t in rank_teams(teams, None, {**each, "standings_points": {"tie": 0}})] == ["a", "b"]

@@ -1,4 +1,4 @@
-import { CATEGORY_OPTIONS, DEFAULT_CATEGORY_TIEBREAKERS, DEFAULT_TIEBREAKERS, POINTS_OPTIONS, activeTiebreakers, isCategoryLeague, standingsBasis, defaultsFor, move, optionsFor, sameOrder } from "../tiebreakers";
+import { CATEGORY_OPTIONS, DEFAULT_CATEGORY_TIEBREAKERS, DEFAULT_TIEBREAKERS, POINTS_OPTIONS, activeTiebreakers, isCategoryLeague, standingsBasis, standingsPointsRule, defaultsFor, move, optionsFor, sameOrder } from "../tiebreakers";
 
 const points = { scoring_format: "head_to_head" };
 const categories = { scoring_format: "h2h-categories" };
@@ -48,4 +48,9 @@ test("standings basis: the league's choice, else the format's default", () => {
   expect(standingsBasis({ scoring_format: "h2h-categories" })).toBe("matchup_record");
   expect(standingsBasis({ scoring_format: "h2h-each", standings_basis: "matchup_record" })).toBe("matchup_record");
   expect(standingsBasis({ scoring_format: "h2h-categories", standings_basis: "category_record" })).toBe("category_record");
+});
+
+test("standings points default to 2-1-0 and honour the league's own values", () => {
+  expect(standingsPointsRule(undefined)).toEqual({ win: 2, tie: 1, loss: 0 });
+  expect(standingsPointsRule({ standings_points: { win: 3 } })).toEqual({ win: 3, tie: 1, loss: 0 });
 });

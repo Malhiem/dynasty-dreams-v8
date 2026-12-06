@@ -41,14 +41,14 @@ export default function StandingsTiebreakersCard() {
       <CardHeader>
         <CardTitle className="flex items-center gap-2 text-lg"><Scale className="h-5 w-5 text-accent" />Standings tiebreakers</CardTitle>
         <p className="text-sm text-muted-foreground">
-          {standingsBasis(league) === "category_record" && isCategoryLeague(league) ? "Teams are ranked by categories won first." : "Teams are ranked by most wins first."} When teams are level, these rules are applied in the order below.
+          {isCategoryLeague(league) ? "Teams are ranked by standings points first." : "Teams are ranked by most wins first."} When teams are level, these rules are applied in the order below.
           The same order sets playoff seeds and decides who wins each division.
           {isCategoryLeague(league) && " This league decides each matchup by categories won, so ties are broken on categories won."}
         </p>
       </CardHeader>
       <CardContent className="space-y-3">
         <div className="rounded-lg border border-border bg-secondary/30 p-3 text-sm">
-          <span className="text-muted-foreground mr-2">1st</span><span className="font-medium">{standingsBasis(league) === "category_record" && isCategoryLeague(league) ? "Most categories won" : "Most wins"}</span>
+          <span className="text-muted-foreground mr-2">1st</span><span className="font-medium">{isCategoryLeague(league) ? "Most standings points" : "Most wins"}</span>
           <span className="text-xs text-muted-foreground ml-2">(always first)</span>
         </div>
         {order.map((id, i) => (

@@ -193,6 +193,7 @@ class LeagueResponse(BaseModel):
     playoff_seeding_method: Optional[str] = None
     standings_tiebreakers: Optional[List[str]] = None
     standings_basis: Optional[str] = None
+    standings_points: Optional[dict] = None
     trophies_enabled: Optional[dict] = None
     playoff_custom_matchups: Optional[List[dict]] = None
     consolation_teams: Optional[int] = None
@@ -425,6 +426,7 @@ def _league_to_response(league: dict) -> LeagueResponse:
         playoff_seeding_method=league.get("playoff_seeding_method"),
         standings_tiebreakers=league.get("standings_tiebreakers"),
         standings_basis=league.get("standings_basis"),
+        standings_points=league.get("standings_points"),
         trophies_enabled=league.get("trophies_enabled"),
         playoff_custom_matchups=league.get("playoff_custom_matchups"),
         consolation_teams=league.get("consolation_teams"),
@@ -648,7 +650,8 @@ async def get_standings(league_id: str, request: Request):
     _recompute_team_salary_used = _deps["_recompute_team_salary_used"]
 
     teams = await db.teams.find({"league_id": league_id}).to_list(100)
-    from services.standings_rank import is_category_league, load_head_to_head, standings_basis
+    from services.standings_rank import (is_category_league, load_head_to_head, standings_basis, standings_points,
+                                          standings_points_rule)
     h2h = await load_head_to_head(db, league_id)
 
     league = await db.leagues.find_one({"_id": ObjectId(league_id)})
@@ -762,6 +765,7 @@ async def get_standings(league_id: str, request: Request):
             # Categories won-lost-tied, for category leagues only.
             "category_record": ({"wins": int(team.get("category_wins") or 0), "losses": int(team.get("category_losses") or 0),
                                  "ties": int(team.get("category_ties") or 0)} if is_category_league(league) else None),
+            "standings_points": standings_points(team, league) if is_category_league(league) else None,
             "games_back": gb,
             "games_back_division": gb_division,
             "salary_cap_enabled": cap_enabled,
@@ -774,6 +778,7 @@ async def get_standings(league_id: str, request: Request):
     return {
         "standings": standings,
         "standings_basis": standings_basis(league),
+        "standings_points_rule": standings_points_rule(league) if is_category_league(league) else None,
         "has_divisions": has_divisions,
         "has_conferences": has_conferences,
         "divisions": sorted(divisions_map.keys()),
@@ -2042,6 +2047,7 @@ class LeagueUpdate(BaseModel):
     # (see services/standings_rank.TIEBREAKER_OPTIONS).
     standings_tiebreakers: Optional[list[str]] = None
     standings_basis: Optional[str] = None
+    standings_points: Optional[dict] = None
     # Trophy key -> on/off (see services/trophies.TROPHIES); a missing key is on.
     trophies_enabled: Optional[dict] = None
     roto_playoffs_enabled: Optional[bool] = None
@@ -2052,6 +2058,14 @@ class LeagueUpdate(BaseModel):
         from services.trophies import valid_toggles, TROPHIES
         if value is not None and not valid_toggles(value):
             raise ValueError("trophies_enabled must map these trophies to true or false: " + ", ".join(TROPHIES))
+        return value
+
+    @field_validator("standings_points")
+    @classmethod
+    def _known_standings_points(cls, value):
+        from services.standings_rank import valid_standings_points
+        if value is not None and not valid_standings_points(value):
+            raise ValueError("standings_points must give win, tie and loss values between 0 and 10")
         return value
 
     @field_validator("standings_basis")
@@ -2199,7 +2213,7 @@ _LEAGUE_UPDATE_ALLOWED = {
     # Iter 232N.83 — Duplicate-player mode toggle.
     "allow_duplicate_players",
     # Iter 232N.86 — Rotisserie configuration.
-    "roto_categories", "roto_period_length_weeks", "roto_tiebreak", "standings_tiebreakers", "standings_basis", "trophies_enabled",
+    "roto_categories", "roto_period_length_weeks", "roto_tiebreak", "standings_tiebreakers", "standings_basis", "standings_points", "trophies_enabled",
     "roto_playoffs_enabled", "roto_auto_recompute",
     "trade_review_period_hours", "trade_veto_threshold_pct", "trade_deadline_week",
     "trade_deadline_at",
