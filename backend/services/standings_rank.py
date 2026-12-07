@@ -94,21 +94,11 @@ def uses_category_matchups(league: Optional[dict]) -> bool:
     return (league or {}).get("scoring_format") in ("h2h-categories", "h2h-each")
 
 
-STANDINGS_BASES = ("category_record", "matchup_record")
-
-
 def standings_basis(league: Optional[dict]) -> str:
-    """What teams are ranked on first in a category league: their category record (categories won) or
-    their matchup record (matchups won, categories won breaking ties). The league's choice; otherwise
-    each-category leagues use the category record and head-to-head categories leagues the matchup record.
-    Every other format ranks on matchup wins."""
-    league = league or {}
-    if not is_category_league(league):
-        return "matchup_record"
-    chosen = league.get("standings_basis")
-    if chosen in STANDINGS_BASES:
-        return chosen
-    return "category_record" if league.get("scoring_format") == "h2h-each" else "matchup_record"
+    """What a category league's standings are ranked on, set by its scoring format: "Head-to-Head Each Category"
+    counts every category won (`category_record`); "Head-to-Head Most Categories" gives the week to whoever takes
+    more categories and counts that (`matchup_record`). Every other format ranks on matchup wins."""
+    return "category_record" if (league or {}).get("scoring_format") == "h2h-each" else "matchup_record"
 
 
 DEFAULT_STANDINGS_POINTS = {"win": 2, "tie": 1, "loss": 0}
@@ -205,8 +195,7 @@ def rank_teams(teams: List[dict], h2h: Optional[HeadToHead] = None, league: Opti
     everyone = universe if universe is not None else teams
     division_of = {str(t["_id"]): t.get("division") for t in everyone}
     conference_of = {str(t["_id"]): t.get("conference") for t in everyone}
-    # Ranked on the category record or on matchup wins, as the league chose (see standings_basis).
-    # Category leagues are ranked on standings points (2 per win and 1 per tie unless the league says otherwise).
+        # Category leagues are ranked on standings points (2 per win and 1 per tie unless the league says otherwise).
     primary = (lambda t: standings_points(t, league)) if is_category_league(league) else _wins
     by_wins: Dict[int, List[dict]] = defaultdict(list)
     for t in teams:

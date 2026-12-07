@@ -43,11 +43,9 @@ test("each-category leagues get the category tiebreaker options", () => {
   expect(isCategoryLeague({ scoring_format: "h2h-each" })).toBe(true);
 });
 
-test("standings basis: the league's choice, else the format's default", () => {
+test("standings basis comes from the scoring format", () => {
   expect(standingsBasis({ scoring_format: "h2h-each" })).toBe("category_record");
   expect(standingsBasis({ scoring_format: "h2h-categories" })).toBe("matchup_record");
-  expect(standingsBasis({ scoring_format: "h2h-each", standings_basis: "matchup_record" })).toBe("matchup_record");
-  expect(standingsBasis({ scoring_format: "h2h-categories", standings_basis: "category_record" })).toBe("category_record");
 });
 
 test("standings points default to 2-1-0 and honour the league's own values", () => {

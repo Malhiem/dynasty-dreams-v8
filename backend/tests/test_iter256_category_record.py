@@ -42,31 +42,19 @@ def test_formats():
     assert scoring_family({"scoring_format": "h2h-each"}) == "categories"
 
 
-def test_standings_basis_is_the_leagues_choice_else_the_formats_default():
+def test_standings_basis_comes_from_the_scoring_format():
     from services.standings_rank import standings_basis
     assert standings_basis({"scoring_format": "h2h-each"}) == "category_record"
     assert standings_basis({"scoring_format": "h2h-categories"}) == "matchup_record"
-    assert standings_basis({"scoring_format": "h2h-each", "standings_basis": "matchup_record"}) == "matchup_record"
-    assert standings_basis({"scoring_format": "h2h-categories", "standings_basis": "category_record"}) == "category_record"
-    assert standings_basis({"scoring_format": "h2h-points", "standings_basis": "category_record"}) == "matchup_record"
+    assert standings_basis({"scoring_format": "h2h-points"}) == "matchup_record"
+    assert standings_basis({"scoring_format": "h2h-categories", "standings_basis": "category_record"}) == "matchup_record"   # no longer a setting
 
 
-def test_ranking_follows_the_chosen_basis():
-    teams = [{"_id": "a", "wins": 5, "category_wins": 20}, {"_id": "b", "wins": 3, "category_wins": 30}]
-    each = {"scoring_format": "h2h-each"}
-    assert [t["_id"] for t in rank_teams(teams, None, each)] == ["b", "a"]
-    assert [t["_id"] for t in rank_teams(teams, None, {**each, "standings_basis": "matchup_record"})] == ["a", "b"]
-    cats = {"scoring_format": "h2h-categories", "standings_basis": "category_record"}
-    assert [t["_id"] for t in rank_teams(teams, None, cats)] == ["b", "a"]
-
-
-def test_league_update_accepts_only_known_standings_bases():
-    import pytest
-    from pydantic import ValidationError
-    from routes.leagues import LeagueUpdate
-    assert LeagueUpdate(standings_basis="category_record").standings_basis == "category_record"
-    with pytest.raises(ValidationError):
-        LeagueUpdate(standings_basis="whatever")
+def test_ranking_follows_the_scoring_format():
+    teams = [{"_id": "a", "wins": 5, "losses": 1, "category_wins": 20, "category_losses": 30},
+             {"_id": "b", "wins": 3, "losses": 3, "category_wins": 30, "category_losses": 20}]
+    assert [t["_id"] for t in rank_teams(teams, None, {"scoring_format": "h2h-each"})] == ["b", "a"]          # categories won
+    assert [t["_id"] for t in rank_teams(teams, None, {"scoring_format": "h2h-categories"})] == ["a", "b"]    # weekly wins
 
 
 def test_standings_show_the_category_record_and_follow_the_chosen_basis(security_db, security_users):
@@ -90,7 +78,7 @@ def test_standings_show_the_category_record_and_follow_the_chosen_basis(security
     try:
         r = requests.get(base + "/standings", headers=owner["headers"]).json()
         assert r["standings_basis"] == "matchup_record" and [t["team_name"] for t in r["standings"]] == ["A", "B"]
-        assert requests.put(base, json={"standings_basis": "category_record"}, headers=owner["headers"]).status_code == 200
+        assert requests.put(base, json={"scoring_format": "h2h-each"}, headers=owner["headers"]).status_code == 200
         r = requests.get(base + "/standings", headers=owner["headers"]).json()
         assert [t["team_name"] for t in r["standings"]] == ["B", "A"]
         by = {t["team_name"]: t["category_record"] for t in r["standings"]}
@@ -108,7 +96,7 @@ def test_standings_points_default_to_2_1_0_and_can_be_changed():
     each = {"scoring_format": "h2h-each"}
     assert standings_points_rule(each) == {"win": 2, "tie": 1, "loss": 0}
     assert standings_points(team, each) == 23                                   # category record: 10*2 + 3
-    assert standings_points(team, {**each, "standings_basis": "matchup_record"}) == 9
+    assert standings_points(team, {"scoring_format": "h2h-categories"}) == 9
     assert standings_points(team, {**each, "standings_points": {"win": 3, "tie": 1}}) == 33    # loss stays 0
     assert valid_standings_points({"win": 3, "tie": 1, "loss": 0}) and valid_standings_points({"win": 2.5})
     assert not valid_standings_points({"win": -1}) and not valid_standings_points({"draw": 1}) and not valid_standings_points({"win": True})
@@ -131,7 +119,6 @@ def test_games_back_follows_the_record_the_league_ranks_on():
     assert games_back(first, second, each) == 3.0                       # 6 points back, 2 per win
     assert games_back(first, second, {**each, "standings_points": {"win": 3}}) == 3.0     # 74 vs 65: 9 back, 3 per win
     # one win per matchup: games back from the matchup record, as in a points league
-    assert games_back(first, second, {**each, "standings_basis": "matchup_record"}) == 1.0
     assert games_back(first, second, {"scoring_format": "h2h-categories"}) == 1.0
     assert games_back(first, second, {"scoring_format": "h2h-points"}) == 1.0
     assert games_back(None, second) == 0.0

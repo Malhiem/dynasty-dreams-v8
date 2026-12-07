@@ -192,7 +192,6 @@ class LeagueResponse(BaseModel):
     playoff_roto_fresh_totals: Optional[bool] = None
     playoff_seeding_method: Optional[str] = None
     standings_tiebreakers: Optional[List[str]] = None
-    standings_basis: Optional[str] = None
     standings_points: Optional[dict] = None
     trophies_enabled: Optional[dict] = None
     playoff_custom_matchups: Optional[List[dict]] = None
@@ -425,7 +424,6 @@ def _league_to_response(league: dict) -> LeagueResponse:
         playoff_roto_fresh_totals=league.get("playoff_roto_fresh_totals", True),
         playoff_seeding_method=league.get("playoff_seeding_method"),
         standings_tiebreakers=league.get("standings_tiebreakers"),
-        standings_basis=league.get("standings_basis"),
         standings_points=league.get("standings_points"),
         trophies_enabled=league.get("trophies_enabled"),
         playoff_custom_matchups=league.get("playoff_custom_matchups"),
@@ -2040,7 +2038,6 @@ class LeagueUpdate(BaseModel):
     # Order of the tiebreakers after wins for standings, seeding and division crowns
     # (see services/standings_rank.TIEBREAKER_OPTIONS).
     standings_tiebreakers: Optional[list[str]] = None
-    standings_basis: Optional[str] = None
     standings_points: Optional[dict] = None
     # Trophy key -> on/off (see services/trophies.TROPHIES); a missing key is on.
     trophies_enabled: Optional[dict] = None
@@ -2060,14 +2057,6 @@ class LeagueUpdate(BaseModel):
         from services.standings_rank import valid_standings_points
         if value is not None and not valid_standings_points(value):
             raise ValueError("standings_points must give win, tie and loss values between 0 and 10")
-        return value
-
-    @field_validator("standings_basis")
-    @classmethod
-    def _known_standings_basis(cls, value):
-        from services.standings_rank import STANDINGS_BASES
-        if value is not None and value not in STANDINGS_BASES:
-            raise ValueError("standings_basis must be one of " + ", ".join(STANDINGS_BASES))
         return value
 
     @field_validator("standings_tiebreakers")
@@ -2207,7 +2196,7 @@ _LEAGUE_UPDATE_ALLOWED = {
     # Iter 232N.83 — Duplicate-player mode toggle.
     "allow_duplicate_players",
     # Iter 232N.86 — Rotisserie configuration.
-    "roto_categories", "roto_period_length_weeks", "roto_tiebreak", "standings_tiebreakers", "standings_basis", "standings_points", "trophies_enabled",
+    "roto_categories", "roto_period_length_weeks", "roto_tiebreak", "standings_tiebreakers", "standings_points", "trophies_enabled",
     "roto_playoffs_enabled", "roto_auto_recompute",
     "trade_review_period_hours", "trade_veto_threshold_pct", "trade_deadline_week",
     "trade_deadline_at",
@@ -2499,7 +2488,7 @@ async def update_league(league_id: str, payload: LeagueUpdate, request: Request)
 
     if update:
         await db.leagues.update_one({"_id": league["_id"]}, {"$set": update})
-        if update.get("standings_basis") == "category_record":
+        if update.get("scoring_format") in ("h2h-categories", "h2h-each"):
             # Make sure every team's category record is there to rank on, including weeks closed earlier.
             from services.category_record import rebuild_category_record
             await rebuild_category_record(db, str(league["_id"]))

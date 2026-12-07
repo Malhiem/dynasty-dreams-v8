@@ -66,8 +66,8 @@ const SCORING_FORMATS = [
   { value: "rotisserie",     label: "Rotisserie",                  desc: "Team scores based on their rank compared to all other fantasy teams in selected scoring categories" },
   { value: "points",         label: "Points-Based",                desc: "Team scores points based on scoring criteria for selected scoring categories" },
   { value: "h2h-points",     label: "Head-to-Head Points",         desc: "Teams compete against one opponent per matchup and score points based on scoring criteria for selected scoring categories" },
-  { value: "h2h-categories", label: "Head-to-Head Most Categories", desc: "Teams compete against one opponent per matchup based on selected scoring categories and will win/lose/tie based on the outcome of the scoring period against the opponent" },
-  { value: "h2h-each",       label: "Head-to-Head Each Category",   desc: "Teams compete against one opponent per matchup based on selected scoring categories and will win/lose/tie in each category per scoring period" },
+  { value: "h2h-categories", label: "Head-to-Head Most Categories (weekly win or loss)", desc: "Whoever wins more categories wins the week; the other team loses it. Winning 5 of 9 categories is one win, and the standings count wins, losses and ties." },
+  { value: "h2h-each",       label: "Head-to-Head Each Category (categories won)",   desc: "Every category counts toward the record. Winning 5 of 9 categories adds 5-4 to your Cat. W-L-T and your opponent's 4-5; the standings rank on points from that record." },
 ];
 const LOCK_STYLE_OPTIONS = [
   { value: "daily",        label: "Daily Lock",          desc: "Adjust lineups every day." },

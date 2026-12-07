@@ -242,8 +242,8 @@ const CommissionerSettings = ({ leagueContext }) => {
     rotisserie: "Rotisserie",
     points: "Points-Based",
     "h2h-points": "Head-to-Head Points",
-    "h2h-categories": "Head-to-Head Most Categories",
-    "h2h-each": "Head-to-Head Each Category",
+    "h2h-categories": "Head-to-Head Most Categories (weekly win or loss)",
+    "h2h-each": "Head-to-Head Each Category (categories won)",
   };
 
   const handleScoringFormatChange = async (newFormat: string) => {

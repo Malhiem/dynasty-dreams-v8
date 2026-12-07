@@ -6,10 +6,11 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ListOrdered } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { isCategoryLeague, standingsBasis, standingsPointsRule, STANDINGS_BASES } from "./tiebreakers";
+import { isCategoryLeague, standingsBasis, standingsPointsRule } from "./tiebreakers";
 
-/** League Administration: what a category league's standings are ranked on first. Category leagues only. */
-export default function StandingsBasisCard() {
+/** League Administration: how a category league's standings are scored. The scoring format (League Setup) decides
+ *  weekly win or loss vs categories won; this card shows it and sets the standings points. Category leagues only. */
+export default function CategoryStandingsCard() {
   const { league, reloadMyLeagues } = useActiveLeague();
   const [saving, setSaving] = useState(false);
   const saved = standingsPointsRule(league);
@@ -19,21 +20,7 @@ export default function StandingsBasisCard() {
   const valid = (["win", "tie", "loss"] as const).every((k) => shown(k) !== "" && parsed(k) >= 0 && parsed(k) <= 10);
   const changedPts = (["win", "tie", "loss"] as const).some((k) => parsed(k) !== saved[k]);
   if (!isCategoryLeague(league)) return null;
-  const current = standingsBasis(league);
-
-  const choose = async (value: string) => {
-    if (value === current || saving) return;
-    setSaving(true);
-    try {
-      await api.put(`/leagues/${league.id}`, { standings_basis: value });
-      toast.success("Standings basis saved");
-      reloadMyLeagues?.();
-    } catch (e: any) {
-      toast.error(e?.response?.data?.detail?.[0]?.msg || e?.response?.data?.detail || "Could not save the standings basis");
-    } finally {
-      setSaving(false);
-    }
-  };
+  const byCategories = standingsBasis(league) === "category_record";
 
   const savePoints = async () => {
     setSaving(true);
@@ -52,21 +39,20 @@ export default function StandingsBasisCard() {
   return (
     <Card className="bg-card border-border" data-testid="standings-basis-card">
       <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-lg"><ListOrdered className="h-5 w-5 text-accent" />Standings are ranked on</CardTitle>
-        <p className="text-sm text-muted-foreground">Which record the standings points are counted from; the tiebreakers below then separate teams that are level.</p>
+        <CardTitle className="flex items-center gap-2 text-lg"><ListOrdered className="h-5 w-5 text-accent" />Category league standings</CardTitle>
+        <p className="text-sm text-muted-foreground" data-testid="standings-format-summary">
+          {byCategories
+            ? "Categories won: every category counts toward a team's record (winning 5 of 9 adds 5-4 to its Cat. W-L-T)."
+            : "Weekly win or loss: whoever wins more categories wins the week (winning 5 of 9 is one win)."}
+          {" "}Change this with the scoring format in League Setup.
+        </p>
       </CardHeader>
-      <CardContent className="space-y-2" role="radiogroup" aria-label="Standings basis">
-        {STANDINGS_BASES.map((o) => (
-          <button key={o.id} type="button" role="radio" aria-checked={current === o.id} disabled={saving}
-                  data-testid={`standings-basis-${o.id}`} onClick={() => choose(o.id)}
-                  className={`w-full text-left rounded-lg border p-3 ${current === o.id ? "border-accent bg-accent/10" : "border-border"}`}>
-            <p className="text-sm font-medium">{o.label}</p>
-            <p className="text-xs text-muted-foreground">{o.hint}</p>
-          </button>
-        ))}
-        <div className="pt-2" data-testid="standings-points">
+      <CardContent className="space-y-2">
+        <div data-testid="standings-points">
           <p className="text-sm font-medium">Standings points</p>
-          <p className="text-xs text-muted-foreground mb-2">Teams are ranked on these points, from the record chosen above. Default: 2 for a win, 1 for a tie, 0 for a loss.</p>
+          <p className="text-xs text-muted-foreground mb-2">
+            Teams are ranked on these points, counted from {byCategories ? "categories won, lost and tied" : "weekly wins, losses and ties"}. Default: 2 for a win, 1 for a tie, 0 for a loss.
+          </p>
           <div className="flex flex-wrap items-end gap-3">
             {([["win", "Win"], ["tie", "Tie"], ["loss", "Loss"]] as const).map(([k, label]) => (
               <label key={k} className="text-xs text-muted-foreground">{label}

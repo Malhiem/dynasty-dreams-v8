@@ -1,4 +1,4 @@
-import StandingsBasisCard from "./StandingsBasisCard";
+import CategoryStandingsCard from "./CategoryStandingsCard";
 import StandingsTiebreakersCard from "./StandingsTiebreakersCard";
 import TrophyTogglesCard from "./TrophyTogglesCard";
 import { SeasonAwardsTab } from "./SeasonAwardsTab";
@@ -7,7 +7,7 @@ import { SeasonAwardsTab } from "./SeasonAwardsTab";
 export default function LeagueStructureAwardsSections() {
   return (
     <>
-      <StandingsBasisCard />
+      <CategoryStandingsCard />
       <StandingsTiebreakersCard />
       <TrophyTogglesCard />
       <SeasonAwardsTab />
