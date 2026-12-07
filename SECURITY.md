@@ -224,3 +224,11 @@ settings must match the running API; fixtures verify this by registering a
 fresh user and finding it in that database. Provide the isolated stack's
 `ADMIN_EMAIL`, `ADMIN_PASSWORD`, and `JWT_SECRET` for sandbox and token-mode
 checks. Fixtures create and clean up their own accounts and leagues.
+
+## Read access to league data
+
+Every endpoint that returns a league's data (waivers, trade threads and votes, the trade block, player
+ownership and lineup history) requires a signed-in member of that league
+(`routes/league_guards.require_league_member`); lists with no league filter are limited to the caller's own
+leagues (`member_league_ids`). `backend/tests/test_iter258_read_authorization.py` checks anonymous, outsider and
+member access. The admin account is only created when `ADMIN_PASSWORD` is set; there is no default password.

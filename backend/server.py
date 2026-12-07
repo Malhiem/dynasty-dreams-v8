@@ -76,6 +76,13 @@ JWT_ALGORITHM = "HS256"
 COOKIE_SECURE = os.environ.get("COOKIE_SECURE", "true").lower() in ("true", "1", "yes")
 COOKIE_SAMESITE = os.environ.get("COOKIE_SAMESITE", "lax")
 
+def admin_seed_password(environ) -> "str | None":
+    """The password to seed the admin account with, or None. There is no built-in default: a deployment that
+    forgets to set ADMIN_PASSWORD must not end up with a known admin password."""
+    value = (environ.get("ADMIN_PASSWORD") or "").strip()
+    return None if value in ("", "admin123") else value
+
+
 def get_jwt_secret() -> str:
     return os.environ["JWT_SECRET"]
 
@@ -1153,9 +1160,11 @@ async def startup():
 
     # Seed admin
     admin_email = os.environ.get("ADMIN_EMAIL", "admin@dynastydreams.com")
-    admin_password = os.environ.get("ADMIN_PASSWORD", "admin123")
-    existing = await db.users.find_one({"email": admin_email})
-    if existing is None:
+    admin_password = admin_seed_password(os.environ)
+    existing = await db.users.find_one({"email": admin_email}) if admin_password else None
+    if not admin_password:
+        logger.warning("ADMIN_PASSWORD is not set (or is the old default): no admin account is created or changed")
+    elif existing is None:
         hashed = hash_password(admin_password)
         await db.users.insert_one({
             "email": admin_email,

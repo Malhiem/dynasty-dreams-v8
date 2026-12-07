@@ -20,7 +20,8 @@ from tests.router_test_utils import (  # noqa: E402
 @pytest.mark.asyncio
 async def test_get_trade_block_empty_returns_empty_list():
     async with isolated_router_app(trade_block_routes) as ctx:
-        r = await ctx.client.get("/api/trade-block?league_id=anything")
+        league_id = await seed_league(ctx.db)
+        r = await ctx.client.get(f"/api/trade-block?league_id={league_id}")
         assert r.status_code == 200
         assert r.json() == []
 

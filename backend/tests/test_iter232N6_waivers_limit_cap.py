@@ -33,13 +33,18 @@ async def db():
     client.close()
 
 
+async def _site_admin(request):
+    return {"_id": "site-admin", "role": "admin"}
+
+
 @pytest.mark.asyncio
 async def test_waivers_available_limit_clamped_to_200(db):
     from routes import waivers as waivers_route
     from routes.waivers import get_waiver_players
-    waivers_route.setup({"db": db})
+    waivers_route.setup({"db": db, "get_current_user": _site_admin})
 
     league_id = str(ObjectId())
+    await db.leagues.insert_one({"_id": ObjectId(league_id)})
     sfx = uuid.uuid4().hex[:8]
 
     # limit=5000 should NOT 500. Clamp to 200 max.
@@ -53,9 +58,10 @@ async def test_waivers_available_limit_clamped_to_200(db):
 async def test_waivers_available_limit_negative_normalized_to_one(db):
     from routes import waivers as waivers_route
     from routes.waivers import get_waiver_players
-    waivers_route.setup({"db": db})
+    waivers_route.setup({"db": db, "get_current_user": _site_admin})
 
     league_id = str(ObjectId())
+    await db.leagues.insert_one({"_id": ObjectId(league_id)})
     res = await get_waiver_players(league_id=league_id, limit=-42)
     assert isinstance(res, dict)
 
@@ -64,8 +70,9 @@ async def test_waivers_available_limit_negative_normalized_to_one(db):
 async def test_waivers_available_limit_in_range_passes_through(db):
     from routes import waivers as waivers_route
     from routes.waivers import get_waiver_players
-    waivers_route.setup({"db": db})
+    waivers_route.setup({"db": db, "get_current_user": _site_admin})
 
     league_id = str(ObjectId())
+    await db.leagues.insert_one({"_id": ObjectId(league_id)})
     res = await get_waiver_players(league_id=league_id, limit=75)
     assert isinstance(res, dict)

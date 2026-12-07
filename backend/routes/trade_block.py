@@ -21,6 +21,7 @@ from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
+from routes.league_guards import member_league_ids, require_league_member
 from trade_waiver_engine import TradeBlockItemCreate
 
 router = APIRouter()
@@ -204,11 +205,16 @@ async def get_trade_block(
     league_id: Optional[str] = None,
     team_id: Optional[str] = None,
     owner_id: Optional[str] = None,
+    request: Request = None,
 ):
     db = _deps["db"]
+    caller = await _deps["get_current_user"](request)
     query: dict = {}
     if league_id:
+        await require_league_member(db, caller, league_id)
         query["league_id"] = league_id
+    else:      # the caller's leagues, plus anything they posted themselves
+        query["$or"] = [{"league_id": {"$in": await member_league_ids(db, caller)}}, {"owner_id": caller["_id"]}]
     if team_id:
         query["team_id"] = team_id
     if owner_id:

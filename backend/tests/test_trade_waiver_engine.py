@@ -253,9 +253,9 @@ class TestTradeBlockAdd:
 class TestTradeBlockList:
     """Tests for GET /api/trade-block - List trade block items"""
 
-    def test_get_trade_block(self, api_client):
+    def test_get_trade_block(self, authenticated_client):
         """Test GET /api/trade-block returns list of items"""
-        response = api_client.get(f"{BASE_URL}/api/trade-block")
+        response = authenticated_client.get(f"{BASE_URL}/api/trade-block")
         assert response.status_code == 200
         data = response.json()
 
@@ -612,9 +612,9 @@ class TestTradeActions:
 class TestWaiverAvailablePlayers:
     """Tests for GET /api/waivers/available - Get available players"""
 
-    def test_get_waiver_players(self, api_client):
+    def test_get_waiver_players(self, authenticated_client):
         """Test GET /api/waivers/available returns players"""
-        response = api_client.get(f"{BASE_URL}/api/waivers/available")
+        response = authenticated_client.get(f"{BASE_URL}/api/waivers/available")
         assert response.status_code == 200
         data = response.json()
 
@@ -638,9 +638,9 @@ class TestWaiverAvailablePlayers:
         pytest.waiver_player_name = player["name"]
         print(f"PASS: GET /api/waivers/available returned {len(data['players'])} players")
 
-    def test_get_waiver_players_with_search(self, api_client):
+    def test_get_waiver_players_with_search(self, authenticated_client):
         """Test GET /api/waivers/available?search=McDavid"""
-        response = api_client.get(f"{BASE_URL}/api/waivers/available?search=McDavid")
+        response = authenticated_client.get(f"{BASE_URL}/api/waivers/available?search=McDavid")
         assert response.status_code == 200
         data = response.json()
 
@@ -649,9 +649,9 @@ class TestWaiverAvailablePlayers:
         assert mcdavid is not None
         print("PASS: Search for McDavid in waivers works")
 
-    def test_get_waiver_players_with_position_filter(self, api_client):
+    def test_get_waiver_players_with_position_filter(self, authenticated_client):
         """Test GET /api/waivers/available?position=G returns goalies"""
-        response = api_client.get(f"{BASE_URL}/api/waivers/available?position=G")
+        response = authenticated_client.get(f"{BASE_URL}/api/waivers/available?position=G")
         assert response.status_code == 200
         data = response.json()
 
@@ -739,19 +739,19 @@ class TestWaiverClaim:
 class TestWaiverClaimsList:
     """Tests for GET /api/waivers/claims - List waiver claims"""
 
-    def test_get_all_claims(self, api_client):
+    def test_get_all_claims(self, authenticated_client):
         """Test GET /api/waivers/claims returns list of claims"""
-        response = api_client.get(f"{BASE_URL}/api/waivers/claims")
+        response = authenticated_client.get(f"{BASE_URL}/api/waivers/claims")
         assert response.status_code == 200
         data = response.json()
 
         assert isinstance(data, list)
         print(f"PASS: GET /api/waivers/claims returned {len(data)} claims")
 
-    def test_get_claims_by_league(self, api_client, test_league_and_teams):
+    def test_get_claims_by_league(self, authenticated_client, test_league_and_teams):
         """Test GET /api/waivers/claims?league_id={id} filters by league"""
         league_id = test_league_and_teams["league"]["id"]
-        response = api_client.get(f"{BASE_URL}/api/waivers/claims?league_id={league_id}")
+        response = authenticated_client.get(f"{BASE_URL}/api/waivers/claims?league_id={league_id}")
         assert response.status_code == 200
         data = response.json()
 
@@ -769,9 +769,9 @@ class TestWaiverClaimsList:
         assert len(data) >= 1  # Should have at least the claim we placed
         print(f"PASS: GET my_claims returned {len(data)} claims")
 
-    def test_get_claims_by_status(self, api_client):
+    def test_get_claims_by_status(self, authenticated_client):
         """Test GET /api/waivers/claims?status=pending filters by status"""
-        response = api_client.get(f"{BASE_URL}/api/waivers/claims?status=pending")
+        response = authenticated_client.get(f"{BASE_URL}/api/waivers/claims?status=pending")
         assert response.status_code == 200
         data = response.json()
 
@@ -840,10 +840,10 @@ class TestWaiverBudget:
 class TestWaiverOrder:
     """Tests for GET /api/waivers/order - Get waiver priority order"""
 
-    def test_get_waiver_order(self, api_client, test_league_and_teams):
+    def test_get_waiver_order(self, authenticated_client, test_league_and_teams):
         """Test GET /api/waivers/order returns priority order"""
         league_id = test_league_and_teams["league"]["id"]
-        response = api_client.get(f"{BASE_URL}/api/waivers/order?league_id={league_id}")
+        response = authenticated_client.get(f"{BASE_URL}/api/waivers/order?league_id={league_id}")
         assert response.status_code == 200
         data = response.json()
 
@@ -865,9 +865,9 @@ class TestWaiverOrder:
 class TestWaiverHistory:
     """Tests for GET /api/waivers/history - Get processed claims history"""
 
-    def test_get_waiver_history(self, api_client):
+    def test_get_waiver_history(self, authenticated_client):
         """Test GET /api/waivers/history returns processed claims"""
-        response = api_client.get(f"{BASE_URL}/api/waivers/history")
+        response = authenticated_client.get(f"{BASE_URL}/api/waivers/history")
         assert response.status_code == 200
         data = response.json()
 
@@ -878,10 +878,10 @@ class TestWaiverHistory:
 
         print(f"PASS: Waiver history returned {len(data)} processed claims")
 
-    def test_get_waiver_history_by_league(self, api_client, test_league_and_teams):
+    def test_get_waiver_history_by_league(self, authenticated_client, test_league_and_teams):
         """Test GET /api/waivers/history?league_id={id} filters by league"""
         league_id = test_league_and_teams["league"]["id"]
-        response = api_client.get(f"{BASE_URL}/api/waivers/history?league_id={league_id}")
+        response = authenticated_client.get(f"{BASE_URL}/api/waivers/history?league_id={league_id}")
         assert response.status_code == 200
         data = response.json()
 

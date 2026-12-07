@@ -112,7 +112,7 @@ async def test_thread_returns_full_chain_in_depth_order(db):
 
     # Fetching /thread from ANY step should return the same 3-entry chain.
     for entry_id in (root_id, counter1_id, counter2_id):
-        result = await trades_router.get_trade_thread(entry_id)
+        result = await trades_router.get_trade_thread(entry_id, None)
         assert result["root_id"] == root_id
         assert result["count"] == 3
         depths = [s["counter_depth"] for s in result["thread"]]
@@ -142,10 +142,15 @@ async def test_thread_returns_full_chain_in_depth_order(db):
     })
 
 
+async def _site_admin(request):
+    return {"_id": "site-admin", "role": "admin"}
+
+
 @pytest.mark.asyncio
 async def test_thread_for_uncontested_trade_returns_single_entry(db):
     from routes import trades as trades_router
     trades_router._deps["db"] = db
+    trades_router._deps["get_current_user"] = _site_admin
 
     league_id = str(ObjectId())
     proposer_tid = ObjectId()
@@ -164,7 +169,7 @@ async def test_thread_for_uncontested_trade_returns_single_entry(db):
         "status": "proposed",
     })
 
-    result = await trades_router.get_trade_thread(str(trade_id))
+    result = await trades_router.get_trade_thread(str(trade_id), None)
     assert result["count"] == 1
     assert result["root_id"] == str(trade_id)
     assert result["thread"][0]["counter_depth"] == 0

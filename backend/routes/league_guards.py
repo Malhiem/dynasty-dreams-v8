@@ -13,7 +13,7 @@ Both raise HTTPException on failure.
 from bson import ObjectId
 from fastapi import HTTPException
 
-__all__ = ["is_league_manager", "require_league_member", "verify_team_in_league"]
+__all__ = ["is_league_manager", "member_league_ids", "require_league_member", "verify_team_in_league"]
 
 
 def is_league_manager(user: dict, league: dict) -> bool:
@@ -93,3 +93,16 @@ async def verify_team_in_league(db, team_id: str, league_id: str) -> dict:
         )
 
     return team
+
+
+async def member_league_ids(db, user: dict) -> list:
+    """Ids of every league the user commands or owns a team in (a platform admin sees all)."""
+    if is_league_manager(user, {}):
+        return [str(x["_id"]) async for x in db.leagues.find({}, {"_id": 1})]
+    uid = user["_id"]
+    uid_str = str(uid)
+    ids = {t["league_id"] async for t in db.teams.find(
+        {"$or": [{"owner_id": uid}, {"owner_id": uid_str}, {"co_owner_ids": uid}, {"co_owner_ids": uid_str}]}, {"league_id": 1})}
+    ids |= {str(x["_id"]) async for x in db.leagues.find(
+        {"$or": [{"commissioner_id": uid}, {"commissioner_id": uid_str}, {"co_commissioners": uid}, {"co_commissioners": uid_str}]}, {"_id": 1})}
+    return sorted(i for i in ids if i)

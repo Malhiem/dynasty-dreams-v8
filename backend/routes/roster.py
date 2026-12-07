@@ -26,6 +26,7 @@ import logging
 
 from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Request
+from routes.league_guards import require_league_member
 from pydantic import BaseModel
 
 router = APIRouter()
@@ -754,7 +755,8 @@ async def get_player_ownership_history_endpoint(player_id: str, request: Request
     """
     db = _deps["db"]
     get_current_user = _deps["get_current_user"]
-    await get_current_user(request)  # require authentication
+    user = await get_current_user(request)
+    await require_league_member(db, user, league_id)       # the timeline is the league's own record
 
     from utils.scoring_roster import get_player_ownership_history
     history = await get_player_ownership_history(db, player_id, league_id)
@@ -784,7 +786,8 @@ async def get_player_lineup_history_endpoint(player_id: str, request: Request, l
     """
     db = _deps["db"]
     get_current_user = _deps["get_current_user"]
-    await get_current_user(request)
+    user = await get_current_user(request)
+    await require_league_member(db, user, league_id)       # lineup moves are the league's own record
 
     from utils.scoring_roster import get_player_lineup_history
     history = await get_player_lineup_history(db, player_id, team_id, league_id)

@@ -10,6 +10,7 @@ from typing import Optional
 from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Request
 
+from routes.league_guards import member_league_ids, require_league_member
 from trade_waiver_engine import WaiverClaimCreate
 
 from utils.roster_rules import compute_minor_eligible
@@ -98,6 +99,7 @@ async def get_waiver_players(
     page: int = 1,
     limit: int = 50,
     timeframe: str = "season",
+    request: Request = None,
 ):
     """Get players available on waivers (not on any team roster).
 
@@ -116,6 +118,9 @@ async def get_waiver_players(
     """
     limit = max(1, min(int(limit or 50), 200))
     db = _db()
+    user = await _get_user(request)
+    if league_id:
+        await require_league_member(db, user, league_id)
     # Iter 181 — load the league so minor-eligibility is computed against
     # the same thresholds the commissioner configured (minors_max_age,
     # minors_max_career_games). Falls back to defaults when no league_id
@@ -266,7 +271,7 @@ async def suggest_free_agent(
     by FPTS (computed against the league's scoring config) descending.
     """
     db = _db()
-    await _get_user(request)
+    await require_league_member(db, await _get_user(request), league_id)
     # Build set of player_ids already rostered in this league
     teams = await db.teams.find({"league_id": league_id}, {"roster": 1}).to_list(50)
     rostered_ids = set()
@@ -633,9 +638,13 @@ async def get_waiver_claims(
     request: Request = None,
 ):
     db = _db()
+    caller = await _get_user(request)
     query: dict = {}
     if league_id:
+        await require_league_member(db, caller, league_id)
         query["league_id"] = league_id
+    else:
+        query["league_id"] = {"$in": await member_league_ids(db, caller)}
     if status:
         query["status"] = status
     viewer = None
@@ -747,9 +756,10 @@ async def get_waiver_budget(league_id: str, request: Request = None):
 
 
 @router.get("/waivers/order")
-async def get_waiver_order(league_id: str):
+async def get_waiver_order(league_id: str, request: Request):
     """Get waiver priority order (inverse of standings)."""
     db = _db()
+    await require_league_member(db, await _get_user(request), league_id)
     teams = await db.teams.find({"league_id": league_id}).to_list(100)
     teams.sort(key=lambda t: (t.get("wins", 0), t.get("points_for", 0)))
 
@@ -767,11 +777,15 @@ async def get_waiver_order(league_id: str):
 
 
 @router.get("/waivers/history")
-async def get_waiver_history(league_id: Optional[str] = None, limit: int = 50):
+async def get_waiver_history(request: Request, league_id: Optional[str] = None, limit: int = 50):
     db = _db()
+    caller = await _get_user(request)
     query: dict = {"status": {"$in": ["won", "lost", "processed"]}}
     if league_id:
+        await require_league_member(db, caller, league_id)
         query["league_id"] = league_id
+    else:
+        query["league_id"] = {"$in": await member_league_ids(db, caller)}
     claims = await db.waiver_claims.find(query).sort("created_at", -1).to_list(limit)
     for c in claims:
         c["_id"] = str(c["_id"])
@@ -818,7 +832,7 @@ async def process_waivers(league_id: str, request: Request, force: bool = False)
 
 
 @router.get("/waivers/next-run")
-async def get_waiver_next_run(league_id: str):
+async def get_waiver_next_run(league_id: str, request: Request):
     """Returns the next scheduled waiver processing datetime for a league.
 
     Shape:
@@ -826,6 +840,7 @@ async def get_waiver_next_run(league_id: str):
         enabled: bool, pending_count: int }
     """
     db = _db()
+    await require_league_member(db, await _get_user(request), league_id)
     league = await db.leagues.find_one({"_id": ObjectId(league_id)})
     if not league:
         raise HTTPException(status_code=404, detail="League not found")

@@ -13,6 +13,7 @@ from typing import Optional
 from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException, Request
 from routes.draft_access import league_member
+from routes.league_guards import require_league_member
 from pydantic import BaseModel
 
 from trade_waiver_engine import (
@@ -1928,14 +1929,16 @@ async def get_trade(trade_id: str, request: Request):
 # with just the fields the timeline UI needs — no full asset hydration,
 # so this is cheap even for long negotiation threads.
 @router.get("/trades/{trade_id}/thread")
-async def get_trade_thread(trade_id: str):
+async def get_trade_thread(trade_id: str, request: Request):
     db = _db()
+    user = await _get_user(request)
     try:
         trade = await db.trades.find_one({"_id": ObjectId(trade_id)})
     except Exception:
         trade = None
     if not trade:
         raise HTTPException(status_code=404, detail="Trade not found")
+    await require_league_member(db, user, trade["league_id"])
 
     # Root = self when this trade started the thread, else the stored
     # `counter_thread_root` (a Counter #1 stamps root = original trade id).
@@ -2534,11 +2537,16 @@ async def execute_trade_endpoint(trade_id: str, request: Request):
 
 
 @router.post("/trades/{trade_id}/evaluate-conditions")
-async def evaluate_trade_conditions_endpoint(trade_id: str):
+async def evaluate_trade_conditions_endpoint(trade_id: str, request: Request):
     db = _db()
-    trade = await db.trades.find_one({"_id": ObjectId(trade_id)})
+    user = await _get_user(request)
+    try:
+        trade = await db.trades.find_one({"_id": ObjectId(trade_id)})
+    except Exception:
+        trade = None
     if not trade:
         raise HTTPException(status_code=404, detail="Trade not found")
+    await require_league_member(db, user, trade["league_id"])
     return await _evaluate_conditions(trade)
 
 
@@ -2684,6 +2692,7 @@ async def get_trade_votes(trade_id: str, request: Request):
     trade = await db.trades.find_one({"_id": ObjectId(trade_id)})
     if not trade:
         raise HTTPException(status_code=404, detail="Trade not found")
+    await require_league_member(db, user, trade["league_id"])
     choices = (trade.get("votes") or {}).get("choices") or {}
     counts = _recount_votes(choices)
     league = await db.leagues.find_one({"_id": ObjectId(trade["league_id"])})
