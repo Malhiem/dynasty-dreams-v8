@@ -399,3 +399,26 @@ def test_each_category_leagues_are_scored_on_categories_too(cat_world):
     w.db.leagues.update_one({"_id": w.lid}, {"$set": {"scoring_format": "h2h-each"}})
     assert rescore(w)["changed"]
     assert w.db.matchups.find_one({"_id": w.mid})["home_categories_won"] == 1
+
+
+def test_a_tied_category_playoff_matchup_is_settled_by_the_leagues_tiebreakers(cat_world):
+    w = cat_world
+    # Regular season: week 1, Away scored more in a game both teams drew level on categories.
+    other = w.db.matchups.insert_one({"league_id": str(w.lid), "week": 1, "status": "completed", "is_playoff": False,
+                                      "home_team_id": str(w.home), "away_team_id": str(w.away),
+                                      "home_score": 200.0, "away_score": 100.0, "winner": None,
+                                      "home_categories_won": 2, "away_categories_won": 2, "categories_tied": 1,
+                                      "category_results": [{"winner": str(w.home)}] * 2 + [{"winner": str(w.away)}] * 2 + [{"winner": None}]}).inserted_id
+    w.league["standings_tiebreakers"] = ["points_for"]
+    w.db.matchups.update_one({"_id": w.mid}, {"$set": {"is_playoff": True, "bracket_round": 1, "week": 9}})
+    rescore(w)                                              # one category each and one tied: level
+    m = w.db.matchups.find_one({"_id": w.mid})
+    assert m["winner"] == str(w.home) and m["decided_by_tiebreaker"] is True        # Home scored more in the regular season
+    w.db.matchups.update_one({"_id": other}, {"$set": {"home_score": 100.0, "away_score": 300.0}})
+    rescore(w)                                              # the regular season now favours Away
+    m = w.db.matchups.find_one({"_id": w.mid})
+    assert m["winner"] == str(w.away) and m["decided_by_tiebreaker"] is True
+    w.stats[str(w.away)]["hits"] = 40                       # a correction gives Home the categories outright
+    rescore(w)
+    m = w.db.matchups.find_one({"_id": w.mid})
+    assert m["winner"] == str(w.home) and m["decided_by_tiebreaker"] is False

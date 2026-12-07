@@ -187,7 +187,7 @@ def _wins_in_group(h2h: Optional[HeadToHead], team: dict, group_of: Dict[str, ob
 
 
 def rank_teams(teams: List[dict], h2h: Optional[HeadToHead] = None, league: Optional[dict] = None,
-               universe: Optional[List[dict]] = None) -> List[dict]:
+               universe: Optional[List[dict]] = None, id_decides: bool = True) -> List[dict]:
     """Teams best first: most wins, then the league's tiebreakers in its chosen order.
     `universe` is every team in the league, used to find divisions and conferences when
     `teams` is only one of them."""
@@ -223,5 +223,15 @@ def rank_teams(teams: List[dict], h2h: Optional[HeadToHead] = None, league: Opti
     ranked: List[dict] = []
     for wins in sorted(by_wins, reverse=True):
         tied = by_wins[wins]
-        ranked.extend(sorted(tied, key=lambda t: tuple(-value(n, t, tied) for n in order) + (str(t.get("_id") or ""),)))
+        ranked.extend(sorted(tied, key=lambda t: tuple(-value(n, t, tied) for n in order) + ((str(t.get("_id") or ""),) if id_decides else ())))
     return ranked
+
+
+def break_tie(home: dict, away: dict, h2h: Optional[HeadToHead] = None, league: Optional[dict] = None,
+              universe: Optional[List[dict]] = None) -> Optional[str]:
+    """Which of two teams a tied playoff matchup goes to: the one ranked higher by the standings, which is standings
+    points and then the league's own tiebreakers in the order its manager set. None when those rules cannot
+    separate them (the commissioner then marks the winner)."""
+    first = rank_teams([home, away], h2h, league, universe, id_decides=False)[0]
+    again = rank_teams([away, home], h2h, league, universe, id_decides=False)[0]
+    return str(first["_id"]) if first is again else None

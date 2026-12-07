@@ -1521,6 +1521,7 @@ async def get_playoff_bracket(league_id: str, request: Request):
                     "away_score": away_score,
                     "home_categories_won": m.get("home_categories_won"),
                     "away_categories_won": m.get("away_categories_won"),
+                    "decided_by_tiebreaker": bool(m.get("decided_by_tiebreaker")),
                     "week": m.get("week"),
                     "home_team_id": str(m.get("home_team_id")) if m.get("home_team_id") else None,
                     "away_team_id": str(m.get("away_team_id")) if m.get("away_team_id") else None,
@@ -1694,6 +1695,7 @@ async def get_playoff_bracket(league_id: str, request: Request):
                 mu["away_score"] = a.get("away_score")
                 mu["home_categories_won"] = a.get("home_categories_won")
                 mu["away_categories_won"] = a.get("away_categories_won")
+                mu["decided_by_tiebreaker"] = bool(a.get("decided_by_tiebreaker"))
                 mu["week"] = a.get("week")
                 # Winner (if finalized)
                 if a.get("status") in ("completed", "final"):

@@ -40,6 +40,7 @@ interface Matchup {
   away_score?: number;
   home_categories_won?: number | null;
   away_categories_won?: number | null;
+  decided_by_tiebreaker?: boolean;
   week?: number;
   home_team_id?: string | null;
   away_team_id?: string | null;

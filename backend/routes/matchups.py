@@ -1052,6 +1052,12 @@ async def simulate_week(input: SimulateWeekRequest, request: Request):
             from services.h2h_scoring import category_result
             category_fields = await category_result(db, league, m["home_team_id"], m["away_team_id"], input.week)
             winner = category_fields["winner"]
+            category_fields["decided_by_tiebreaker"] = False
+            if not winner and m.get("is_playoff"):
+                # A playoff tie goes to the team the league's tiebreakers rank higher; otherwise the commissioner marks it.
+                from services.category_tiebreak import playoff_tie_winner
+                winner = await playoff_tie_winner(db, league, m["home_team_id"], m["away_team_id"])
+                category_fields["decided_by_tiebreaker"] = bool(winner)
 
         await db.matchups.update_one(
             {"_id": m["_id"]},

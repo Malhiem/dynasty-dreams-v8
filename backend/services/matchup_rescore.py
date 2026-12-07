@@ -154,6 +154,11 @@ async def rescore_matchup(db, league: dict, m: dict, *, config: Optional[dict] =
         category_fields = await category_result(db, league, m["home_team_id"], m["away_team_id"], week, m.get("category_adjustments"))
         home, away = home_pts, away_pts
         winner = category_fields["winner"]
+        category_fields["decided_by_tiebreaker"] = False
+        if not winner and m.get("is_playoff"):
+            from services.category_tiebreak import playoff_tie_winner
+            winner = await playoff_tie_winner(db, league, m["home_team_id"], m["away_team_id"])
+            category_fields["decided_by_tiebreaker"] = bool(winner)
         winner_side = "tie" if not winner else ("home" if winner == m["home_team_id"] else "away")
     else:
         home = round(home_pts + float(adj.get("home") or 0), 1)

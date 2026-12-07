@@ -160,3 +160,19 @@ def test_settings_changes_are_kept_30_days_for_site_admins_only(security_db, sec
         security_db.leagues.delete_one({"_id": lid})
         security_db.league_settings_history.delete_many({"league_id": str(lid)})
         security_db.audit_log.delete_many({"league_id": str(lid)})
+
+
+def test_a_tied_playoff_matchup_goes_to_the_team_the_leagues_tiebreakers_rank_higher():
+    from services.standings_rank import break_tie
+    league = {"scoring_format": "h2h-each", "standings_tiebreakers": ["category_wins", "points_for"]}
+    a = {"_id": "a", "category_wins": 20, "category_ties": 0, "category_losses": 10, "points_for": 100}
+    b = {"_id": "b", "category_wins": 20, "category_ties": 0, "category_losses": 10, "points_for": 90}
+    h2h = {"a": {"x": {"cat_wins": 30}}, "b": {"x": {"cat_wins": 41}}}
+    assert break_tie(a, b, h2h, league) == "b"                                   # category_wins decides (41 vs 30)
+    assert break_tie(b, a, h2h, league) == "b"                                   # whichever side is home
+    league["standings_tiebreakers"] = ["points_for"]
+    assert break_tie(a, b, h2h, league) == "a"                                   # the manager's order decides
+    level = {**b, "points_for": 100}
+    assert break_tie(a, level, {}, {"scoring_format": "h2h-each", "standings_tiebreakers": ["points_for"]}) is None
+    better = {**b, "category_wins": 25}
+    assert break_tie(a, better, {}, league) == "b"                               # standings points come first
