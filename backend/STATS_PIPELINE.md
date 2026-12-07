@@ -183,11 +183,13 @@ scoring formats into three families: **points** (total points, head-to-head poin
 - **Playoff matchups** follow the format too: the winner stored on a category-league matchup (more categories won; a
   commissioner's mark for a tie) is what the bracket shows and advances, never the fantasy-point totals, and the
   bracket cards show categories won (`home_categories_won` / `away_categories_won`).
-  A tied category playoff matchup goes to the team the regular-season standings rank higher
-  (`services/category_tiebreak.playoff_tie_winner`): standings points, then the league's own tiebreakers in its
-  manager's order, judged on the regular-season matchup rows (team counters also include playoff games). The
-  matchup is flagged `decided_by_tiebreaker` and the bracket says so. If those rules cannot separate the two teams,
-  nobody advances until the commissioner marks the winner.
+  A tied playoff matchup (any head-to-head league) is settled by the league's **playoff tiebreakers**
+  (`playoff_tiebreakers`, League Administration → League Structure): an ordered list of the same rules as the
+  regular season for the league's format, plus `higher_seed` (the regular-season standings order, the default). The
+  first rule that separates the two teams decides (`services/standings_rank.break_tie`,
+  `services/category_tiebreak.playoff_tie_winner`), judged on the regular-season matchup rows (team counters also
+  include playoff games). The matchup is flagged `decided_by_tiebreaker` and the bracket says so. If no rule
+  separates them (or none is on), nobody advances until the commissioner marks the winner.
 - **Weekly W-L-T** is hidden by default in a categories-won league (standings Customize → "Weekly matchup record").
 - **Settings history**: every league settings update stores what each changed field was and became in
   `league_settings_history` (TTL 30 days). Site admins read it at `GET /admin/leagues/{id}/settings-history` so a change

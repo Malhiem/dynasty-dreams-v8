@@ -160,6 +160,21 @@ def default_tiebreakers(league: Optional[dict]) -> List[str]:
     return list(DEFAULT_CATEGORY_TIEBREAKERS if is_category_league(league) else DEFAULT_TIEBREAKERS)
 
 
+# Playoff ties: the same rules plus "higher seed" (the regular-season standings order), judged on regular-season data.
+HIGHER_SEED = "higher_seed"
+DEFAULT_PLAYOFF_TIEBREAKERS = [HIGHER_SEED]
+
+
+def playoff_options_for(league: Optional[dict]) -> Dict[str, str]:
+    return {HIGHER_SEED: "Higher regular-season seed", **options_for(league)}
+
+
+def playoff_tiebreaker_order(league: Optional[dict]) -> List[str]:
+    """The league's order for breaking a tied playoff matchup, else the higher seed."""
+    chosen = (league or {}).get("playoff_tiebreakers")
+    return list(chosen) if valid_tiebreakers(chosen, playoff_options_for(league)) else list(DEFAULT_PLAYOFF_TIEBREAKERS)
+
+
 def valid_tiebreakers(value, options: Optional[Dict[str, str]] = None) -> bool:
     return (isinstance(value, list) and len(value) == len(set(value))
             and all(v in (options or TIEBREAKER_OPTIONS) for v in value))
@@ -187,7 +202,7 @@ def _wins_in_group(h2h: Optional[HeadToHead], team: dict, group_of: Dict[str, ob
 
 
 def rank_teams(teams: List[dict], h2h: Optional[HeadToHead] = None, league: Optional[dict] = None,
-               universe: Optional[List[dict]] = None, id_decides: bool = True) -> List[dict]:
+               universe: Optional[List[dict]] = None, id_decides: bool = True, primary_decides: bool = True) -> List[dict]:
     """Teams best first: most wins, then the league's tiebreakers in its chosen order.
     `universe` is every team in the league, used to find divisions and conferences when
     `teams` is only one of them."""
@@ -199,7 +214,7 @@ def rank_teams(teams: List[dict], h2h: Optional[HeadToHead] = None, league: Opti
     primary = (lambda t: standings_points(t, league)) if is_category_league(league) else _wins
     by_wins: Dict[int, List[dict]] = defaultdict(list)
     for t in teams:
-        by_wins[primary(t)].append(t)
+        by_wins[primary(t) if primary_decides else 0].append(t)
 
     def value(name: str, t: dict, tied: List[dict]) -> float:
         if name == "head_to_head_wins":
@@ -229,9 +244,21 @@ def rank_teams(teams: List[dict], h2h: Optional[HeadToHead] = None, league: Opti
 
 def break_tie(home: dict, away: dict, h2h: Optional[HeadToHead] = None, league: Optional[dict] = None,
               universe: Optional[List[dict]] = None) -> Optional[str]:
-    """Which of two teams a tied playoff matchup goes to: the one ranked higher by the standings, which is standings
-    points and then the league's own tiebreakers in the order its manager set. None when those rules cannot
-    separate them (the commissioner then marks the winner)."""
-    first = rank_teams([home, away], h2h, league, universe, id_decides=False)[0]
-    again = rank_teams([away, home], h2h, league, universe, id_decides=False)[0]
-    return str(first["_id"]) if first is again else None
+    """Which of two teams a tied playoff matchup goes to, by the league's playoff tiebreakers in the order its
+    manager set (default: the higher regular-season seed). Each rule is judged on regular-season data; the first one
+    that separates the teams decides. None when none of them do (the commissioner then marks the winner)."""
+
+    def separated(ranked_ab: List[dict], ranked_ba: List[dict]) -> Optional[str]:
+        return str(ranked_ab[0]["_id"]) if ranked_ab[0] is ranked_ba[0] else None
+
+    for rule in playoff_tiebreaker_order(league):
+        if rule == HIGHER_SEED:
+            winner = separated(rank_teams([home, away], h2h, league, universe, id_decides=False),
+                               rank_teams([away, home], h2h, league, universe, id_decides=False))
+        else:
+            only = {**(league or {}), "standings_tiebreakers": [rule]}
+            winner = separated(rank_teams([home, away], h2h, only, universe, id_decides=False, primary_decides=False),
+                               rank_teams([away, home], h2h, only, universe, id_decides=False, primary_decides=False))
+        if winner:
+            return winner
+    return None

@@ -9,6 +9,7 @@ export default function LeagueStructureAwardsSections() {
     <>
       <CategoryStandingsCard />
       <StandingsTiebreakersCard />
+      <StandingsTiebreakersCard playoff />
       <TrophyTogglesCard />
       <SeasonAwardsTab />
     </>

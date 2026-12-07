@@ -22,16 +22,23 @@ export const TIEBREAKER_OPTIONS = POINTS_OPTIONS;
 export const DEFAULT_TIEBREAKERS = ["head_to_head_wins", "points_for", "head_to_head_points"];
 export const DEFAULT_CATEGORY_TIEBREAKERS = ["category_wins", "head_to_head_category_wins", "division_category_wins", "conference_category_wins", "points_for"];
 
+/** A tied playoff matchup is settled on the same rules plus "higher seed" (the regular-season standings order). */
+export const HIGHER_SEED: TiebreakerOption = { id: "higher_seed", label: "Higher regular-season seed", hint: "The team the regular-season standings rank higher, including their tiebreakers." };
+export const DEFAULT_PLAYOFF_TIEBREAKERS = ["higher_seed"];
+
 export const isCategoryLeague = (league?: { scoring_format?: string } | null) => (league?.scoring_format === "h2h-categories" || league?.scoring_format === "h2h-each");
 export const optionsFor = (league?: { scoring_format?: string } | null) => (isCategoryLeague(league) ? CATEGORY_OPTIONS : POINTS_OPTIONS);
 export const defaultsFor = (league?: { scoring_format?: string } | null) => [...(isCategoryLeague(league) ? DEFAULT_CATEGORY_TIEBREAKERS : DEFAULT_TIEBREAKERS)];
 
+export const playoffOptionsFor = (league?: { scoring_format?: string } | null) => [HIGHER_SEED, ...optionsFor(league)];
+
 /** The league's saved order, or its format's default when it has none or one that does not fit the format. */
-export function activeTiebreakers(saved: string[] | null | undefined, league?: { scoring_format?: string } | null): string[] {
-  if (!saved) return defaultsFor(league);
-  const known = new Set(optionsFor(league).map((o) => o.id));
+export function activeTiebreakers(saved: string[] | null | undefined, league?: { scoring_format?: string } | null, playoff = false): string[] {
+  const defaults = playoff ? [...DEFAULT_PLAYOFF_TIEBREAKERS] : defaultsFor(league);
+  if (!saved) return defaults;
+  const known = new Set((playoff ? playoffOptionsFor(league) : optionsFor(league)).map((o) => o.id));
   const clean = saved.filter((id, i) => known.has(id) && saved.indexOf(id) === i);
-  return clean.length === saved.length ? clean : defaultsFor(league);
+  return clean.length === saved.length ? clean : defaults;
 }
 
 export function move<T>(list: T[], index: number, by: -1 | 1): T[] {

@@ -165,11 +165,18 @@ async def rescore_matchup(db, league: dict, m: dict, *, config: Optional[dict] =
         away = round(away_pts + float(adj.get("away") or 0), 1)
         winner_side = _outcome(home, away)
         winner = {"home": m["home_team_id"], "away": m["away_team_id"], "tie": None}[winner_side]
+        if m.get("is_playoff"):
+            category_fields["decided_by_tiebreaker"] = False
+        if not winner and m.get("is_playoff"):
+            from services.category_tiebreak import playoff_tie_winner
+            winner = await playoff_tie_winner(db, league, m["home_team_id"], m["away_team_id"])
+            winner_side = "tie" if not winner else ("home" if winner == m["home_team_id"] else "away")
+            category_fields["decided_by_tiebreaker"] = bool(winner)
 
     old = {"home_score": float(m.get("home_score") or 0), "away_score": float(m.get("away_score") or 0)}
     old["winner_side"] = ("tie" if not m.get("winner") else ("home" if m["winner"] == m["home_team_id"] else "away"))
     new = {"home_score": home, "away_score": away, "winner_side": winner_side}
-    same_categories = not category_fields or all(
+    same_categories = "category_results" not in category_fields or all(
         m.get(k) == category_fields[k] for k in ("category_results", "home_category_stats", "away_category_stats"))
     if (old["home_score"], old["away_score"], old["winner_side"]) == (home, away, winner_side) and same_categories:
         return {"changed": False}

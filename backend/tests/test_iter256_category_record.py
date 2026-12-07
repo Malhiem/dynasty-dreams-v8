@@ -176,3 +176,53 @@ def test_a_tied_playoff_matchup_goes_to_the_team_the_leagues_tiebreakers_rank_hi
     assert break_tie(a, level, {}, {"scoring_format": "h2h-each", "standings_tiebreakers": ["points_for"]}) is None
     better = {**b, "category_wins": 25}
     assert break_tie(a, better, {}, league) == "b"                               # standings points come first
+
+
+def test_playoff_tiebreakers_follow_the_leagues_own_order():
+    from services.standings_rank import break_tie, playoff_options_for, playoff_tiebreaker_order, valid_tiebreakers
+    each = {"scoring_format": "h2h-each"}
+    assert playoff_tiebreaker_order(each) == ["higher_seed"]                                  # default: higher seed
+    assert playoff_tiebreaker_order({**each, "playoff_tiebreakers": ["points_for"]}) == ["points_for"]
+    assert playoff_tiebreaker_order({**each, "playoff_tiebreakers": ["division_wins"]}) == ["higher_seed"]   # wrong format
+    assert "higher_seed" in playoff_options_for({"scoring_format": "h2h-points"}) and "division_wins" in playoff_options_for({"scoring_format": "h2h-points"})
+    assert valid_tiebreakers(["higher_seed", "category_wins"], playoff_options_for(each))
+
+    a = {"_id": "a", "category_wins": 20, "category_ties": 0, "category_losses": 10, "points_for": 100}     # better record
+    b = {"_id": "b", "category_wins": 15, "category_ties": 0, "category_losses": 15, "points_for": 500}     # scored more
+    assert break_tie(a, b, {}, each) == "a"                                                  # higher seed (default)
+    assert break_tie(b, a, {}, {**each, "playoff_tiebreakers": ["points_for"]}) == "b"        # most points instead
+    assert break_tie(a, b, {}, {**each, "playoff_tiebreakers": ["points_for", "higher_seed"]}) == "b"   # first rule wins
+    level = {**a, "points_for": 500}
+    assert break_tie(level, {**b, "points_for": 500}, {}, {**each, "playoff_tiebreakers": ["points_for", "higher_seed"]}) == "a"   # falls through
+    assert break_tie(a, {**a, "_id": "c"}, {}, each) is None                                  # nothing separates them
+    assert break_tie(a, b, {}, {**each, "playoff_tiebreakers": []}) is None                   # no rules on: commissioner marks
+
+
+def test_points_league_playoff_ties_use_the_playoff_tiebreakers_too():
+    from services.standings_rank import break_tie
+    league = {"scoring_format": "h2h-points", "playoff_tiebreakers": ["head_to_head_wins", "higher_seed"]}
+    a = {"_id": "a", "wins": 9, "losses": 3, "points_for": 900}
+    b = {"_id": "b", "wins": 7, "losses": 5, "points_for": 1000}
+    assert break_tie(a, b, {"a": {"b": {"wins": 0}}, "b": {"a": {"wins": 2}}}, league) == "b"   # b won the season series
+    assert break_tie(a, b, {}, league) == "a"                                                    # series level: higher seed
+
+
+def test_playoff_tiebreakers_are_validated_against_the_leagues_format(security_db, security_users):
+    import os
+    import requests
+    from bson import ObjectId
+    owner = security_users()
+    lid = ObjectId()
+    security_db.leagues.insert_one({"_id": lid, "name": "t256p", "commissioner_id": owner["id"], "season": "2026-27",
+                                    "scoring_format": "h2h-each", "current_teams": 0, "max_teams": 4})
+    url = f"{os.environ.get('BASE_URL', os.environ.get('REACT_APP_BACKEND_URL', 'http://web')).rstrip('/')}/api/leagues/{lid}"
+    try:
+        ok = requests.put(url, json={"playoff_tiebreakers": ["category_wins", "higher_seed"]}, headers=owner["headers"])
+        assert ok.status_code == 200 and security_db.leagues.find_one({"_id": lid})["playoff_tiebreakers"] == ["category_wins", "higher_seed"]
+        assert requests.put(url, json={"playoff_tiebreakers": ["division_wins"]}, headers=owner["headers"]).status_code == 400   # points rule
+        assert requests.put(url, json={"playoff_tiebreakers": ["points_for", "points_for"]}, headers=owner["headers"]).status_code == 422
+        assert requests.put(url, json={"playoff_tiebreakers": []}, headers=owner["headers"]).status_code == 200
+    finally:
+        security_db.leagues.delete_one({"_id": lid})
+        security_db.league_settings_history.delete_many({"league_id": str(lid)})
+        security_db.audit_log.delete_many({"league_id": str(lid)})

@@ -1,4 +1,4 @@
-import { CATEGORY_OPTIONS, DEFAULT_CATEGORY_TIEBREAKERS, DEFAULT_TIEBREAKERS, POINTS_OPTIONS, activeTiebreakers, isCategoryLeague, standingsBasis, standingsPointsRule, defaultsFor, move, optionsFor, sameOrder } from "../tiebreakers";
+import { CATEGORY_OPTIONS, DEFAULT_CATEGORY_TIEBREAKERS, DEFAULT_TIEBREAKERS, POINTS_OPTIONS, activeTiebreakers, isCategoryLeague, standingsBasis, standingsPointsRule, playoffOptionsFor, defaultsFor, move, optionsFor, sameOrder } from "../tiebreakers";
 
 const points = { scoring_format: "head_to_head" };
 const categories = { scoring_format: "h2h-categories" };
@@ -51,4 +51,14 @@ test("standings basis comes from the scoring format", () => {
 test("standings points default to 2-1-0 and honour the league's own values", () => {
   expect(standingsPointsRule(undefined)).toEqual({ win: 2, tie: 1, loss: 0 });
   expect(standingsPointsRule({ standings_points: { win: 3 } })).toEqual({ win: 3, tie: 1, loss: 0 });
+});
+
+test("playoff tiebreakers offer the regular-season rules plus higher seed, defaulting to higher seed", () => {
+  const ids = (league: any) => playoffOptionsFor(league).map((o) => o.id);
+  expect(ids({ scoring_format: "h2h-points" })).toEqual(["higher_seed", "head_to_head_wins", "division_wins", "conference_wins", "points_for", "head_to_head_points"]);
+  expect(ids({ scoring_format: "h2h-each" })[0]).toBe("higher_seed");
+  expect(ids({ scoring_format: "h2h-each" })).toContain("category_wins");
+  expect(activeTiebreakers(undefined, { scoring_format: "h2h-each" }, true)).toEqual(["higher_seed"]);
+  expect(activeTiebreakers(["points_for", "higher_seed"], { scoring_format: "h2h-each" }, true)).toEqual(["points_for", "higher_seed"]);
+  expect(activeTiebreakers(["division_wins"], { scoring_format: "h2h-each" }, true)).toEqual(["higher_seed"]);   // wrong format
 });
