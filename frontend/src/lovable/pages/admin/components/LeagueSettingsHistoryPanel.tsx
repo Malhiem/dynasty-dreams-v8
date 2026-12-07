@@ -23,7 +23,7 @@ export default function LeagueSettingsHistoryPanel() {
   const [leagues, setLeagues] = useState([]);
   const [league, setLeague] = useState(null);
   const [changes, setChanges] = useState([]);
-  const [confirm, setConfirm] = useState(null);
+  const [confirm, setConfirm] = useState(null);   // { entry, through }
   const [busy, setBusy] = useState(false);
 
   const search = async () => {
@@ -39,8 +39,8 @@ export default function LeagueSettingsHistoryPanel() {
   const restore = async () => {
     setBusy(true);
     try {
-      const { data } = await api.post(`/admin/leagues/${league.id}/settings-history/${confirm.id}/restore`);
-      toast.success(`Restored ${data.restored.join(", ")}` + (data.skipped.length ? `; left ${data.skipped.map((s) => s.field).join(", ")} (changed again since)` : ""));
+      const { data } = await api.post(`/admin/leagues/${league.id}/settings-history/${confirm.entry.id}/restore`, null, { params: { through: confirm.through } });
+      toast.success(`Restored ${data.restored.join(", ")}${data.versions > 1 ? ` across ${data.versions} changes` : ""}` + (data.skipped.length ? `; left ${data.skipped.map((s) => s.field).join(", ")} (changed again since)` : ""));
       setConfirm(null);
       await load(league);
     } catch (e) {
@@ -73,12 +73,15 @@ export default function LeagueSettingsHistoryPanel() {
               <Button variant="ghost" size="sm" onClick={() => { setLeague(null); setChanges([]); }}>Change league</Button>
             </div>
             {changes.length === 0 && <p className="text-sm text-muted-foreground">No settings changes in the last 30 days.</p>}
-            {changes.map((c) => (
+            {changes.map((c, idx) => (
               <div key={c.id} className="rounded-lg border border-border p-3 space-y-1" data-testid={`settings-history-entry-${c.id}`}>
                 <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
                   <span>{new Date(c.changed_at).toLocaleString()} · {c.changed_by_name} ({c.role}){c.restores ? " · a restore" : ""}</span>
                   {c.restored_at ? <span>Restored by {c.restored_by_name}</span> : (
-                    <Button size="sm" variant="outline" onClick={() => setConfirm(c)} data-testid={`settings-history-restore-${c.id}`}><RotateCcw className="h-3.5 w-3.5 mr-1" />Restore</Button>
+                    <Button size="sm" variant="outline" onClick={() => setConfirm({ entry: c, through: false })} data-testid={`settings-history-restore-${c.id}`}><RotateCcw className="h-3.5 w-3.5 mr-1" />Restore</Button>
+                  )}
+                  {idx > 0 && (
+                    <Button size="sm" variant="outline" onClick={() => setConfirm({ entry: c, through: true })} data-testid={`settings-history-restore-through-${c.id}`}>Back to before this</Button>
                   )}
                 </div>
                 {Object.entries(c.changes).map(([field, v]) => (
@@ -92,13 +95,15 @@ export default function LeagueSettingsHistoryPanel() {
       <Dialog open={!!confirm} onOpenChange={(o) => !o && setConfirm(null)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Restore these settings?</DialogTitle>
+            <DialogTitle>{confirm?.through ? "Go back to before this change?" : "Restore these settings?"}</DialogTitle>
             <DialogDescription>
-              {league?.name} goes back to the previous values below. A setting changed again since is left as it is. The restore is recorded and can be undone.
+              {confirm?.through
+                ? `${league?.name} goes back to how it was before this change, undoing this change and every later one (including format changes), newest first.`
+                : `${league?.name} goes back to the previous values below.`} A setting that cannot be put back in step is left as it is. The restore is recorded and can be undone.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-1 text-sm">
-            {confirm && Object.entries(confirm.changes).map(([f, v]) => <div key={f}><span className="font-mono">{f}</span> → {showValue(v.from)}</div>)}
+            {confirm && Object.entries(confirm.entry.changes).map(([f, v]) => <div key={f}><span className="font-mono">{f}</span> → {showValue(v.from)}</div>)}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setConfirm(null)}>Cancel</Button>

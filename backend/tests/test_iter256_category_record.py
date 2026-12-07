@@ -265,3 +265,45 @@ def test_a_site_admin_can_restore_a_settings_change_in_one_click(security_db, se
         security_db.leagues.delete_one({"_id": lid})
         security_db.league_settings_history.delete_many({"league_id": str(lid)})
         security_db.audit_log.delete_many({"league_id": str(lid)})
+
+
+def test_a_league_can_be_taken_back_across_several_format_changes(security_db, security_users):
+    import os
+    import time
+    import requests
+    from bson import ObjectId
+    owner = security_users()
+    lid = ObjectId()
+    security_db.leagues.insert_one({"_id": lid, "name": "t256m", "commissioner_id": owner["id"], "season": "2026-27",
+                                    "scoring_format": "h2h-categories", "current_teams": 0, "max_teams": 4})
+    base = f"{os.environ.get('BASE_URL', os.environ.get('REACT_APP_BACKEND_URL', 'http://web')).rstrip('/')}/api"
+    put = lambda body: requests.put(f"{base}/leagues/{lid}", json=body, headers=owner["headers"]).status_code
+    try:
+        for body in ({"scoring_format": "h2h-each"}, {"standings_points": {"win": 3, "tie": 1, "loss": 0}},
+                     {"scoring_format": "h2h-points"}, {"scoring_format": "h2h-categories"}):
+            assert put(body) == 200
+            time.sleep(0.02)
+        first = str(security_db.league_settings_history.find_one({"league_id": str(lid), "changes.scoring_format.from": "h2h-categories",
+                                                                  "changes.scoring_format.to": "h2h-each"})["_id"])
+        admin = requests.Session()
+        assert admin.post(f"{base}/auth/login", json={"email": os.environ["ADMIN_EMAIL"], "password": os.environ["ADMIN_PASSWORD"]}).ok
+        # undoing only the first change is not possible: the format was changed again since
+        assert admin.post(f"{base}/admin/leagues/{lid}/settings-history/{first}/restore").status_code == 409
+        # going back to before it undoes all four changes, newest first
+        out = admin.post(f"{base}/admin/leagues/{lid}/settings-history/{first}/restore", params={"through": "true"})
+        assert out.status_code == 200, out.text
+        assert out.json()["versions"] == 4 and out.json()["restored"] == ["standings_points"], out.json()
+        doc = security_db.leagues.find_one({"_id": lid})
+        assert doc["scoring_format"] == "h2h-categories" and "standings_points" not in doc
+        # a middle version works too: back to the format before the points league
+        assert put({"scoring_format": "h2h-points"}) == 200
+        time.sleep(0.02)
+        assert put({"scoring_format": "h2h-each"}) == 200
+        mid = str(security_db.league_settings_history.find_one({"league_id": str(lid), "changes.scoring_format.to": "h2h-points",
+                                                                "restores": {"$exists": False}}, sort=[("changed_at", -1)])["_id"])
+        assert admin.post(f"{base}/admin/leagues/{lid}/settings-history/{mid}/restore", params={"through": "true"}).status_code == 200
+        assert security_db.leagues.find_one({"_id": lid})["scoring_format"] == "h2h-categories"
+    finally:
+        security_db.leagues.delete_one({"_id": lid})
+        security_db.league_settings_history.delete_many({"league_id": str(lid)})
+        security_db.audit_log.delete_many({"league_id": str(lid)})

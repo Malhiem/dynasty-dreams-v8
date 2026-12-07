@@ -69,15 +69,15 @@ async def admin_league_search(request: Request, q: str = Query("", max_length=80
 
 
 @router.post("/admin/leagues/{league_id}/settings-history/{entry_id}/restore")
-async def admin_restore_league_settings(league_id: str, entry_id: str, request: Request):
-    """Site-admin only: undo one recorded settings change (see services/league_settings_history.restore_settings_change)."""
+async def admin_restore_league_settings(league_id: str, entry_id: str, request: Request, through: bool = Query(False)):
+    """Site-admin only: undo one recorded settings change, or with `through=true` go back to before it, across every later change (see services/league_settings_history.restore_settings_change)."""
     user = await _get_user(request)
     if not _is_site_admin(user):
         raise HTTPException(status_code=403, detail="Site admin only")
     from routes.leagues import _LEAGUE_UPDATE_ALLOWED
     from services.league_settings_history import RestoreError, restore_settings_change
     try:
-        return await restore_settings_change(_db(), league_id, entry_id, user, set(_LEAGUE_UPDATE_ALLOWED) | {"roster_spots"})
+        return await restore_settings_change(_db(), league_id, entry_id, user, set(_LEAGUE_UPDATE_ALLOWED) | {"roster_spots"}, through=through)
     except RestoreError as e:
         raise HTTPException(status_code=e.status, detail=e.detail)
 

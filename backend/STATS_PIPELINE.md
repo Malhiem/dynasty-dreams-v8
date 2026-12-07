@@ -208,6 +208,10 @@ scoring formats into three families: **points** (total points, head-to-head poin
   `POST /admin/leagues/{id}/settings-history/{entry}/restore`) puts one change's previous values back (a setting that
   had no value is removed). A setting changed again since is left as it is and reported. The restore is itself
   recorded (`restores`, role `site_admin`) and audited, and a change can be restored once.
+  **Back to before this change** (`?through=true`) undoes that change and every later one, newest first, so a league
+  that changed format several times can go back across all of those versions. Nothing a format change leaves behind
+  is deleted (scoring values, categories, standings points and tiebreakers stay on the league), and every version
+  is kept for 30 days, so the earlier ones remain available.
 - **Standings points** (`standings_points`, default `{"win": 2, "tie": 1, "loss": 0}`, each 0-10, set in the same
   card): category leagues are ranked on points = wins x win + ties x tie + losses x loss, counted from the record
   the format uses (category record or matchup record), before the league's tiebreakers. This also
