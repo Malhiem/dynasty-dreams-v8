@@ -1140,6 +1140,17 @@ async def startup():
     except Exception as e:
         logger.warning(f"scoring_roster indexes skipped: {e}")
 
+    # Playoff games no longer count in the season record; fix leagues that still do (idempotent).
+    try:
+        from services.season_record import separate_playoff_results
+        moved = 0
+        async for lg in db.leagues.find({}, {"_id": 1}):
+            moved += await separate_playoff_results(db, str(lg["_id"]))
+        if moved:
+            logger.info(f"separated {moved} playoff/consolation games from season records")
+    except Exception as e:
+        logger.warning(f"playoff record separation skipped: {e}")
+
     # Seed admin
     admin_email = os.environ.get("ADMIN_EMAIL", "admin@dynastydreams.com")
     admin_password = os.environ.get("ADMIN_PASSWORD", "admin123")

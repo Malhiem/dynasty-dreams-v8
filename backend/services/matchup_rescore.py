@@ -54,13 +54,14 @@ def _outcome(home: float, away: float) -> str:
     return "home" if home > away else ("away" if away > home else "tie")
 
 
-def _record_change(old: dict, new: dict) -> Dict[str, Dict[str, float]]:
-    """$inc documents that turn the old result into the new one for each team."""
+def _record_change(old: dict, new: dict, prefix: str = "") -> Dict[str, Dict[str, float]]:
+    """$inc documents that turn the old result into the new one for each team.
+    `prefix` is the stage ("" regular season, "playoff_", "consolation_")."""
     def side(which: str, result: dict, sign: int) -> Dict[str, float]:
         other = "away" if which == "home" else "home"
         mine, theirs = result[f"{which}_score"], result[f"{other}_score"]
         field = "ties" if result["winner_side"] == "tie" else ("wins" if result["winner_side"] == which else "losses")
-        return {field: sign, "points_for": sign * mine, "points_against": sign * theirs}
+        return {prefix + field: sign, prefix + "points_for": sign * mine, prefix + "points_against": sign * theirs}
 
     out: Dict[str, Dict[str, float]] = {}
     for which in ("home", "away"):
@@ -152,7 +153,7 @@ async def rescore_matchup(db, league: dict, m: dict, *, config: Optional[dict] =
         # category adjustments and forced category winners are applied inside.
         from services.h2h_scoring import category_result
         category_fields = await category_result(db, league, m["home_team_id"], m["away_team_id"], week, m.get("category_adjustments"))
-        home, away = home_pts, away_pts
+        home, away = category_fields["home_points"], category_fields["away_points"]   # recorded stat points, 1:1
         winner = category_fields["winner"]
         category_fields["decided_by_tiebreaker"] = False
         if not winner and m.get("is_playoff"):
@@ -195,7 +196,8 @@ async def rescore_matchup(db, league: dict, m: dict, *, config: Optional[dict] =
     if category_fields and not m.get("is_playoff") and not m.get("is_consolation"):
         from services.category_record import rebuild_category_record
         await rebuild_category_record(db, str(league["_id"]))
-    changes = _record_change(old, new)
+    from services.season_record import stage_prefix
+    changes = _record_change(old, new, stage_prefix(m))
     for side in ("home", "away"):
         if changes[side]:
             await db.teams.update_one({"_id": ObjectId(m[f"{side}_team_id"])}, {"$inc": changes[side]})

@@ -47,6 +47,41 @@ async def admin_league_settings_history(league_id: str, request: Request):
     return {"league_id": league_id, "retention_days": RETENTION_DAYS, "changes": await list_settings_history(_db(), league_id)}
 
 
+@router.get("/admin/leagues/search")
+async def admin_league_search(request: Request, q: str = Query("", max_length=80)):
+    """Site-admin only: find a league by name or id, to look at its settings history."""
+    user = await _get_user(request)
+    if not _is_site_admin(user):
+        raise HTTPException(status_code=403, detail="Site admin only")
+    q = q.strip()
+    if len(q) < 2:
+        return {"leagues": []}
+    import re
+    query: dict = {"name": {"$regex": re.escape(q), "$options": "i"}}
+    if len(q) == 24:
+        try:
+            query = {"$or": [query, {"_id": ObjectId(q)}]}
+        except Exception:
+            pass
+    rows = await _db().leagues.find(query, {"name": 1, "season": 1, "scoring_format": 1, "commissioner_id": 1}).limit(15).to_list(15)
+    return {"leagues": [{"id": str(r["_id"]), "name": r.get("name"), "season": r.get("season"),
+                         "scoring_format": r.get("scoring_format")} for r in rows]}
+
+
+@router.post("/admin/leagues/{league_id}/settings-history/{entry_id}/restore")
+async def admin_restore_league_settings(league_id: str, entry_id: str, request: Request):
+    """Site-admin only: undo one recorded settings change (see services/league_settings_history.restore_settings_change)."""
+    user = await _get_user(request)
+    if not _is_site_admin(user):
+        raise HTTPException(status_code=403, detail="Site admin only")
+    from routes.leagues import _LEAGUE_UPDATE_ALLOWED
+    from services.league_settings_history import RestoreError, restore_settings_change
+    try:
+        return await restore_settings_change(_db(), league_id, entry_id, user, set(_LEAGUE_UPDATE_ALLOWED) | {"roster_spots"})
+    except RestoreError as e:
+        raise HTTPException(status_code=e.status, detail=e.detail)
+
+
 @router.post("/admin/snapshot-ownership")
 async def admin_snapshot_ownership(request: Request):
     """Site-admin trigger to capture an ownership snapshot RIGHT NOW.

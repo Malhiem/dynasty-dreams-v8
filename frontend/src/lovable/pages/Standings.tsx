@@ -132,6 +132,7 @@ interface ColumnConfig {
   ties: boolean;
   catRecord?: boolean;
   matchupRecord?: boolean;
+  points?: boolean;
   last5: boolean;
   pf: boolean;
   pa: boolean;
@@ -195,6 +196,7 @@ const CustomizationModal = ({
     { key: "ties", label: "Ties (T)" },
     { key: "catRecord", label: "Category Record (category leagues)" },
     { key: "matchupRecord", label: "Weekly matchup record W-L-T (categories-won leagues)" },
+    { key: "points", label: "Points scored: recorded stat points (PF, PA, +/-)" },
     { key: "last5", label: "Last 5 Sparkline" },
     { key: "pf", label: "Points For (PF)" },
     { key: "pa", label: "Points Against (PA)" },
@@ -213,7 +215,7 @@ const CustomizationModal = ({
         </DialogHeader>
         <p className="text-sm text-muted-foreground -mt-2">Toggle which columns appear in the standings table.</p>
         <div className="space-y-3 pt-1">
-          {columnDefs.filter(({ key }) => (categoryLeague ? !["pf", "pa", "diff"].includes(key) : !["catRecord", "matchupRecord"].includes(key))).filter(({ key }) => key !== "matchupRecord" || categoriesWon).map(({ key, label }) => (
+          {columnDefs.filter(({ key }) => (categoryLeague ? !["pf", "pa", "diff"].includes(key) : !["catRecord", "matchupRecord", "points"].includes(key))).filter(({ key }) => key !== "matchupRecord" || categoriesWon).map(({ key, label }) => (
             <div key={key} className="flex items-center gap-3">
               <Checkbox
                 id={key}
@@ -284,10 +286,11 @@ const StandingsTable = ({
   streaks?: Record<string, any>;
 }) => {
   const navigate = useNavigate();
-  // Points for/against belong to points leagues; a category league is decided on categories won.
+  // A category league is decided on categories won, so its recorded stat points (1:1 with the player stats,
+  // no scoring formula) are hidden unless the manager turns them on (Customize).
   const categoryLeague = teams.some((t) => t.catRecord);
   const showCatRecord = columns.catRecord !== false && categoryLeague;
-  const showPoints = !categoryLeague;
+  const showPoints = !categoryLeague || columns.points === true;
   // A league ranked on categories won hides the weekly W-L-T unless the manager turns it on (Customize).
   const showWLT = !teams.some((t) => t.rankedOnCategories) || columns.matchupRecord === true;
   return (
@@ -304,7 +307,7 @@ const StandingsTable = ({
             {showCatRecord && <th className="w-24 py-2.5 text-center whitespace-nowrap" data-testid="standings-col-category-record">Cat. W-L-T</th>}
             {categoryLeague && <th className="w-12 py-2.5 text-center" data-testid="standings-col-points">Pts</th>}
             {columns.last5 && <th className="w-14 py-2.5 text-center">Last 5</th>}
-            {showPoints && columns.pf && <th className="w-14 py-2.5 text-right">PF</th>}
+            {showPoints && columns.pf && <th className="w-14 py-2.5 text-right" title={categoryLeague ? "Points scored (recorded stats)" : undefined} data-testid="standings-col-pf">PF</th>}
             {showPoints && columns.pa && <th className="w-14 py-2.5 text-right">PA</th>}
             {showPoints && columns.diff && <th className="w-14 py-2.5 text-right">+/-</th>}
             {columns.gb && <th className="w-12 py-2.5 text-right" data-testid="standings-col-gb">GB</th>}

@@ -1,6 +1,6 @@
-import { categoryRecordLabel, pointsLabel, recordLabel } from '../lib/standingsRecord';
+import { categoryRecordLabel, pointsLabel, recordLabel, showsPoints } from '../lib/standingsRecord';
 import React, { useState, useEffect } from 'react';
-import { View, Text, FlatList, StyleSheet, SafeAreaView, RefreshControl } from 'react-native';
+import { View, Text, FlatList, StyleSheet, SafeAreaView, RefreshControl, Pressable } from 'react-native';
 import api from '../lib/api';
 import { useLeague } from '../contexts/LeagueContext';
 import LeagueSwitcher from '../components/LeagueSwitcher';
@@ -16,6 +16,7 @@ export default function StandingsScreen({ route }) {
   const [matchups, setMatchups] = useState([]);
   const [teamsById, setTeamsById] = useState({});
   const [week, setWeek] = useState(1);
+  const [showCatPoints, setShowCatPoints] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
 
@@ -52,6 +53,11 @@ export default function StandingsScreen({ route }) {
         keyExtractor={item => item.team_id}
         ListHeaderComponent={<>
           <Text style={s.sectionTitle}>STANDINGS</Text>
+          {standings.some((t) => t.category_record) && (
+            <Pressable onPress={() => setShowCatPoints((v) => !v)} accessibilityRole="switch" accessibilityState={{ checked: showCatPoints }} testID="toggle-points">
+              <Text style={s.toggle}>{showCatPoints ? 'Hide' : 'Show'} points scored</Text>
+            </Pressable>
+          )}
           {standings.map((t, i) => {
             const teamData = teamsById[t.team_id];
             return (
@@ -66,7 +72,7 @@ export default function StandingsScreen({ route }) {
                 <View style={s.info}><Text style={s.teamName}>{t.team_name}</Text><Text style={s.owner}>{t.owner_name}</Text></View>
                 <Text style={s.record}>{recordLabel(t)}{categoryRecordLabel(t) ? `  ·  ${categoryRecordLabel(t)}` : ''}</Text>
                 {pointsLabel(t) && <Text style={s.pf}>{pointsLabel(t)}</Text>}
-                {!t.category_record && <Text style={s.pf}>{(t.points_for || 0).toFixed(0)} PF</Text>}
+                {showsPoints(t, showCatPoints) && <Text style={s.pf}>{(t.points_for || 0).toFixed(0)} PF</Text>}
               </View>
             );
           })}
@@ -116,6 +122,7 @@ const s = StyleSheet.create({
   owner: { color: '#A1A1AA', fontSize: 11 },
   record: { color: '#fff', fontSize: 13, fontWeight: '600', marginRight: 12 },
   pf: { color: '#A1A1AA', fontSize: 11 },
+  toggle: { color: '#38BDF8', fontSize: 12, marginBottom: 10 },
   matchupCard: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#141414', borderRadius: 8, padding: 14, marginBottom: 8, borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)' },
   matchupSide: { flex: 1 },
   matchupTeam: { color: '#fff', fontSize: 14, fontWeight: '600' },

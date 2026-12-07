@@ -15,6 +15,8 @@ async def live_scores(db, league, matchups):
         return matchups
     config = await db.scoring_configs.find_one({"league_id": lid})
     totals = {}
+    from services.standings_rank import uses_category_matchups
+    by_stats = uses_category_matchups(league)
     for matchup in matchups:
         if matchup.get("week") != week or matchup.get("status") not in ("scheduled", "in_progress"):
             continue
@@ -23,18 +25,35 @@ async def live_scores(db, league, matchups):
             if not tid or tid.startswith("open_slot_"):
                 continue
             if tid not in totals:
-                totals[tid] = (await allocate_team_period_fpts(db, tid, lid, start, end, config))["total_fpts"]
+                if by_stats:      # category leagues: points are the recorded stat, never a scoring formula
+                    totals[tid] = await raw_points(db, tid, lid, start, end)
+                else:
+                    totals[tid] = (await allocate_team_period_fpts(db, tid, lid, start, end, config))["total_fpts"]
             matchup[side + "_score"] = round(totals[tid], 1)
     return matchups
+
+
+def stat_points(stats: dict) -> float:
+    """Recorded points (goals + assists) from a stat line; no scoring settings involved."""
+    if "points" in stats:
+        return float(stats["points"] or 0)
+    return float(stats.get("goals", 0) or 0) + float(stats.get("assists", 0) or 0)
+
+
+async def raw_points(db, team_id, league_id, start, end) -> float:
+    """A team's recorded points for a period, 1:1 with the player stats."""
+    stats = await allocate_team_period_roto_stats(db, team_id, league_id, start, end, ["points"])
+    return stat_points(stats)
 
 
 async def category_result(db, league, home_id, away_id, week, adjustments=None):
     from routes.roto import CATEGORY_BY_KEY, DEFAULT_ROTO_CATEGORIES
     start, end = week_to_time_range(league, week)
     categories = league.get("roto_categories") or DEFAULT_ROTO_CATEGORIES
+    scored = list(dict.fromkeys([*categories, "points"]))   # points are always tracked for the standings
     if start and end:
-        home = await allocate_team_period_roto_stats(db, home_id, str(league["_id"]), start, end, categories)
-        away = await allocate_team_period_roto_stats(db, away_id, str(league["_id"]), start, end, categories)
+        home = await allocate_team_period_roto_stats(db, home_id, str(league["_id"]), start, end, scored)
+        away = await allocate_team_period_roto_stats(db, away_id, str(league["_id"]), start, end, scored)
     else:
         from routes.roto import _team_stat_totals
         totals = await _team_stat_totals(db, str(league["_id"]), week)
@@ -67,4 +86,5 @@ async def category_result(db, league, home_id, away_id, week, adjustments=None):
     return {"winner": winner, "home_category_stats": home, "away_category_stats": away,
             "category_results": results, "home_categories_won": wins[home_id],
             "away_categories_won": wins[away_id],
-            "categories_tied": sum(1 for row in results if not row["winner"])}
+            "categories_tied": sum(1 for row in results if not row["winner"]),
+            "home_points": stat_points(home), "away_points": stat_points(away)}

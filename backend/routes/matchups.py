@@ -1057,6 +1057,7 @@ async def simulate_week(input: SimulateWeekRequest, request: Request):
             from services.h2h_scoring import category_result
             category_fields = await category_result(db, league, m["home_team_id"], m["away_team_id"], input.week)
             winner = category_fields["winner"]
+            home_score, away_score = category_fields["home_points"], category_fields["away_points"]   # recorded stat points, 1:1
             category_fields["decided_by_tiebreaker"] = False
             if not winner and m.get("is_playoff"):
                 # A playoff tie goes to the team the league's tiebreakers rank higher; otherwise the commissioner marks it.
@@ -1148,21 +1149,8 @@ async def simulate_week(input: SimulateWeekRequest, request: Request):
                 upsert=True,
             )
 
-        if winner == m["home_team_id"]:
-            await db.teams.update_one({"_id": ObjectId(m["home_team_id"])},
-                                      {"$inc": {"wins": 1, "points_for": home_score, "points_against": away_score}})
-            await db.teams.update_one({"_id": ObjectId(m["away_team_id"])},
-                                      {"$inc": {"losses": 1, "points_for": away_score, "points_against": home_score}})
-        elif winner == m["away_team_id"]:
-            await db.teams.update_one({"_id": ObjectId(m["away_team_id"])},
-                                      {"$inc": {"wins": 1, "points_for": away_score, "points_against": home_score}})
-            await db.teams.update_one({"_id": ObjectId(m["home_team_id"])},
-                                      {"$inc": {"losses": 1, "points_for": home_score, "points_against": away_score}})
-        else:
-            await db.teams.update_one({"_id": ObjectId(m["home_team_id"])},
-                                      {"$inc": {"ties": 1, "points_for": home_score, "points_against": away_score}})
-            await db.teams.update_one({"_id": ObjectId(m["away_team_id"])},
-                                      {"$inc": {"ties": 1, "points_for": away_score, "points_against": home_score}})
+        from services.season_record import count_result
+        await count_result(db, m, home_score, away_score, winner)
 
         # Iter 232N.24 — Fire an XP toast to the winning owner (and any
         # co-owners) as soon as their matchup settles. Best-effort so

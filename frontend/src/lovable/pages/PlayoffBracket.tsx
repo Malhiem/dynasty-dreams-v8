@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { bracketScoreLine } from "./bracketScore";
+import PlayoffStandings from "./PlayoffStandings";
 
 interface BracketTeam {
   team_id: string;
@@ -421,6 +422,8 @@ export const PlayoffBracketView = ({ leagueId }: { leagueId?: string | null }) =
         canMark={isCommish}
         onMarkWinner={onMarkWinner}
       />
+
+      {bracket.status === "actual" && leagueId && <PlayoffStandings leagueId={leagueId} refreshKey={bracket} />}
 
       {/* Iter 197 — Champion banner + Distribute Prize CTA */}
       {bracket.champion?.decided && (

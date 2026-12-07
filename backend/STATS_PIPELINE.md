@@ -187,13 +187,27 @@ scoring formats into three families: **points** (total points, head-to-head poin
   (`playoff_tiebreakers`, League Administration → League Structure): an ordered list of the same rules as the
   regular season for the league's format, plus `higher_seed` (the regular-season standings order, the default). The
   first rule that separates the two teams decides (`services/standings_rank.break_tie`,
-  `services/category_tiebreak.playoff_tie_winner`), judged on the regular-season matchup rows (team counters also
-  include playoff games). The matchup is flagged `decided_by_tiebreaker` and the bracket says so. If no rule
+  `services/category_tiebreak.playoff_tie_winner`), judged on the regular-season matchup rows. The matchup is flagged `decided_by_tiebreaker` and the bracket says so. If no rule
   separates them (or none is on), nobody advances until the commissioner marks the winner.
+- **Playoff results are kept out of the season record** (`services/season_record.py`). `wins`, `losses`, `ties`,
+  `points_for` and `points_against` on a team are regular-season only, so seeding, tiebreakers and the standings stop
+  moving once the playoffs start. Playoff games count in `playoff_*` fields and consolation games in
+  `consolation_*` fields (closing a week and re-scoring both write to the stage the matchup belongs to). The
+  bracket page shows them as "Playoff standings" (`GET /leagues/{id}/playoff-standings`). Leagues that counted
+  playoff games in the season record are corrected once at startup (`separate_playoff_results`, idempotent, marked
+  per matchup with `record_separated`). Recalculate league stats skips playoff and consolation games.
+- **Category leagues score recorded stat points, not a scoring formula.** A category matchup's `home_score` /
+  `away_score` are the teams' points (goals + assists) 1:1 from the player stats, with commissioner stat
+  adjustments applied; the points-scoring settings (skater/goalie point values) are not used. They are shown
+  in the standings as PF / PA / +/-, hidden by default and turned on in Customize ("Points scored"; a "Show
+  points scored" toggle on mobile).
 - **Weekly W-L-T** is hidden by default in a categories-won league (standings Customize → "Weekly matchup record").
 - **Settings history**: every league settings update stores what each changed field was and became in
   `league_settings_history` (TTL 30 days). Site admins read it at `GET /admin/leagues/{id}/settings-history` so a change
-  can be undone on request; commissioners are warned before changing the scoring format, standings points or tiebreakers.
+  can be undone; commissioners are warned before changing the scoring format, standings points or tiebreakers. **Restore** (Admin dashboard → Settings History,
+  `POST /admin/leagues/{id}/settings-history/{entry}/restore`) puts one change's previous values back (a setting that
+  had no value is removed). A setting changed again since is left as it is and reported. The restore is itself
+  recorded (`restores`, role `site_admin`) and audited, and a change can be restored once.
 - **Standings points** (`standings_points`, default `{"win": 2, "tie": 1, "loss": 0}`, each 0-10, set in the same
   card): category leagues are ranked on points = wins x win + ties x tie + losses x loss, counted from the record
   the format uses (category record or matchup record), before the league's tiebreakers. This also

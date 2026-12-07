@@ -128,6 +128,8 @@ async def recalculate_league_stats(league_id: str, request: Request):
                                   "points_for": 0.0, "points_against": 0.0}
                  for t in teams}
     for mm in completed:
+        if mm.get("is_playoff") or mm.get("is_consolation"):
+            continue                      # playoff and consolation games have their own records
         h, a = mm.get("home_team_id"), mm.get("away_team_id")
         hs = float(mm.get("home_score", 0) or 0)
         as_ = float(mm.get("away_score", 0) or 0)
@@ -172,6 +174,8 @@ async def recalculate_league_stats(league_id: str, request: Request):
             diffs.append({"team_id": tid, "team_name": old.get("name"),
                           "before": before, "after": after})
 
+    from services.season_record import rebuild_playoff_records
+    await rebuild_playoff_records(db, league_id)
     await db.audit_log.insert_one({
         "league_id": league_id,
         "actor_id": user["_id"],

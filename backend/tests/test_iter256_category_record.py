@@ -226,3 +226,42 @@ def test_playoff_tiebreakers_are_validated_against_the_leagues_format(security_d
         security_db.leagues.delete_one({"_id": lid})
         security_db.league_settings_history.delete_many({"league_id": str(lid)})
         security_db.audit_log.delete_many({"league_id": str(lid)})
+
+
+def test_a_site_admin_can_restore_a_settings_change_in_one_click(security_db, security_users):
+    import os
+    import requests
+    from bson import ObjectId
+    owner = security_users()
+    lid = ObjectId()
+    security_db.leagues.insert_one({"_id": lid, "name": "t256r", "commissioner_id": owner["id"], "season": "2026-27",
+                                    "scoring_format": "h2h-categories", "current_teams": 0, "max_teams": 4})
+    base = f"{os.environ.get('BASE_URL', os.environ.get('REACT_APP_BACKEND_URL', 'http://web')).rstrip('/')}/api"
+    try:
+        assert requests.put(f"{base}/leagues/{lid}", json={"scoring_format": "h2h-each"}, headers=owner["headers"]).status_code == 200
+        assert requests.put(f"{base}/leagues/{lid}", json={"standings_points": {"win": 3, "tie": 1, "loss": 0}}, headers=owner["headers"]).status_code == 200
+        entries = {next(iter(r["changes"])): str(r["_id"]) for r in security_db.league_settings_history.find({"league_id": str(lid)})}
+        restore = lambda s, key: s.post(f"{base}/admin/leagues/{lid}/settings-history/{entries[key]}/restore")
+        assert requests.post(f"{base}/admin/leagues/{lid}/settings-history/{entries['scoring_format']}/restore", headers=owner["headers"]).status_code == 403
+        admin = requests.Session()
+        assert admin.post(f"{base}/auth/login", json={"email": os.environ["ADMIN_EMAIL"], "password": os.environ["ADMIN_PASSWORD"]}).ok
+        found = admin.get(f"{base}/admin/leagues/search", params={"q": "t256r"}).json()["leagues"]
+        assert [x["id"] for x in found] == [str(lid)]
+        # a field is restored: it had no value before, so it is removed again
+        out = restore(admin, "standings_points")
+        assert out.status_code == 200 and out.json()["restored"] == ["standings_points"], out.text
+        assert "standings_points" not in security_db.leagues.find_one({"_id": lid})
+        assert restore(admin, "standings_points").status_code == 409                       # only once
+        # a change that was changed again afterwards is not overwritten
+        assert requests.put(f"{base}/leagues/{lid}", json={"scoring_format": "h2h-categories"}, headers=owner["headers"]).status_code == 200
+        out = restore(admin, "scoring_format")
+        assert out.status_code == 409
+        assert security_db.leagues.find_one({"_id": lid})["scoring_format"] == "h2h-categories"
+        # the restore is kept in the history, so it can be undone too
+        hist = admin.get(f"{base}/admin/leagues/{lid}/settings-history").json()["changes"]
+        assert any(h["restores"] == entries["standings_points"] and h["role"] == "site_admin" for h in hist)
+        assert next(h for h in hist if h["id"] == entries["standings_points"])["restored_at"]
+    finally:
+        security_db.leagues.delete_one({"_id": lid})
+        security_db.league_settings_history.delete_many({"league_id": str(lid)})
+        security_db.audit_log.delete_many({"league_id": str(lid)})

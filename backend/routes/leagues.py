@@ -793,6 +793,34 @@ async def get_standings(league_id: str, request: Request):
     }
 
 
+@router.get("/leagues/{league_id}/playoff-standings")
+async def get_playoff_standings(league_id: str, request: Request):
+    """Playoff (and consolation) record per team, kept apart from the regular-season standings."""
+    db = _deps["db"]
+    user = await _deps["get_current_user"](request)
+    league = await require_league_member(db, user, league_id)
+    teams = await db.teams.find({"league_id": league_id}).to_list(100)
+    from services.standings_rank import is_category_league, load_head_to_head
+    seeds = {str(t["_id"]): i + 1 for i, t in enumerate(_rank_teams(teams, await load_head_to_head(db, league_id), league))}
+
+    def stage(team: dict, prefix: str) -> dict:
+        return {"wins": int(team.get(prefix + "wins") or 0), "losses": int(team.get(prefix + "losses") or 0),
+                "ties": int(team.get(prefix + "ties") or 0),
+                "points_for": round(float(team.get(prefix + "points_for") or 0), 2),
+                "points_against": round(float(team.get(prefix + "points_against") or 0), 2)}
+
+    rows = []
+    for t in teams:
+        playoff, consolation = stage(t, "playoff_"), stage(t, "consolation_")
+        if not (playoff["wins"] + playoff["losses"] + playoff["ties"] + consolation["wins"] + consolation["losses"] + consolation["ties"]):
+            continue
+        rows.append({"team_id": str(t["_id"]), "team_name": t.get("name"), "team_abbr": t.get("logo_abbr"),
+                     "team_logo_url": t.get("logo_url"), "seed": seeds.get(str(t["_id"])),
+                     "playoff": playoff, "consolation": consolation})
+    rows.sort(key=lambda r: (-r["playoff"]["wins"], r["playoff"]["losses"], -r["playoff"]["points_for"], r["seed"] or 99))
+    return {"standings": rows, "category_league": is_category_league(league)}
+
+
 @router.get("/leagues/{league_id}/divisions")
 async def get_divisions(league_id: str, request: Request):
     """Return division/conference setup for a league."""
