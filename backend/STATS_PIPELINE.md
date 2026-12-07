@@ -183,6 +183,9 @@ scoring formats into three families: **points** (total points, head-to-head poin
   card): category leagues are ranked on points = wins x win + ties x tie + losses x loss, counted from the record
   chosen as the standings basis (category record or matchup record), before the league's tiebreakers. This also
   sets playoff seeding and the division crown. Points leagues are still ranked on wins.
+- **Games back** (`services/standings_rank.games_back`): half the gap in (matchup wins minus losses), except in a
+  category league ranked on its category record, where it is the gap in standings points divided by the points a win
+  is worth (6 points back at 2 per win = 3 games back). A league that awards one win per matchup keeps the matchup form.
   The standings endpoint returns `category_record` (`wins`/`losses`/`ties`, null outside category leagues) per team and the
   league's `standings_basis`; the web table shows it as a "Cat. W-L-T" column (toggleable) and the mobile row as "Cat W-L-T".
 - **Category record** (`services/category_record.py`): each closed matchup stores `home_categories_won`,

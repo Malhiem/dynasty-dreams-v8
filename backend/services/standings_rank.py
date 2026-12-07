@@ -137,6 +137,21 @@ def standings_points(team: dict, league: Optional[dict]) -> float:
     return w * rule["win"] + t * rule["tie"] + l * rule["loss"]
 
 
+def games_back(leader: Optional[dict], team: Optional[dict], league: Optional[dict] = None) -> float:
+    """How far a team is behind the leader, in wins. 0.0 for the leader.
+    Ranked on matchup wins (every league but a category league using the category record): half the gap
+    in (wins minus losses). A category league whose record is its category record: the gap in standings
+    points divided by the points a win is worth (6 points back with 2 per win is 3 games back)."""
+    if leader is None or team is None:
+        return 0.0
+    if is_category_league(league) and standings_basis(league) == "category_record":
+        per_win = standings_points_rule(league)["win"] or 1
+        return max(0.0, round((standings_points(leader, league) - standings_points(team, league)) / per_win, 1))
+    lw, ll = int(leader.get("wins") or 0), int(leader.get("losses") or 0)
+    tw, tl = int(team.get("wins") or 0), int(team.get("losses") or 0)
+    return max(0.0, round(((lw - tw) + (tl - ll)) / 2.0, 1))
+
+
 def scoring_family(league: Optional[dict]) -> str:
     """Which settings and awards a league's scoring format calls for:
     "points" (total points, head-to-head points), "categories" (head-to-head categories / each category)

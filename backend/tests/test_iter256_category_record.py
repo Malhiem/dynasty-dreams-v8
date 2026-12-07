@@ -120,3 +120,18 @@ def test_category_leagues_rank_on_standings_points():
     each = {"scoring_format": "h2h-each"}
     assert [t["_id"] for t in rank_teams(teams, None, each)] == ["b", "a"]                      # ties count
     assert [t["_id"] for t in rank_teams(teams, None, {**each, "standings_points": {"tie": 0}})] == ["a", "b"]
+
+
+def test_games_back_follows_the_record_the_league_ranks_on():
+    from services.standings_rank import games_back
+    first = {"wins": 3, "losses": 1, "category_wins": 24, "category_ties": 2, "category_losses": 14}     # 50 points
+    second = {"wins": 2, "losses": 2, "category_wins": 21, "category_ties": 2, "category_losses": 17}    # 44 points
+    each = {"scoring_format": "h2h-each"}                                                                # category record
+    assert games_back(first, first, each) == 0
+    assert games_back(first, second, each) == 3.0                       # 6 points back, 2 per win
+    assert games_back(first, second, {**each, "standings_points": {"win": 3}}) == 3.0     # 74 vs 65: 9 back, 3 per win
+    # one win per matchup: games back from the matchup record, as in a points league
+    assert games_back(first, second, {**each, "standings_basis": "matchup_record"}) == 1.0
+    assert games_back(first, second, {"scoring_format": "h2h-categories"}) == 1.0
+    assert games_back(first, second, {"scoring_format": "h2h-points"}) == 1.0
+    assert games_back(None, second) == 0.0

@@ -626,16 +626,10 @@ def _rank_teams(teams: List[dict], h2h=None, league=None, universe=None) -> List
     return rank_teams(teams, h2h, league, universe)
 
 
-def _games_back(leader: dict, team: dict) -> float:
-    """NHL-style Games Back. 0.0 for leader."""
-    if leader is None or team is None:
-        return 0.0
-    lw = leader.get("wins", 0) or 0
-    ll = leader.get("losses", 0) or 0
-    tw = team.get("wins", 0) or 0
-    tl = team.get("losses", 0) or 0
-    gb = ((lw - tw) + (tl - ll)) / 2.0
-    return max(0.0, round(gb, 1))
+def _games_back(leader: dict, team: dict, league: dict = None) -> float:
+    """Games Back (see services/standings_rank.games_back). 0.0 for leader."""
+    from services.standings_rank import games_back
+    return games_back(leader, team, league)
 
 
 # ─── Endpoints ───────────────────────────────────────────────
@@ -734,14 +728,14 @@ async def get_standings(league_id: str, request: Request):
         else:
             movement = "same"
 
-        gb = _games_back(overall_leader, team)
+        gb = _games_back(overall_leader, team, league)
         gb_division = 0.0
         division_leader = None
         if team.get("division"):
             div_teams_sorted = _rank_teams(divisions_map.get(team["division"], []), h2h, league, teams)
             if div_teams_sorted:
                 division_leader = div_teams_sorted[0]
-                gb_division = _games_back(division_leader, team)
+                gb_division = _games_back(division_leader, team, league)
 
         standings.append({
             "rank": overall_rank,
@@ -1428,7 +1422,7 @@ async def get_playoff_bracket(league_id: str, request: Request):
             "losses": t.get("losses", 0),
             "ties": t.get("ties", 0),
             "points_for": round(float(t.get("points_for", 0) or 0), 2),
-            "games_back": _games_back(overall_leader, t),
+            "games_back": _games_back(overall_leader, t, league),
         }
 
     # ── Iter 104: if persisted playoff matchups exist (generated via iter-102),
