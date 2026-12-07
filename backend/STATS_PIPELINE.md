@@ -180,6 +180,13 @@ scoring formats into three families: **points** (total points, head-to-head poin
   Category* (`h2h-each`) counts every category (5 of 9 adds 5-4 to the Cat. W-L-T, the opponent's 4-5) and the standings
   count that record (`category_record`). Both store the weekly result and the category record. Changing to either
   rebuilds the category record so earlier weeks count.
+- **Playoff matchups** follow the format too: the winner stored on a category-league matchup (more categories won; a
+  commissioner's mark for a tie) is what the bracket shows and advances, never the fantasy-point totals, and the
+  bracket cards show categories won (`home_categories_won` / `away_categories_won`).
+- **Weekly W-L-T** is hidden by default in a categories-won league (standings Customize → "Weekly matchup record").
+- **Settings history**: every league settings update stores what each changed field was and became in
+  `league_settings_history` (TTL 30 days). Site admins read it at `GET /admin/leagues/{id}/settings-history` so a change
+  can be undone on request; commissioners are warned before changing the scoring format, standings points or tiebreakers.
 - **Standings points** (`standings_points`, default `{"win": 2, "tie": 1, "loss": 0}`, each 0-10, set in the same
   card): category leagues are ranked on points = wins x win + ties x tie + losses x loss, counted from the record
   the format uses (category record or matchup record), before the league's tiebreakers. This also

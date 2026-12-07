@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import api from "@/lib/api";
 import { useActiveLeague } from "@/hooks/use-active-league";
 import { Button } from "@/components/ui/button";
+import ConfirmLeagueChange from "./ConfirmLeagueChange";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
 import { activeTiebreakers, defaultsFor, isCategoryLeague, move, optionsFor, sameOrder, standingsBasis } from "./tiebreakers";
@@ -18,6 +19,7 @@ export default function StandingsTiebreakersCard() {
   // The league can load, or change format, after this mounts: never show a rule its format does not have.
   const order = chosen.filter((id) => options.some((o) => o.id === id));
   const [saving, setSaving] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   useEffect(() => setOrder(activeTiebreakers(league?.standings_tiebreakers, league)), [league?.id, league?.standings_tiebreakers, league?.scoring_format]);
 
   const unused = options.filter((o) => !order.includes(o.id));
@@ -85,11 +87,14 @@ export default function StandingsTiebreakersCard() {
         <div className="flex gap-2 justify-end">
           <Button variant="outline" disabled={sameOrder(order, defaultsFor(league))} onClick={() => setOrder(defaultsFor(league))}
                   data-testid="tiebreakers-reset"><RotateCcw className="h-4 w-4 mr-2" />Reset to default</Button>
-          <Button disabled={!changed || saving} onClick={save} data-testid="tiebreakers-save">
+          <Button disabled={!changed || saving} onClick={() => setConfirming(true)} data-testid="tiebreakers-save">
             {saving ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Save className="h-4 w-4 mr-2" />}Save
           </Button>
         </div>
       </CardContent>
+      <ConfirmLeagueChange open={confirming} title="Change the tiebreaker order?"
+        detail="Teams that are level are separated by these rules, so the standings order can change."
+        onCancel={() => setConfirming(false)} onConfirm={() => { setConfirming(false); save(); }} />
     </Card>
   );
 }

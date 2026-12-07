@@ -6,6 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ListOrdered } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import ConfirmLeagueChange from "./ConfirmLeagueChange";
 import { isCategoryLeague, standingsBasis, standingsPointsRule } from "./tiebreakers";
 
 /** League Administration: how a category league's standings are scored. The scoring format (League Setup) decides
@@ -13,6 +14,7 @@ import { isCategoryLeague, standingsBasis, standingsPointsRule } from "./tiebrea
 export default function CategoryStandingsCard() {
   const { league, reloadMyLeagues } = useActiveLeague();
   const [saving, setSaving] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const saved = standingsPointsRule(league);
   const [pts, setPts] = useState<Record<string, string>>({});
   const shown = (k: "win" | "tie" | "loss") => pts[k] ?? String(saved[k]);
@@ -60,12 +62,15 @@ export default function CategoryStandingsCard() {
                        onChange={(e) => setPts({ ...pts, [k]: e.target.value })} />
               </label>
             ))}
-            <Button variant="outline" disabled={!changedPts || !valid || saving} onClick={savePoints} data-testid="standings-points-save">Save</Button>
+            <Button variant="outline" disabled={!changedPts || !valid || saving} onClick={() => setConfirming(true)} data-testid="standings-points-save">Save</Button>
             <Button variant="ghost" disabled={saving || (saved.win === 2 && saved.tie === 1 && saved.loss === 0 && !changedPts)}
                     onClick={() => setPts({ win: "2", tie: "1", loss: "0" })} data-testid="standings-points-reset">Reset to 2-1-0</Button>
           </div>
         </div>
       </CardContent>
+      <ConfirmLeagueChange open={confirming} title="Change the standings points?"
+        detail="Teams are ranked on these points, so the standings order can change."
+        onCancel={() => setConfirming(false)} onConfirm={() => { setConfirming(false); savePoints(); }} />
     </Card>
   );
 }

@@ -11,6 +11,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
+import { bracketScoreLine } from "./bracketScore";
 
 interface BracketTeam {
   team_id: string;
@@ -37,6 +38,8 @@ interface Matchup {
   status?: string;
   home_score?: number;
   away_score?: number;
+  home_categories_won?: number | null;
+  away_categories_won?: number | null;
   week?: number;
   home_team_id?: string | null;
   away_team_id?: string | null;
@@ -170,6 +173,7 @@ const MatchupCard = ({ mu, status, canMark, onMarkWinner }: {
   const hsWin = hs && winnerId === hs.team_id && isFinal;
   const lsWin = ls && winnerId === ls.team_id && isFinal;
   const hasScore = typeof mu.home_score === "number" && typeof mu.away_score === "number" && (mu.home_score || mu.away_score);
+  const scoreLine = bracketScoreLine(mu);
   // Iter 107: surface "Winner of X vs Y" auto-labels for TBD slots
   const hsLabel = (mu as any).high_seed_label;
   const lsLabel = (mu as any).low_seed_label;
@@ -190,7 +194,7 @@ const MatchupCard = ({ mu, status, canMark, onMarkWinner }: {
       />
       {hasScore && (
         <div className="text-[10px] text-center text-muted-foreground pt-0.5">
-          {mu.home_score} - {mu.away_score}
+          {scoreLine}
           {mu.week && <span className="ml-1.5 opacity-70">· Wk {mu.week}</span>}
         </div>
       )}

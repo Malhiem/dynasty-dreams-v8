@@ -36,6 +36,17 @@ def _is_site_admin(user: dict) -> bool:
     return user.get("email") == admin_email
 
 
+@router.get("/admin/leagues/{league_id}/settings-history")
+async def admin_league_settings_history(league_id: str, request: Request):
+    """Site-admin only: a league's settings changes from the last 30 days, each with the previous value, so a
+    change can be undone on request."""
+    user = await _get_user(request)
+    if not _is_site_admin(user):
+        raise HTTPException(status_code=403, detail="Site admin only")
+    from services.league_settings_history import RETENTION_DAYS, list_settings_history
+    return {"league_id": league_id, "retention_days": RETENTION_DAYS, "changes": await list_settings_history(_db(), league_id)}
+
+
 @router.post("/admin/snapshot-ownership")
 async def admin_snapshot_ownership(request: Request):
     """Site-admin trigger to capture an ownership snapshot RIGHT NOW.

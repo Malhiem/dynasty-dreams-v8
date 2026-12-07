@@ -44,6 +44,8 @@ import LeagueAdminTab from "@/lovable/pages/commissioner/tabs/LeagueAdminTab";
 import TransactionsConfigCards from "@/lovable/pages/commissioner/TransactionsConfigCards";
 import LeagueHealthCard from "@/lovable/components/admin/LeagueHealthCard";
 
+import { SCORING_FORMAT_LABELS } from "@/lovable/components/admin/scoringFormats";
+import ConfirmLeagueChange from "@/lovable/components/admin/ConfirmLeagueChange";
 import {
   nhlTeams,
   type AuditLogEntry,
@@ -238,15 +240,14 @@ const CommissionerSettings = ({ leagueContext }) => {
     }, 600);
   };
 
-  const SCORING_FORMAT_LABELS: Record<string, string> = {
-    rotisserie: "Rotisserie",
-    points: "Points-Based",
-    "h2h-points": "Head-to-Head Points",
-    "h2h-categories": "Head-to-Head Most Categories (weekly win or loss)",
-    "h2h-each": "Head-to-Head Each Category (categories won)",
+  // A format change reworks standings, seeds and awards, so ask first.
+  const [pendingFormat, setPendingFormat] = useState<string | null>(null);
+  const handleScoringFormatChange = (newFormat: string) => {
+    if (!activeLeague?.id || newFormat === scoringFormat) return;
+    setPendingFormat(newFormat);
   };
 
-  const handleScoringFormatChange = async (newFormat: string) => {
+  const applyScoringFormatChange = async (newFormat: string) => {
     if (!activeLeague?.id || newFormat === scoringFormat) return;
     setScoringFormatLocal(newFormat);
     setScoringFormatError(false);
@@ -686,6 +687,13 @@ const CommissionerSettings = ({ leagueContext }) => {
           </TabsContent>
         </Tabs>
 
+        <ConfirmLeagueChange
+          open={pendingFormat !== null}
+          title={`Change the scoring format to ${SCORING_FORMAT_LABELS[pendingFormat || ""] || pendingFormat}?`}
+          detail="Changing the format mid-season can change the standings order and who is in the playoffs."
+          onCancel={() => setPendingFormat(null)}
+          onConfirm={() => { const f = pendingFormat; setPendingFormat(null); if (f) applyScoringFormatChange(f); }}
+        />
         <UnsavedScoringDialog open={showUnsavedDialog} saving={savingScoringFormat}
           onCancel={handleDialogCancel} onDiscard={handleDialogDiscard} onSave={handleDialogSave} />
       </div>

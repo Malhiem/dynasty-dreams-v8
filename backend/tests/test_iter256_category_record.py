@@ -122,3 +122,41 @@ def test_games_back_follows_the_record_the_league_ranks_on():
     assert games_back(first, second, {"scoring_format": "h2h-categories"}) == 1.0
     assert games_back(first, second, {"scoring_format": "h2h-points"}) == 1.0
     assert games_back(None, second) == 0.0
+
+
+def test_playoff_winner_is_the_one_the_format_decided_not_the_points():
+    from routes.leagues import _settled_winner
+    # Home took more categories but scored fewer fantasy points: home advances in a category league.
+    cat = {"home_team_id": "h", "away_team_id": "a", "home_score": 300, "away_score": 340, "winner": "h",
+           "home_categories_won": 5, "away_categories_won": 4}
+    assert _settled_winner(cat) == "h"
+    tie = {**cat, "winner": None, "home_categories_won": 4, "away_categories_won": 4}
+    assert _settled_winner(tie) is None                                            # needs the commissioner's mark
+    pts = {"home_team_id": "h", "away_team_id": "a", "home_score": 300, "away_score": 340}
+    assert _settled_winner(pts) == "a"                                             # points leagues unchanged
+
+
+def test_settings_changes_are_kept_30_days_for_site_admins_only(security_db, security_users):
+    import os
+    import requests
+    from bson import ObjectId
+    owner = security_users()
+    lid = ObjectId()
+    security_db.leagues.insert_one({"_id": lid, "name": "t256h", "commissioner_id": owner["id"], "season": "2026-27",
+                                    "scoring_format": "h2h-categories", "current_teams": 0, "max_teams": 4})
+    base = f"{os.environ.get('BASE_URL', os.environ.get('REACT_APP_BACKEND_URL', 'http://web')).rstrip('/')}/api"
+    try:
+        assert requests.put(f"{base}/leagues/{lid}", json={"scoring_format": "h2h-each"}, headers=owner["headers"]).status_code == 200
+        row = security_db.league_settings_history.find_one({"league_id": str(lid)})
+        assert row["changes"]["scoring_format"] == {"from": "h2h-categories", "to": "h2h-each"}
+        assert 29 <= (row["expires_at"] - row["changed_at"]).days <= 30
+        assert requests.get(f"{base}/admin/leagues/{lid}/settings-history", headers=owner["headers"]).status_code == 403
+        admin = requests.Session()
+        assert admin.post(f"{base}/auth/login", json={"email": os.environ["ADMIN_EMAIL"], "password": os.environ["ADMIN_PASSWORD"]}).ok
+        got = admin.get(f"{base}/admin/leagues/{lid}/settings-history")
+        assert got.status_code == 200 and got.json()["retention_days"] == 30
+        assert got.json()["changes"][0]["changes"]["scoring_format"]["from"] == "h2h-categories"
+    finally:
+        security_db.leagues.delete_one({"_id": lid})
+        security_db.league_settings_history.delete_many({"league_id": str(lid)})
+        security_db.audit_log.delete_many({"league_id": str(lid)})

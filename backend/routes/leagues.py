@@ -630,6 +630,18 @@ def _games_back(leader: dict, team: dict, league: dict = None) -> float:
     return games_back(leader, team, league)
 
 
+def _settled_winner(matchup: dict):
+    """Who won a completed matchup, as the league's scoring format decided it. The stored winner is authoritative
+    (categories won in a category league, a commissioner's mark for a tie); points only when none was stored."""
+    stored = matchup.get("winner")
+    if stored:
+        return stored
+    home, away = float(matchup.get("home_score") or 0), float(matchup.get("away_score") or 0)
+    if matchup.get("home_categories_won") is not None:
+        return None                      # a category tie: nobody advances until the commissioner marks a winner
+    return matchup.get("home_team_id") if home > away else matchup.get("away_team_id") if away > home else None
+
+
 # ─── Endpoints ───────────────────────────────────────────────
 @router.get("/leagues/{league_id}/standings")
 async def get_standings(league_id: str, request: Request):
@@ -758,6 +770,7 @@ async def get_standings(league_id: str, request: Request):
             "category_record": ({"wins": int(team.get("category_wins") or 0), "losses": int(team.get("category_losses") or 0),
                                  "ties": int(team.get("category_ties") or 0)} if is_category_league(league) else None),
             "standings_points": standings_points(team, league) if is_category_league(league) else None,
+            "ranked_on_categories": is_category_league(league) and standings_basis(league) == "category_record",
             "games_back": gb,
             "games_back_division": gb_division,
             "salary_cap_enabled": cap_enabled,
@@ -1495,10 +1508,7 @@ async def get_playoff_bracket(league_id: str, request: Request):
                 status = m.get("status", "scheduled")
                 projected_winner = None
                 if status in ("completed", "final") and home_score is not None and away_score is not None:
-                    if float(home_score) > float(away_score):
-                        projected_winner = m.get("home_team_id")
-                    elif float(away_score) > float(home_score):
-                        projected_winner = m.get("away_team_id")
+                    projected_winner = _settled_winner(m)
                 elif hs and ls:
                     projected_winner = hs["team_id"]  # projection = higher seed
                 matchups_out.append({
@@ -1509,6 +1519,8 @@ async def get_playoff_bracket(league_id: str, request: Request):
                     "status": status if status != "scheduled" else "actual",
                     "home_score": home_score,
                     "away_score": away_score,
+                    "home_categories_won": m.get("home_categories_won"),
+                    "away_categories_won": m.get("away_categories_won"),
                     "week": m.get("week"),
                     "home_team_id": str(m.get("home_team_id")) if m.get("home_team_id") else None,
                     "away_team_id": str(m.get("away_team_id")) if m.get("away_team_id") else None,
@@ -1680,16 +1692,14 @@ async def get_playoff_bracket(league_id: str, request: Request):
                 mu["status"] = a.get("status", "scheduled")
                 mu["home_score"] = a.get("home_score")
                 mu["away_score"] = a.get("away_score")
+                mu["home_categories_won"] = a.get("home_categories_won")
+                mu["away_categories_won"] = a.get("away_categories_won")
                 mu["week"] = a.get("week")
                 # Winner (if finalized)
                 if a.get("status") in ("completed", "final"):
-                    home = a.get("home_team_id")
-                    hs_s = float(a.get("home_score") or 0)
-                    as_s = float(a.get("away_score") or 0)
-                    if hs_s > as_s:
-                        mu["projected_winner"] = home
-                    elif as_s > hs_s:
-                        mu["projected_winner"] = a.get("away_team_id")
+                    winner = _settled_winner(a)
+                    if winner:
+                        mu["projected_winner"] = winner
 
     # Iter 196 — annotate per-round length + emit consolation
     _annotate_rounds_with_week_lengths(rounds, league.get("playoff_week_lengths"))
@@ -2492,6 +2502,8 @@ async def update_league(league_id: str, payload: LeagueUpdate, request: Request)
             # Make sure every team's category record is there to rank on, including weeks closed earlier.
             from services.category_record import rebuild_category_record
             await rebuild_category_record(db, str(league["_id"]))
+        from services.league_settings_history import record_settings_change
+        await record_settings_change(db, league_id, user, "commissioner" if is_comm else "co_commissioner", diff)
         await db.audit_log.insert_one({
             "league_id": league_id,
             "actor_id": user["_id"],

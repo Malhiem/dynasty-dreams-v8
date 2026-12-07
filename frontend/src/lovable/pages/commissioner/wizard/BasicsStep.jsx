@@ -3,6 +3,7 @@
  * Iter 228c — Basics step extracted from SetupWizard.jsx
  * Iter 232N.80 — Sandbox admins can bulk-add test teams in this step.
  */
+import { SCORING_FORMAT_LABELS, scoringFormatLabel } from "@/lovable/components/admin/scoringFormats";
 import { useState } from "react";
 import { Trophy, FlaskConical, Plus, RefreshCw } from "lucide-react";
 import { Input } from "@/components/ui/input";
@@ -14,7 +15,6 @@ import HelpTooltip from "@/components/ui/help-tooltip";
 import RotoSettingsPanel from "@/components/RotoSettingsPanel";
 
 const FORMAT_LABELS = { dynasty: "Dynasty", keeper: "Keeper", redraft: "Redraft" };
-const SCORING_LABELS = { head_to_head: "Head to Head", roto: "Roto", points: "Points" };
 
 export default function BasicsStep({ ctx }) {
   const {
@@ -106,7 +106,8 @@ export default function BasicsStep({ ctx }) {
             className="w-full mt-1 h-8 rounded-md border border-input bg-background px-2 text-sm font-bold"
             data-testid="wizard-scoring-select"
           >
-            {Object.entries(SCORING_LABELS).map(([v, label]) => (
+            {!SCORING_FORMAT_LABELS[scoringFormat] && <option value={scoringFormat}>{scoringFormatLabel(scoringFormat)}</option>}
+            {Object.entries(SCORING_FORMAT_LABELS).map(([v, label]) => (
               <option key={v} value={v}>{label}</option>
             ))}
           </select>
@@ -153,9 +154,9 @@ export default function BasicsStep({ ctx }) {
 
       {/* Iter 232N.86 — Rotisserie configuration (categories + period
           + tiebreak) surfaces here when the admin picks Roto scoring. */}
-      {scoringFormat === "roto" && league?.id && (
+      {(scoringFormat === "roto" || scoringFormat === "rotisserie" || scoringFormat === "h2h-categories" || scoringFormat === "h2h-each") && league?.id && (
         <div className="border-t border-border pt-3">
-          <RotoSettingsPanel leagueId={league.id} embedded />
+          <RotoSettingsPanel leagueId={league.id} embedded matchups={scoringFormat === "h2h-categories" || scoringFormat === "h2h-each"} />
         </div>
       )}
 

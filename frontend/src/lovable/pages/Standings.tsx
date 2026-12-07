@@ -50,6 +50,7 @@ interface StandingsTeam {
   ties: number;
   catRecord?: { wins: number; losses: number; ties: number } | null;
   standingsPts?: number | null;
+  rankedOnCategories?: boolean;
   points: number;
   pointsFor: number;
   pointsAgainst: number;
@@ -130,6 +131,7 @@ interface ColumnConfig {
   losses: boolean;
   ties: boolean;
   catRecord?: boolean;
+  matchupRecord?: boolean;
   last5: boolean;
   pf: boolean;
   pa: boolean;
@@ -175,9 +177,10 @@ const Sparkline = ({ results }: { results: ("W" | "L" | "T" | null)[] }) => {
 
 // ─── Customization Cog Modal ──────────────────────────────────────────────────
 const CustomizationModal = ({
-  open, onClose, columns, onColumnsChange, categoryLeague,
+  open, onClose, columns, onColumnsChange, categoryLeague, categoriesWon,
 }: {
   categoryLeague?: boolean;
+  categoriesWon?: boolean;
   open: boolean;
   onClose: () => void;
   columns: ColumnConfig;
@@ -191,6 +194,7 @@ const CustomizationModal = ({
     { key: "losses", label: "Losses (L)" },
     { key: "ties", label: "Ties (T)" },
     { key: "catRecord", label: "Category Record (category leagues)" },
+    { key: "matchupRecord", label: "Weekly matchup record W-L-T (categories-won leagues)" },
     { key: "last5", label: "Last 5 Sparkline" },
     { key: "pf", label: "Points For (PF)" },
     { key: "pa", label: "Points Against (PA)" },
@@ -209,11 +213,11 @@ const CustomizationModal = ({
         </DialogHeader>
         <p className="text-sm text-muted-foreground -mt-2">Toggle which columns appear in the standings table.</p>
         <div className="space-y-3 pt-1">
-          {columnDefs.filter(({ key }) => (categoryLeague ? !["pf", "pa", "diff"].includes(key) : key !== "catRecord")).map(({ key, label }) => (
+          {columnDefs.filter(({ key }) => (categoryLeague ? !["pf", "pa", "diff"].includes(key) : !["catRecord", "matchupRecord"].includes(key))).filter(({ key }) => key !== "matchupRecord" || categoriesWon).map(({ key, label }) => (
             <div key={key} className="flex items-center gap-3">
               <Checkbox
                 id={key}
-                checked={local[key]}
+                checked={!!local[key]}
                 onCheckedChange={() => toggle(key)}
               />
               <label htmlFor={key} className="text-sm cursor-pointer select-none">{label}</label>
@@ -284,6 +288,8 @@ const StandingsTable = ({
   const categoryLeague = teams.some((t) => t.catRecord);
   const showCatRecord = columns.catRecord !== false && categoryLeague;
   const showPoints = !categoryLeague;
+  // A league ranked on categories won hides the weekly W-L-T unless the manager turns it on (Customize).
+  const showWLT = !teams.some((t) => t.rankedOnCategories) || columns.matchupRecord === true;
   return (
   <div className="stat-card p-0 overflow-hidden">
     <div className="overflow-x-auto">
@@ -292,9 +298,9 @@ const StandingsTable = ({
           <tr className="border-b border-border bg-secondary/30 text-xs font-medium text-muted-foreground">
             <th className="w-8 py-2.5 text-center">#</th>
             <th className="py-2.5 text-left pl-2">Team</th>
-            {columns.wins && <th className="w-10 py-2.5 text-center">W</th>}
-            {columns.losses && <th className="w-10 py-2.5 text-center">L</th>}
-            {columns.ties && <th className="w-10 py-2.5 text-center">T</th>}
+            {showWLT && columns.wins && <th className="w-10 py-2.5 text-center">W</th>}
+            {showWLT && columns.losses && <th className="w-10 py-2.5 text-center">L</th>}
+            {showWLT && columns.ties && <th className="w-10 py-2.5 text-center">T</th>}
             {showCatRecord && <th className="w-24 py-2.5 text-center whitespace-nowrap" data-testid="standings-col-category-record">Cat. W-L-T</th>}
             {categoryLeague && <th className="w-12 py-2.5 text-center" data-testid="standings-col-points">Pts</th>}
             {columns.last5 && <th className="w-14 py-2.5 text-center">Last 5</th>}
@@ -385,9 +391,9 @@ const StandingsTable = ({
                     <ClinchBadges statuses={team.clinched} />
                   </div>
                 </td>
-                {columns.wins && <td className="py-2.5 text-center font-medium">{team.wins}</td>}
-                {columns.losses && <td className="py-2.5 text-center text-muted-foreground">{team.losses}</td>}
-                {columns.ties && <td className="py-2.5 text-center text-muted-foreground">{team.ties}</td>}
+                {showWLT && columns.wins && <td className="py-2.5 text-center font-medium">{team.wins}</td>}
+                {showWLT && columns.losses && <td className="py-2.5 text-center text-muted-foreground">{team.losses}</td>}
+                {showWLT && columns.ties && <td className="py-2.5 text-center text-muted-foreground">{team.ties}</td>}
                 {showCatRecord && <td className="py-2.5 text-center whitespace-nowrap" data-testid="standings-cell-category-record">{team.catRecord ? `${team.catRecord.wins}-${team.catRecord.losses}-${team.catRecord.ties}` : "—"}</td>}
                 {categoryLeague && <td className="py-2.5 text-center font-semibold" data-testid="standings-cell-points">{team.standingsPts ?? "—"}</td>}
                 {columns.last5 && <td className="py-2.5"><div className="flex justify-center"><Sparkline results={team.last5} /></div></td>}
@@ -786,6 +792,7 @@ const StandingsPage = () => {
         ties: t.ties || 0,
         catRecord: backend?.category_record ?? null,
         standingsPts: backend?.standings_points ?? null,
+        rankedOnCategories: !!backend?.ranked_on_categories,
         points: Math.round((t.points_for || 0) + (t.live_points || 0)),
         pointsFor: Math.round((t.points_for || 0) + (t.live_points || 0)),
         pointsAgainst: Math.round(t.points_against || 0),
@@ -1041,6 +1048,7 @@ const StandingsPage = () => {
 
       <CustomizationModal
         categoryLeague={liveTeams.some((t) => t.catRecord)}
+        categoriesWon={liveTeams.some((t) => t.rankedOnCategories)}
         open={cogOpen}
         onClose={() => setCogOpen(false)}
         columns={columns}
