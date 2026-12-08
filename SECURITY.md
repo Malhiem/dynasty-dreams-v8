@@ -232,3 +232,18 @@ ownership and lineup history) requires a signed-in member of that league
 (`routes/league_guards.require_league_member`); lists with no league filter are limited to the caller's own
 leagues (`member_league_ids`). `backend/tests/test_iter258_read_authorization.py` checks anonymous, outsider and
 member access. The admin account is only created when `ADMIN_PASSWORD` is set; there is no default password.
+
+## Admin access
+
+- **Tiers.** Admin tools follow the permission tier (user, moderator, admin, senior_admin; an account with only
+  `role=admin` counts as senior_admin). The league settings history and league search need admin; restoring a
+  settings change needs senior_admin. A read-only view-as session cannot use them. (`services/admin_access.py`)
+- **Changing tiers** (`POST /admin/platform/users/{id}/permission-tier`) is senior_admin only, needs a reason, is
+  audit-logged, cannot target yourself, and granting admin or senior_admin needs the granter's own password again.
+  Because a senior admin cannot change their own tier, another senior admin always remains.
+- **The first admin.** `ADMIN_EMAIL` / `ADMIN_PASSWORD` is a one-time bootstrap: the account is created only while
+  no senior admin exists, and an existing account's password is never overwritten (the disposable E2E stack, with
+  `E2E_MODE`, is the one exception). After that, senior admins promote named people from the dashboard and the
+  bootstrap account can be demoted. Several older admin endpoints in `routes/admin.py` (health, season totals, seeding
+  tools) still accept only the `ADMIN_EMAIL` account.
+

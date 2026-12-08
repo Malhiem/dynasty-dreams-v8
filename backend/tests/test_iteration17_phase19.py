@@ -82,9 +82,9 @@ class TestDraftPicks:
         assert names == {team["name"] for team in actual}
 
 
-# ── Evaluate conditions (no auth required) ────────────────────────────
+# ── Evaluate conditions (league members only) ────────────────────────────
 class TestEvaluateConditions:
-    def test_evaluate_no_auth(self, chris_session):
+    def test_evaluate_requires_a_league_member(self, chris_session):
         from pymongo import MongoClient
         with MongoClient(os.environ["MONGO_URL"]) as mongo:
             mongo[os.environ["DB_NAME"]].leagues.update_one({"_id": __import__("bson").ObjectId(ICE_KINGS_LID)}, {"$set": {"transactions_config.trades.conditional_trades_enabled": True}})
@@ -114,8 +114,9 @@ class TestEvaluateConditions:
         assert trade.get("conditional") is True
         assert isinstance(trade.get("conditions"), list) and len(trade["conditions"]) == 1
         tid = trade["_id"]
-        # Call evaluate with NO cookies/session
-        re = requests.post(f"{API}/trades/{tid}/evaluate-conditions")
+        # Evaluate needs a signed-in league member: refused without a session, allowed for the proposer
+        assert requests.post(f"{API}/trades/{tid}/evaluate-conditions").status_code == 401
+        re = chris_session.post(f"{API}/trades/{tid}/evaluate-conditions")
         assert re.status_code == 200, re.text
         body = re.json()
         assert "all_met" in body and "results" in body

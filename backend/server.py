@@ -1162,9 +1162,15 @@ async def startup():
     admin_email = os.environ.get("ADMIN_EMAIL", "admin@dynastydreams.com")
     admin_password = admin_seed_password(os.environ)
     existing = await db.users.find_one({"email": admin_email}) if admin_password else None
+    from services.admin_access import bootstrap_admin_action, senior_admin_count
+    action = "skip"
+    if admin_password:
+        action = bootstrap_admin_action(
+            existing is not None, await senior_admin_count(db) > 0,
+            os.environ.get("E2E_MODE", "").lower() in ("true", "1", "yes"))
     if not admin_password:
         logger.warning("ADMIN_PASSWORD is not set (or is the old default): no admin account is created or changed")
-    elif existing is None:
+    elif action == "create":
         hashed = hash_password(admin_password)
         await db.users.insert_one({
             "email": admin_email,
@@ -1174,9 +1180,9 @@ async def startup():
             "created_at": datetime.now(timezone.utc)
         })
         logger.info(f"Admin user created: {admin_email}")
-    elif not verify_password(admin_password, existing["password_hash"]):
+    elif action == "reset" and not verify_password(admin_password, existing["password_hash"]):
         await db.users.update_one({"email": admin_email}, {"$set": {"password_hash": hash_password(admin_password)}})
-        logger.info("Admin password updated")
+        logger.info("Admin password updated (E2E mode)")
     
     if os.environ.get("E2E_MODE", "").lower() in ("true", "1", "yes"):
         logger.info("E2E mode enabled; background workers are disabled")

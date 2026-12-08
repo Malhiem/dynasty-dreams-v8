@@ -36,23 +36,30 @@ def _is_site_admin(user: dict) -> bool:
     return user.get("email") == admin_email
 
 
+async def _require_tier(request: Request, minimum: str) -> dict:
+    """The signed-in user, who must hold at least this admin tier. A read-only view-as session can never act."""
+    from services.admin_access import has_tier
+    user = await _get_user(request)
+    if user.get("_impersonation_mode") == "read_only":
+        raise HTTPException(status_code=403, detail="Exit view-as mode to use admin tools")
+    if not has_tier(user, minimum):
+        raise HTTPException(status_code=403, detail=f"Requires {minimum.replace('_', ' ')} access")
+    return user
+
+
 @router.get("/admin/leagues/{league_id}/settings-history")
 async def admin_league_settings_history(league_id: str, request: Request):
-    """Site-admin only: a league's settings changes from the last 30 days, each with the previous value, so a
+    """Admin tier or higher: a league's settings changes from the last 30 days, each with the previous value, so a
     change can be undone on request."""
-    user = await _get_user(request)
-    if not _is_site_admin(user):
-        raise HTTPException(status_code=403, detail="Site admin only")
+    user = await _require_tier(request, "admin")
     from services.league_settings_history import RETENTION_DAYS, list_settings_history
     return {"league_id": league_id, "retention_days": RETENTION_DAYS, "changes": await list_settings_history(_db(), league_id)}
 
 
 @router.get("/admin/leagues/search")
 async def admin_league_search(request: Request, q: str = Query("", max_length=80)):
-    """Site-admin only: find a league by name or id, to look at its settings history."""
-    user = await _get_user(request)
-    if not _is_site_admin(user):
-        raise HTTPException(status_code=403, detail="Site admin only")
+    """Admin tier or higher: find a league by name or id, to look at its settings history."""
+    user = await _require_tier(request, "admin")
     q = q.strip()
     if len(q) < 2:
         return {"leagues": []}
@@ -70,10 +77,8 @@ async def admin_league_search(request: Request, q: str = Query("", max_length=80
 
 @router.post("/admin/leagues/{league_id}/settings-history/{entry_id}/restore")
 async def admin_restore_league_settings(league_id: str, entry_id: str, request: Request, through: bool = Query(False)):
-    """Site-admin only: undo one recorded settings change, or with `through=true` go back to before it, across every later change (see services/league_settings_history.restore_settings_change)."""
-    user = await _get_user(request)
-    if not _is_site_admin(user):
-        raise HTTPException(status_code=403, detail="Site admin only")
+    """Senior admin only: undo one recorded settings change, or with `through=true` go back to before it, across every later change (see services/league_settings_history.restore_settings_change)."""
+    user = await _require_tier(request, "senior_admin")
     from routes.leagues import _LEAGUE_UPDATE_ALLOWED
     from services.league_settings_history import RestoreError, restore_settings_change
     try:

@@ -77,3 +77,22 @@ def test_the_admin_account_is_never_seeded_with_a_built_in_password():
     assert admin_seed_password({"ADMIN_PASSWORD": ""}) is None
     assert admin_seed_password({"ADMIN_PASSWORD": "admin123"}) is None           # the old default
     assert admin_seed_password({"ADMIN_PASSWORD": "a-long-unique-secret"}) == "a-long-unique-secret"
+
+
+def test_the_environment_admin_is_only_a_one_time_bootstrap():
+    from services.admin_access import bootstrap_admin_action as act
+    assert act(account_exists=False, senior_admin_exists=False, e2e_mode=False) == "create"
+    assert act(account_exists=False, senior_admin_exists=True, e2e_mode=False) == "skip"    # already bootstrapped
+    assert act(account_exists=True, senior_admin_exists=True, e2e_mode=False) == "skip"     # never overwrite the password
+    assert act(account_exists=True, senior_admin_exists=False, e2e_mode=False) == "skip"
+    assert act(account_exists=True, senior_admin_exists=True, e2e_mode=True) == "reset"     # the throwaway E2E stack only
+
+
+def test_tiers_fall_back_on_the_legacy_role_like_the_admin_actions_do():
+    from services.admin_access import admin_tier, has_tier
+    assert admin_tier({"role": "admin"}) == "senior_admin"
+    assert admin_tier({"role": "admin", "permission_tier": "admin"}) == "admin"
+    assert admin_tier({"role": "user"}) == "user" and admin_tier(None) == "user"
+    assert has_tier({"permission_tier": "admin", "role": "admin"}, "admin")
+    assert not has_tier({"permission_tier": "admin", "role": "admin"}, "senior_admin")
+    assert not has_tier({"permission_tier": "moderator", "role": "admin"}, "admin")

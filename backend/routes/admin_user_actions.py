@@ -1230,6 +1230,19 @@ async def set_permission_tier(user_id: str, request: Request):
     reason = (payload.get("reason") or "").strip()
     if tier not in ("user", "moderator", "admin", "senior_admin"):
         raise HTTPException(status_code=400, detail="invalid tier")
+    # Only a senior admin gets here and cannot target themselves, so another senior admin always remains.
+    if str(u["_id"]) == str(admin["_id"]):
+        raise HTTPException(status_code=403, detail="You cannot change your own permission tier")
+    if tier in ("admin", "senior_admin"):          # granting admin access needs the granter's password again
+        import bcrypt
+        given = payload.get("password") or ""
+        stored = (await _db().users.find_one({"_id": ObjectId(str(admin["_id"]))}, {"password_hash": 1}) or {}).get("password_hash") or ""
+        try:
+            confirmed = bool(given) and bcrypt.checkpw(given.encode("utf-8"), stored.encode("utf-8"))
+        except ValueError:
+            confirmed = False
+        if not confirmed:
+            raise HTTPException(status_code=403, detail="Enter your password to grant admin access")
     # Sync the legacy `role` field too — moderator/admin/senior_admin all
     # map to `role='admin'` for backward compatibility with existing
     # admin-gated endpoints; user tier maps to `role='user'`.
