@@ -253,7 +253,9 @@ export default function ProfilePage() {
                     {rating.tier}
                   </Badge>
                   <div className="text-xs text-white/60 mt-1">
-                    Top {Math.max(0.1, (100 - rating.percentile).toFixed(1))}% across all players
+                    {rating.percentile == null
+                      ? `Unranked: ${rating.matchups_needed ?? 0} more rated matchup${rating.matchups_needed === 1 ? '' : 's'} to place`
+                      : `Top ${Math.max(0.1, (100 - rating.percentile).toFixed(1))}% across all players`}
                   </div>
                 </div>
               </div>

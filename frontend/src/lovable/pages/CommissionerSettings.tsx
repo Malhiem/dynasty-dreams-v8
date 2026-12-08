@@ -157,6 +157,9 @@ const CommissionerSettings = ({ leagueContext }) => {
 
   // ─── Privacy toggle (League Setup) ──────────────────────────────
   const [isPrivate, setIsPrivate] = useState<boolean>(false);
+  const [eloEnabled, setEloEnabled] = useState<boolean>(true);
+  const [eloLoading, setEloLoading] = useState(false);
+  const [pendingElo, setPendingElo] = useState<boolean | null>(null);
   const [privacyLoading, setPrivacyLoading] = useState<boolean>(false);
   const [recalcing, setRecalcing] = useState<boolean>(false);
 
@@ -180,6 +183,7 @@ const CommissionerSettings = ({ leagueContext }) => {
 
   useEffect(() => {
     setIsPrivate(!!activeLeague?.is_private);
+    setEloEnabled(activeLeague?.elo_enabled !== false);
   }, [activeLeague?.id, activeLeague?.is_private]);
 
   // ─── Hydrate scoring format from league data ───────────────────
@@ -397,6 +401,20 @@ const CommissionerSettings = ({ leagueContext }) => {
     }
   };
 
+  const applyEloChange = async (next: boolean) => {
+    if (!activeLeague?.id) return;
+    setEloLoading(true);
+    try {
+      const { data } = await api.put(`/leagues/${activeLeague.id}`, { elo_enabled: next });
+      setEloEnabled(data.elo_enabled !== false);
+      toast.success(next ? "ELO ratings are on" : "ELO ratings are off for this league");
+    } catch (e: any) {
+      toast.error("Failed to update ELO setting", { description: e?.response?.data?.detail || e?.message });
+    } finally {
+      setEloLoading(false);
+    }
+  };
+
   const recalcStats = async () => {
     if (!activeLeague?.id) return;
     setRecalcing(true);
@@ -566,6 +584,9 @@ const CommissionerSettings = ({ leagueContext }) => {
             <LeagueSetupTab
               isPrivate={isPrivate}
               togglePrivacy={togglePrivacy}
+              eloEnabled={eloEnabled}
+              requestEloChange={setPendingElo}
+              eloLoading={eloLoading}
               privacyLoading={privacyLoading}
               activeLeague={activeLeague}
               recalcStats={recalcStats}
@@ -693,6 +714,15 @@ const CommissionerSettings = ({ leagueContext }) => {
           detail="Changing the format mid-season can change the standings order and who is in the playoffs."
           onCancel={() => setPendingFormat(null)}
           onConfirm={() => { const f = pendingFormat; setPendingFormat(null); if (f) applyScoringFormatChange(f); }}
+        />
+        <ConfirmLeagueChange
+          open={pendingElo !== null}
+          title={pendingElo ? "Turn ELO ratings on for this league?" : "Turn ELO ratings off for this league?"}
+          detail={pendingElo
+            ? "Matchups closed from now on will update ratings again."
+            : "Matchups closed from now on will not change anyone's ELO and this league leaves the platform tiers. Ratings already earned here stay on teams' histories."}
+          onCancel={() => setPendingElo(null)}
+          onConfirm={() => { const v = pendingElo; setPendingElo(null); if (v !== null) applyEloChange(v); }}
         />
         <UnsavedScoringDialog open={showUnsavedDialog} saving={savingScoringFormat}
           onCancel={handleDialogCancel} onDiscard={handleDialogDiscard} onSave={handleDialogSave} />

@@ -106,6 +106,7 @@ class LeagueResponse(BaseModel):
     keepers_allowed: int
     entry_fee: Optional[float]
     is_private: bool
+    elo_enabled: bool = True      # False: the league is left out of skill ratings (ELO)
     status: str
     invite_code: Optional[str] = None
     created_at: datetime
@@ -323,6 +324,7 @@ async def create_league(input: LeagueCreate, request: Request):
         keepers_allowed=league_doc["keepers_allowed"],
         entry_fee=league_doc["entry_fee"],
         is_private=league_doc["is_private"],
+        elo_enabled=league_doc.get("elo_enabled") is not False,
         status=league_doc["status"],
         invite_code=league_doc.get("invite_code"),
         created_at=league_doc["created_at"],
@@ -351,6 +353,7 @@ def _league_to_response(league: dict) -> LeagueResponse:
         keepers_allowed=league["keepers_allowed"],
         entry_fee=league.get("entry_fee"),
         is_private=league["is_private"],
+        elo_enabled=league.get("elo_enabled") is not False,
         status=league["status"],
         invite_code=league.get("invite_code"),
         created_at=league["created_at"],
@@ -2051,6 +2054,7 @@ async def get_premium_status(league_id: str, request: Request):
 # provided keys are written. Audit log captures the diff with actor + role.
 class LeagueUpdate(BaseModel):
     is_private: Optional[bool] = None
+    elo_enabled: Optional[bool] = None
     name: Optional[str] = Field(default=None, max_length=120)
     # Roster shape
     roster_spots: Optional[int] = Field(default=None, ge=10, le=100)
@@ -2240,7 +2244,7 @@ class LeagueUpdate(BaseModel):
 
 
 _LEAGUE_UPDATE_ALLOWED = {
-    "is_private", "name", "roster_spots", "bench_spots", "minors_spots",
+    "is_private", "elo_enabled", "name", "roster_spots", "bench_spots", "minors_spots",
     # Iter 228m — Split Minors pool into skater + goalie sub-pools.
     "minors_split_enabled", "minors_skater_spots", "minors_goalie_spots",
     "scoring_format", "max_teams", "keepers_allowed", "entry_fee",
@@ -2605,9 +2609,10 @@ async def update_league(league_id: str, payload: LeagueUpdate, request: Request)
         "is_private": bool(fresh.get("is_private")),
     }
     for key in _LEAGUE_UPDATE_ALLOWED:
-        if key in ("name", "is_private"):
+        if key in ("name", "is_private", "elo_enabled"):
             continue
         out[key] = fresh.get(key)
+    out["elo_enabled"] = fresh.get("elo_enabled") is not False
     return out
 
 

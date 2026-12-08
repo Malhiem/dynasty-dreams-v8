@@ -98,11 +98,11 @@ async def test_team_rating_default_value():
             params={"league_id": "69e46af167999bfb85c39628"},
         )
         team_id = teams.json()[0]["id"]
-        r = await client.get(f"/api/teams/{team_id}/rating")
+        r = await client.get(f"/api/teams/{team_id}/rating", headers={"Authorization": f"Bearer {token}"})
         assert r.status_code == 200
         body = r.json()
         assert body["rating"] == 1500.0
-        assert body["tier"] in ("Veteran", "Rookie", "Contender", "All-Star",
+        assert body["tier"] in ("Unranked", "Veteran", "Rookie", "Contender", "All-Star",
                                 "Hall of Famer", "Elite", "Legend")
         assert "history" in body
 

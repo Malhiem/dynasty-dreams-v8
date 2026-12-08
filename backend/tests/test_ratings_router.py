@@ -74,10 +74,11 @@ async def test_user_rating_by_id_aggregates_over_teams():
             "name": "Tester", "username": "tester", "email": "t@e.com",
         })
         uid = str(u.inserted_id)
+        lid = str((await ctx.db.leagues.insert_one({"name": "Public", "is_private": False})).inserted_id)
         await ctx.db.teams.insert_many([
-            {"name": "Team A", "owner_id": uid, "rating": 1600,
+            {"league_id": lid, "name": "Team A", "owner_id": uid, "rating": 1600,
              "rating_history": [{"rating_after": 1500}, {"rating_after": 1700}]},
-            {"name": "Team B", "owner_id": uid, "rating": 1500,
+            {"league_id": lid, "name": "Team B", "owner_id": uid, "rating": 1500,
              "rating_history": [{"rating_after": 1500}, {"rating_after": 1500}]},
         ])
         r = await ctx.client.get(f"/api/users/{uid}/rating")
@@ -95,8 +96,9 @@ async def test_user_rating_by_username_is_case_insensitive():
             "name": "Mixed", "username": "MixedCase", "email": "m@e.com",
         })
         uid = str(u.inserted_id)
+        lid = str((await ctx.db.leagues.insert_one({"name": "Public", "is_private": False})).inserted_id)
         await ctx.db.teams.insert_one(
-            {"name": "T", "owner_id": uid, "rating": 1550, "rating_history": []},
+            {"league_id": lid, "name": "T", "owner_id": uid, "rating": 1550, "rating_history": []},
         )
         r = await ctx.client.get("/api/u/mixedcase/rating")
         assert r.status_code == 200

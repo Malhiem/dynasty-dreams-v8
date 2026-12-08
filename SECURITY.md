@@ -249,3 +249,10 @@ member access. The admin account is only created when `ADMIN_PASSWORD` is set; t
   player checks) need admin; everything else (seeding, season jobs, player imports, draft purge/restore) needs
   senior_admin. No admin tool depends on a specific email address.
 
+## Rating endpoints
+
+- `GET /api/leagues/{id}/rating` needs a league member; an opted-out league answers `enabled: false` with no team list.
+- `GET /api/teams/{id}/rating` is a 404 for private leagues unless the caller is a member, and for opted-out or sandbox
+  leagues. Only members get the match-by-match `history` (it names opponents).
+- `GET /api/users/{id}/rating` and `/api/u/{username}/rating` stay public lookups. Teams in private leagues count toward
+  the number but are only named to the user themselves; opted-out leagues are not counted at all.

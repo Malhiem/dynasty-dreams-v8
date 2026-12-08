@@ -87,7 +87,8 @@ async def _adjust_elo(db, m: dict, new_winner_side: str) -> None:
     if not he or not ae:
         return
     score_h = {"home": 1.0, "away": 0.0, "tie": 0.5}[new_winner_side]
-    new_h_after, new_a_after, new_delta = update_pair(he["rating_before"], ae["rating_before"], score_h)
+    k = float(he.get("k") or 32.0)       # the K this matchup was rated with (32 before provisional ratings existed)
+    new_h_after, new_a_after, new_delta = update_pair(he["rating_before"], ae["rating_before"], score_h, k)
     diff = new_delta - float(he.get("delta") or 0)
     if abs(diff) < 1e-9:
         return

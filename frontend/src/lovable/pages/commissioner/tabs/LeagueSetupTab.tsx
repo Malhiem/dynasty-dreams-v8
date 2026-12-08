@@ -28,6 +28,10 @@ interface LeagueSetupTabProps {
   isPrivate: boolean;
   togglePrivacy: () => void;
   privacyLoading: boolean;
+  // ELO ratings opt-out
+  eloEnabled?: boolean;
+  requestEloChange?: (next: boolean) => void;
+  eloLoading?: boolean;
   activeLeague: any;
   recalcStats: () => void;
   recalcing: boolean;
@@ -111,6 +115,32 @@ export default function LeagueSetupTab(p: LeagueSetupTabProps) {
 
   return (
     <div className="space-y-6" data-testid="commissioner-league-setup-tab">
+      {/* ─── ELO ratings opt-out ───────────────────────────── */}
+      <Card className="bg-card border-border" data-testid="league-elo-card">
+        <CardHeader>
+          <div className="flex items-start justify-between gap-4 flex-wrap">
+            <div className="max-w-xl">
+              <CardTitle>ELO ratings</CardTitle>
+              <CardDescription className="mt-1">
+                {p.eloEnabled === false
+                  ? "This league is not rated. Its results do not change anyone's ELO, count toward profile ratings, or appear in the platform tiers."
+                  : "Matchup results in this league update each team's ELO, which counts toward owners' profile ratings and platform tiers. Private leagues are rated too, but their team names stay hidden from non-members."}
+              </CardDescription>
+            </div>
+            <div className="flex items-center gap-3">
+              <span className="text-xs text-muted-foreground">Off</span>
+              <Switch
+                checked={p.eloEnabled !== false}
+                onCheckedChange={(v) => p.requestEloChange?.(!!v)}
+                disabled={p.eloLoading || !p.activeLeague?.id}
+                data-testid="league-elo-toggle"
+              />
+              <span className="text-xs text-muted-foreground">On</span>
+            </div>
+          </div>
+        </CardHeader>
+      </Card>
+
       {/* ─── Privacy + Recalc Stats ────────────────────────── */}
       <Card className="bg-card border-border" data-testid="league-privacy-card">
         <CardHeader>

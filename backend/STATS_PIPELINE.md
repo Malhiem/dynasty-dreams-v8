@@ -231,3 +231,20 @@ scoring formats into three families: **points** (total points, head-to-head poin
   categories; ties share it; a category nobody scored in, or everyone tied, is skipped). Stored in the snapshot as
   `category_awards`, shown as "Category Winner" banners in the Trophy Room, and switchable with the
   `category_winners` trophy toggle. Not given in points leagues.
+
+## ELO ratings
+
+Source: `backend/routes/ratings.py`. A closed matchup updates both teams (standard ELO, start 1500) and records
+`rating_before/after`, `delta` and the `k` it used in each team's `rating_history`.
+
+- **Opt-out.** A league with `elo_enabled: false` (League Administration > League Setup) or a Test Sandbox league is
+  not rated: closing a week there changes no rating, and its teams are left out of every pool and user rating.
+  The change goes through the normal settings history (30-day restore).
+- **League difficulty.** A team with no rating history starts from its owner's rating in other counting leagues
+  (matchup-weighted, pulled toward 1500 until the owner has 20 rated matchups) instead of a flat 1500, so a strong
+  league is made of strong ratings and beating its teams is worth more. Teams with fewer than 10 rated matchups use
+  K 48 (otherwise 32) so a new rating settles faster; each result is still zero-sum.
+- **Tiers.** Percentiles are taken only over teams that have 5 or more rated matchups in counting leagues with at
+  least 4 teams; below 5 rated matchups a team or user is `Unranked` (`percentile: null`, `provisional: true`). A
+  league's percentile compares its average with other qualifying leagues.
+- **Re-scoring** redoes a result from the stored pre-game ratings and the `k` that was stored with it (32 for old entries).
