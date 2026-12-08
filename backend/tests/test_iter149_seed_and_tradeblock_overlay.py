@@ -78,7 +78,7 @@ def test_admin_seed_pending_trade_route_registered():
 
 
 def test_admin_seed_pending_trade_requires_admin():
-    src = read_source(Path("/app/backend/routes") / "admin.py", encoding="utf-8")
+    src = read_source(Path(__file__).resolve().parent.parent / "routes" / "admin.py", encoding="utf-8")
     # Has the route + the site-admin gate
     assert "@router.post(\"/admin/seed/pending-trade\")" in src
     assert "_require_tier(request, \"senior_admin\")" in src
