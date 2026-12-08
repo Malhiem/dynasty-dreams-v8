@@ -81,7 +81,7 @@ def test_admin_seed_pending_trade_requires_admin():
     src = read_source(Path("/app/backend/routes") / "admin.py", encoding="utf-8")
     # Has the route + the site-admin gate
     assert "@router.post(\"/admin/seed/pending-trade\")" in src
-    assert "_is_site_admin(user)" in src
+    assert "_require_tier(request, \"senior_admin\")" in src
     # Creates pending + (when seed_terminal_fixtures) vetoed + executed
     assert '"status": status' in src or 'status: str' in src
     assert "seed_terminal_fixtures" in src

@@ -31,11 +31,6 @@ def _db(): return _deps["db"]
 async def _get_user(request): return await _deps["get_current_user"](request)
 
 
-def _is_site_admin(user: dict) -> bool:
-    admin_email = os.environ.get("ADMIN_EMAIL", "admin@dynastydreams.com")
-    return user.get("email") == admin_email
-
-
 async def _require_tier(request: Request, minimum: str) -> dict:
     """The signed-in user, who must hold at least this admin tier. A read-only view-as session can never act."""
     from services.admin_access import has_tier
@@ -95,9 +90,7 @@ async def admin_snapshot_ownership(request: Request):
     the natural 24h tick fires. Auth: only the user with email ==
     ADMIN_EMAIL can call this.
     """
-    user = await _get_user(request)
-    if not _is_site_admin(user):
-        raise HTTPException(status_code=403, detail="Site admin only")
+    user = await _require_tier(request, "senior_admin")
     from ownership_snapshot_worker import snapshot_once
     return await snapshot_once(_db())
 
@@ -109,9 +102,7 @@ async def admin_lock_scoring_rosters(request: Request):
     Body: { league_id: str, week?: int }
     Idempotent — safe to call multiple times.
     """
-    user = await _get_user(request)
-    if not _is_site_admin(user):
-        raise HTTPException(status_code=403, detail="Site admin only")
+    user = await _require_tier(request, "senior_admin")
     payload = await request.json()
     league_id = payload.get("league_id")
     if not league_id:
@@ -162,9 +153,7 @@ async def admin_health_deep(
 
     Auth: site admin only.
     """
-    user = await _get_user(request)
-    if not _is_site_admin(user):
-        raise HTTPException(status_code=403, detail="Site admin only")
+    user = await _require_tier(request, "admin")
 
     # ── DB liveness: motor admin.command("ping") with a short timeout ──
     db_info: dict = {"alive": False, "ping_ms": None, "error": None}
@@ -240,9 +229,7 @@ def stats_warnings(totals: dict, catchup: dict, failed_games: int, now=None) -> 
 @router.post("/admin/season-totals/refresh")
 async def admin_refresh_season_totals(request: Request):
     """Site-admin trigger: pull official NHL season totals onto players now."""
-    user = await _get_user(request)
-    if not _is_site_admin(user):
-        raise HTTPException(status_code=403, detail="Site admin only")
+    user = await _require_tier(request, "senior_admin")
     from services.season_totals import refresh_official_totals
     return await refresh_official_totals(_db())
 
@@ -251,9 +238,7 @@ async def admin_refresh_season_totals(request: Request):
 async def admin_run_game_catchup(request: Request, max_days: int = Query(10, ge=1, le=60)):
     """Site-admin trigger: record finished games the live worker missed
     (up to `max_days` days from the saved cursor)."""
-    user = await _get_user(request)
-    if not _is_site_admin(user):
-        raise HTTPException(status_code=403, detail="Site admin only")
+    user = await _require_tier(request, "senior_admin")
     from services.game_catchup import catch_up
     return await catch_up(_db(), max_days=max_days)
 
@@ -261,9 +246,7 @@ async def admin_run_game_catchup(request: Request, max_days: int = Query(10, ge=
 @router.get("/admin/stats-status")
 async def admin_stats_status(request: Request):
     """When season totals last refreshed and how far game catch-up has got."""
-    user = await _get_user(request)
-    if not _is_site_admin(user):
-        raise HTTPException(status_code=403, detail="Site admin only")
+    user = await _require_tier(request, "admin")
     db = _db()
     totals = await db.system_state.find_one({"_id": "season_totals"}) or {}
     catchup = await db.system_state.find_one({"_id": "game_catchup"}) or {}
@@ -318,9 +301,7 @@ async def admin_seed_pending_trade(body: SeedPendingTradeInput, request: Request
     state needs to be clean.
     """
     from datetime import datetime, timezone
-    user = await _get_user(request)
-    if not _is_site_admin(user):
-        raise HTTPException(status_code=403, detail="Site admin only")
+    user = await _require_tier(request, "senior_admin")
     db = _db()
 
     league = await db.leagues.find_one({"_id": ObjectId(body.league_id)})
@@ -447,9 +428,7 @@ async def admin_clear_trades(league_id: str = Query(...), request: Request = Non
     - Resets every `draft_picks.current_team_id` back to `original_team_id`
       (and clears `trade_history`).
     """
-    user = await _get_user(request)
-    if not _is_site_admin(user):
-        raise HTTPException(status_code=403, detail="Site admin only")
+    user = await _require_tier(request, "senior_admin")
     db = _db()
     trades_res = await db.trades.delete_many({"league_id": league_id})
     # Reset every draft pick to its original owner
@@ -481,9 +460,7 @@ async def admin_seed_draft_picks(
     rows that already exist so the endpoint can be re-run safely.
     """
     from datetime import datetime, timezone
-    user = await _get_user(request)
-    if not _is_site_admin(user):
-        raise HTTPException(status_code=403, detail="Site admin only")
+    user = await _require_tier(request, "senior_admin")
     db = _db()
     league = await db.leagues.find_one({"_id": ObjectId(league_id)})
     if not league:
@@ -540,9 +517,7 @@ async def admin_seed_trade_scenarios(league_id: str = Query(...), request: Reque
     Returns the trade IDs grouped by scenario name.
     """
     from datetime import datetime, timedelta, timezone
-    user = await _get_user(request)
-    if not _is_site_admin(user):
-        raise HTTPException(status_code=403, detail="Site admin only")
+    user = await _require_tier(request, "senior_admin")
     db = _db()
     league = await db.leagues.find_one({"_id": ObjectId(league_id)})
     if not league:
@@ -717,9 +692,7 @@ async def admin_list_archived_drafts(request: Request):
     `archived_at` DESC, with `days_until_purge` computed against the
     15-day TTL. Site-admin only.
     """
-    user = await _get_user(request)
-    if not _is_site_admin(user):
-        raise HTTPException(status_code=403, detail="Site admin only")
+    user = await _require_tier(request, "admin")
 
     from datetime import datetime as _dt, timezone as _tz, timedelta as _td
 
@@ -763,9 +736,7 @@ async def admin_purge_draft(draft_id: str, request: Request):
     can demonstrate the deletion was traceable (admin id, timestamp,
     pre-purge draft snapshot).
     """
-    user = await _get_user(request)
-    if not _is_site_admin(user):
-        raise HTTPException(status_code=403, detail="Site admin only")
+    user = await _require_tier(request, "senior_admin")
     try:
         draft = await _db().drafts.find_one({"_id": ObjectId(draft_id)})
     except Exception:
@@ -818,9 +789,7 @@ async def admin_restore_archived_draft(draft_id: str, request: Request):
     Iter 228f — writes an `admin_user_actions` audit row so the restore
     appears in the recent-admin-actions feed.
     """
-    user = await _get_user(request)
-    if not _is_site_admin(user):
-        raise HTTPException(status_code=403, detail="Site admin only")
+    user = await _require_tier(request, "senior_admin")
     try:
         draft = await _db().drafts.find_one({"_id": ObjectId(draft_id)})
     except Exception:
@@ -877,9 +846,7 @@ async def admin_draft_audit_log(draft_id: str, request: Request):
     inspect the full lifecycle (commissioner archive → admin purge /
     restore / auto-purge) without leaving the page.
     """
-    user = await _get_user(request)
-    if not _is_site_admin(user):
-        raise HTTPException(status_code=403, detail="Site admin only")
+    user = await _require_tier(request, "admin")
 
     rows = await _db().admin_user_actions.find({
         "metadata.draft_id": draft_id,
@@ -924,9 +891,7 @@ async def admin_verify_players(
     is already on file before manually inserting a new one. Filters
     mirror the public `/api/players` endpoint plus `league_status`.
     """
-    user = await _get_user(request)
-    if not _is_site_admin(user):
-        raise HTTPException(status_code=403, detail="Site admin only")
+    user = await _require_tier(request, "admin")
 
     query: dict = {}
     if search:
@@ -994,9 +959,7 @@ async def admin_create_player(req: AdminCreatePlayerRequest, request: Request):
     """Admin shortcut to add a new player record (e.g. a European/AHL/Junior
     prospect missing from the NHL feed). Generates a synthetic nhl_id in the
     9-digit reserved range so the upstream sync never collides."""
-    user = await _get_user(request)
-    if not _is_site_admin(user):
-        raise HTTPException(status_code=403, detail="Site admin only")
+    user = await _require_tier(request, "senior_admin")
 
     from datetime import datetime as _dt, timezone as _tz
     import secrets
@@ -1045,9 +1008,7 @@ async def admin_sync_draft_class(req: DraftClassSyncRequest, request: Request):
 
     Endpoint: https://api-web.nhle.com/v1/draft/rankings/{year}/{categoryId}
     """
-    user = await _get_user(request)
-    if not _is_site_admin(user):
-        raise HTTPException(status_code=403, detail="Site admin only")
+    user = await _require_tier(request, "senior_admin")
 
     import httpx
     import re
@@ -1164,9 +1125,7 @@ async def admin_bulk_import_players(req: BulkImportRequest, request: Request):
     CSV and POSTs the rows here. Admin only. Returns per-row outcomes
     so the UI can highlight skipped duplicates and errors.
     """
-    user = await _get_user(request)
-    if not _is_site_admin(user):
-        raise HTTPException(status_code=403, detail="Site admin only")
+    user = await _require_tier(request, "senior_admin")
 
     import secrets
     import re
@@ -1263,9 +1222,7 @@ async def admin_trigger_player_status_change(
     manually so the UX surfaces end-to-end without needing the ingestion
     job. Notifies every team currently rostering the player.
     """
-    user = await _get_user(request)
-    if not _is_site_admin(user):
-        raise HTTPException(status_code=403, detail="Site admin only")
+    user = await _require_tier(request, "senior_admin")
 
     # Optionally write through to the player doc so the rest of the app
     # (rosters, lineup checks, injury widgets) reflects the change.
@@ -1328,9 +1285,7 @@ async def admin_player_diff_sync(
     a future NHL data sync worker would call — this endpoint lets admins
     drive it end-to-end today.
     """
-    user = await _get_user(request)
-    if not _is_site_admin(user):
-        raise HTTPException(status_code=403, detail="Site admin only")
+    user = await _require_tier(request, "senior_admin")
 
     from services.nhl_sync_dispatcher import apply_player_diff_and_notify
     summary = await apply_player_diff_and_notify(
