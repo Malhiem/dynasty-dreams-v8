@@ -61,8 +61,8 @@ async def test_endpoints_follow_the_elo_privacy_rules():
         for name, flags in (("public", {}), ("private", {"is_private": True}), ("out", {"elo_enabled": False})):
             lid = str((await db.leagues.insert_one({"name": name, **flags})).inserted_id)
             ids[name] = str((await db.teams.insert_one({"league_id": lid, "name": f"T {name}", "owner_id": uid})).inserted_id)
-        assert (await ctx.client.get(f"/api/teams/{ids['public']}/lineup-efficiency")).status_code == 200
-        assert (await ctx.client.get(f"/api/teams/{ids['private']}/lineup-efficiency")).status_code == 404   # outsider
-        assert (await ctx.client.get(f"/api/teams/{ids['out']}/lineup-efficiency")).status_code == 404
+        assert (await ctx.client.get(f"/api/teams/{ids['public']}/manager-skill")).status_code == 200
+        assert (await ctx.client.get(f"/api/teams/{ids['private']}/manager-skill")).status_code == 404   # outsider
+        assert (await ctx.client.get(f"/api/teams/{ids['out']}/manager-skill")).status_code == 404
         body = (await ctx.client.get("/api/u/u261/manager-skill")).json()
-        assert [t["team_name"] for t in body["teams"]] == ["T public"] and body["provisional"] is True
+        assert [t["team_name"] for t in body["teams"]] == ["T public"] and body["lineup_provisional"] is True

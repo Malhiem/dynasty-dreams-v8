@@ -1495,6 +1495,13 @@ async def startup():
     except Exception as e:
         logger.error(f"trade_block_cleanup_worker failed to start: {e}")
 
+    # Manager skill (lineup efficiency, waiver value): nightly per-team cache that feeds percentiles and badges.
+    try:
+        from services.manager_skill import manager_skill_loop
+        asyncio.create_task(manager_skill_loop(db))
+    except Exception as e:
+        logger.error(f"manager_skill worker failed to start: {e}")
+
     # Iter 230e — NHL roster sync worker. Polls live NHL rosters every
     # 6h, routes diffs through the sync dispatcher so NHL ↔ AHL moves
     # auto-fire `player_sent_down` / `player_called_up` notifications

@@ -249,16 +249,29 @@ Source: `backend/routes/ratings.py`. A closed matchup updates both teams (standa
   league's percentile compares its average with other qualifying leagues.
 - **Re-scoring** redoes a result from the stored pre-game ratings and the `k` that was stored with it (32 for old entries).
 
-## Manager skill: lineup efficiency
+## Manager skill: lineup efficiency, waiver value, percentiles and badges
 
-Source: `backend/services/lineup_efficiency.py`, endpoints in `backend/routes/manager_skill.py`
-(`GET /api/teams/{id}/lineup-efficiency`, `GET /api/u/{username}/manager-skill`). Display only: it feeds no standings,
-tiebreaker or ELO.
+Sources: `services/lineup_efficiency.py`, `services/waiver_value.py`, `services/manager_skill.py`, endpoints in
+`routes/manager_skill.py` (`GET /api/teams/{id}/manager-skill`, `GET /api/u/{username}/manager-skill`). Display only:
+none of it feeds standings, tiebreakers or ELO.
 
-For every day a team's players had games, `actual` is the fantasy points of the players who counted (owned at puck
-drop and in an active section, the same rule as daily scoring) and `optimal` is the best lineup the team could have
-fielded that day from all players it owned who played. Slots: 2 C, LW, RW, a W flex, 2 D, a UTIL, and
-`league.goalie_slots` goalies (default 2, an assumption: the lineup code has no per-position active caps). Efficiency
-is the season's `actual / optimal`; a user's number pools points over their teams. Under 10 scored days it is
-`provisional`. Visibility matches ELO: opted-out and sandbox leagues are not counted, private-league teams are for
-members only, and a user's public number includes private leagues without naming them. Percentiles are not computed yet.
+**Lineup efficiency.** For every day a team's players had games, `actual` is the fantasy points of the players who
+counted (owned at puck drop and in an active section, the same rule as daily scoring) and `optimal` is the best
+lineup that day from all players the team owned who played. Slots: 2 C, LW, RW, a W flex, 2 D, a UTIL and
+`league.goalie_slots` goalies (default 2, an assumption: the lineup code has no per-position active caps).
+Efficiency is the season's `actual / optimal`; a user's number pools points over their teams.
+
+**Waiver value.** For each add (ownership source `add` or `waiver`): the points the added player scored while in an
+active slot, minus the points of the player dropped in the same transaction (a release within 2 minutes on the same
+team, not a trade/admin move) over the same window, capped at +/-100 per add. No drop counts as 0. A benched add earns
+nothing and a bad swap is negative, so churn is neutral in expectation. Trades and draft value are not scored.
+
+**Cache and percentiles.** `manager_skill` holds one document per team, rebuilt nightly by a leased worker and on
+demand when a team has none or a stale (over 26 hours) one. Percentiles compare with every qualifying team (league not
+opted out or a sandbox, at least 4 teams): lineup needs 10 scored game days, waiver value needs 3 adds, otherwise the
+measure is `provisional` with no percentile and no badge.
+
+**Badges.** Lineup Genius (lineup efficiency) and Waiver Wizard (waiver value) at Top 25%, 10%, 5% and 1%; a manager
+shows the best level reached. Visibility matches ELO: opted-out and sandbox leagues are not counted, private-league
+teams are for members only, and a user's public number includes private leagues without naming them. Members also see
+a team's best and worst adds.

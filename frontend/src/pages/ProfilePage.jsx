@@ -272,23 +272,41 @@ export default function ProfilePage() {
           </section>
         )}
 
-        {skill && skill.lineup_efficiency != null && (
+        {skill && (skill.lineup_efficiency != null || skill.waiver_adds > 0) && (
           <section data-testid="profile-skill-card">
-            <div className="rounded-2xl p-5 bg-white/5 border border-white/10 flex items-center justify-between gap-4 flex-wrap">
-              <div>
-                <div className="text-[10px] uppercase text-white/60 tracking-wider">Lineup efficiency</div>
-                <div className="text-3xl font-black text-white tabular-nums" data-testid="profile-lineup-efficiency">
-                  {(skill.lineup_efficiency * 100).toFixed(1)}%
+            <div className="rounded-2xl p-5 bg-white/5 border border-white/10 space-y-4">
+              {skill.badges?.length > 0 && (
+                <div className="flex flex-wrap gap-2" data-testid="profile-skill-badges">
+                  {skill.badges.map((b) => (
+                    <Badge key={b.key} className="bg-amber-500/20 text-amber-300 border-amber-500/40" data-testid={`profile-badge-${b.key}`}>
+                      {b.name} · {b.level}
+                    </Badge>
+                  ))}
                 </div>
-                <div className="text-xs text-white/60 mt-1">
-                  {skill.provisional
-                    ? `Provisional: ${skill.days_scored} game day${skill.days_scored === 1 ? '' : 's'} so far (needs ${skill.min_days_for_score})`
-                    : 'Share of the best possible lineup that was started'}
+              )}
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <div className="text-[10px] uppercase text-white/60 tracking-wider">Lineup efficiency</div>
+                  <div className="text-3xl font-black text-white tabular-nums" data-testid="profile-lineup-efficiency">
+                    {skill.lineup_efficiency == null ? '-' : `${(skill.lineup_efficiency * 100).toFixed(1)}%`}
+                  </div>
+                  <div className="text-xs text-white/60 mt-1">
+                    {skill.lineup_provisional
+                      ? `Provisional: ${skill.days_scored} game day${skill.days_scored === 1 ? '' : 's'} so far (needs ${skill.min_days_for_score})`
+                      : `Top ${Math.max(0.1, +(100 - skill.lineup_percentile).toFixed(1))}% of managers · ${Math.round(skill.left_on_bench)} pts left on the bench`}
+                  </div>
                 </div>
-              </div>
-              <div className="text-right">
-                <div className="text-[10px] uppercase text-white/60 tracking-wider">Left on the bench</div>
-                <div className="text-2xl font-bold text-white tabular-nums">{Math.round(skill.left_on_bench)} pts</div>
+                <div>
+                  <div className="text-[10px] uppercase text-white/60 tracking-wider">Waiver value</div>
+                  <div className="text-3xl font-black text-white tabular-nums" data-testid="profile-waiver-value">
+                    {skill.waiver_value > 0 ? '+' : ''}{Math.round(skill.waiver_value)} pts
+                  </div>
+                  <div className="text-xs text-white/60 mt-1">
+                    {skill.waiver_provisional
+                      ? `Provisional: ${skill.waiver_adds} add${skill.waiver_adds === 1 ? '' : 's'} so far (needs ${skill.min_adds_for_waiver})`
+                      : `Top ${Math.max(0.1, +(100 - skill.waiver_percentile).toFixed(1))}% of managers · net of players dropped`}
+                  </div>
+                </div>
               </div>
             </div>
           </section>
