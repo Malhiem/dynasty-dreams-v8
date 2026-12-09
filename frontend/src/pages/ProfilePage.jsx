@@ -43,6 +43,7 @@ export default function ProfilePage() {
   const { username } = useParams();
   const [profile, setProfile] = useState(null);
   const [rating, setRating] = useState(null);
+  const [skill, setSkill] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [copied, setCopied] = useState(false);
@@ -66,6 +67,8 @@ export default function ProfilePage() {
             .get(`${BACKEND_URL}/api/u/${username}/rating`)
             .catch(() => null);
           if (usersLookup?.data) setRating(usersLookup.data);
+          const skillLookup = await axios.get(`${BACKEND_URL}/api/u/${username}/manager-skill`).catch(() => null);
+          if (skillLookup?.data) setSkill(skillLookup.data);
         } catch (e) {
           /* noop */
         }
@@ -264,6 +267,28 @@ export default function ProfilePage() {
                 <div className="text-3xl font-black text-white tabular-nums">
                   {Math.round(rating.peak_rating)}
                 </div>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {skill && skill.lineup_efficiency != null && (
+          <section data-testid="profile-skill-card">
+            <div className="rounded-2xl p-5 bg-white/5 border border-white/10 flex items-center justify-between gap-4 flex-wrap">
+              <div>
+                <div className="text-[10px] uppercase text-white/60 tracking-wider">Lineup efficiency</div>
+                <div className="text-3xl font-black text-white tabular-nums" data-testid="profile-lineup-efficiency">
+                  {(skill.lineup_efficiency * 100).toFixed(1)}%
+                </div>
+                <div className="text-xs text-white/60 mt-1">
+                  {skill.provisional
+                    ? `Provisional: ${skill.days_scored} game day${skill.days_scored === 1 ? '' : 's'} so far (needs ${skill.min_days_for_score})`
+                    : 'Share of the best possible lineup that was started'}
+                </div>
+              </div>
+              <div className="text-right">
+                <div className="text-[10px] uppercase text-white/60 tracking-wider">Left on the bench</div>
+                <div className="text-2xl font-bold text-white tabular-nums">{Math.round(skill.left_on_bench)} pts</div>
               </div>
             </div>
           </section>

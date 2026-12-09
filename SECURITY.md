@@ -256,3 +256,5 @@ member access. The admin account is only created when `ADMIN_PASSWORD` is set; t
   leagues. Only members get the match-by-match `history` (it names opponents).
 - `GET /api/users/{id}/rating` and `/api/u/{username}/rating` stay public lookups. Teams in private leagues count toward
   the number but are only named to the user themselves; opted-out leagues are not counted at all.
+- `GET /api/teams/{id}/lineup-efficiency` and `GET /api/u/{username}/manager-skill` follow the same rules: private-league
+  teams are members-only, opted-out and sandbox leagues are not counted, and private leagues are never named to others.

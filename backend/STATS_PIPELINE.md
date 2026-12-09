@@ -248,3 +248,17 @@ Source: `backend/routes/ratings.py`. A closed matchup updates both teams (standa
   least 4 teams; below 5 rated matchups a team or user is `Unranked` (`percentile: null`, `provisional: true`). A
   league's percentile compares its average with other qualifying leagues.
 - **Re-scoring** redoes a result from the stored pre-game ratings and the `k` that was stored with it (32 for old entries).
+
+## Manager skill: lineup efficiency
+
+Source: `backend/services/lineup_efficiency.py`, endpoints in `backend/routes/manager_skill.py`
+(`GET /api/teams/{id}/lineup-efficiency`, `GET /api/u/{username}/manager-skill`). Display only: it feeds no standings,
+tiebreaker or ELO.
+
+For every day a team's players had games, `actual` is the fantasy points of the players who counted (owned at puck
+drop and in an active section, the same rule as daily scoring) and `optimal` is the best lineup the team could have
+fielded that day from all players it owned who played. Slots: 2 C, LW, RW, a W flex, 2 D, a UTIL, and
+`league.goalie_slots` goalies (default 2, an assumption: the lineup code has no per-position active caps). Efficiency
+is the season's `actual / optimal`; a user's number pools points over their teams. Under 10 scored days it is
+`provisional`. Visibility matches ELO: opted-out and sandbox leagues are not counted, private-league teams are for
+members only, and a user's public number includes private leagues without naming them. Percentiles are not computed yet.
