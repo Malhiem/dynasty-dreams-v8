@@ -18,6 +18,7 @@ from datetime import date, datetime, timedelta, timezone
 from bson import ObjectId
 
 from services.lineup_efficiency import _active_at, _utc
+from services.player_points import load_games, points_between
 
 ADD_CAP = 100.0
 PAIR_SECONDS = 120                  # a drop within this long of an add on the same team is the same transaction
@@ -43,8 +44,6 @@ def pair_drop(add: dict, releases: list[dict]):
 
 
 async def team_waiver_value(db, league: dict, team_id: str, start: date, end: date) -> dict:
-    from utils.game_allocation import _build_game_date_map, _parse_game_date, calc_game_fpts_from_live
-
     league_id = str(league["_id"])
     lo = datetime.combine(start, datetime.min.time(), tzinfo=timezone.utc)
     hi = datetime.combine(end, datetime.min.time(), tzinfo=timezone.utc) + timedelta(days=1)
@@ -61,39 +60,18 @@ async def team_waiver_value(db, league: dict, team_id: str, start: date, end: da
     lineup: dict[str, list] = {}
     async for p in db.lineup_status_periods.find({"team_id": team_id, "league_id": league_id, "player_id": {"$in": list(ids)}}):
         lineup.setdefault(p["player_id"], []).append(p)
-    players = {str(p["_id"]): p for p in await db.players.find(
-        {"_id": {"$in": [ObjectId(i) for i in ids]}}, {"name": 1, "position": 1, "player_type": 1, "live_stats": 1}).to_list(2000)}
-    game_ids = []
-    for p in players.values():
-        for gid in (p.get("live_stats") or {}):
-            try:
-                game_ids.append(int(gid))
-            except (TypeError, ValueError):
-                pass
-    starts = await _build_game_date_map(db, game_ids)
-    config = await db.scoring_configs.find_one({"league_id": league_id})
-
-    def games(pid: str):
-        p = players.get(pid) or {}
-        goalie = p.get("player_type") == "goalie" or p.get("position") == "G"
-        for gid, ls in (p.get("live_stats") or {}).items():
-            try:
-                at = starts.get(int(gid))
-            except (TypeError, ValueError):
-                at = None
-            at = _utc(at or _parse_game_date(ls.get("updated_at")))
-            if at is not None:
-                yield at, calc_game_fpts_from_live(ls, goalie, config)
+    names = {str(p["_id"]): p.get("name") for p in await db.players.find({"_id": {"$in": [ObjectId(i) for i in ids]}}, {"name": 1}).to_list(2000)}
+    all_games = await load_games(db, league_id, ids)
 
     now = datetime.now(timezone.utc)
     rows = []
     for add, drop in pairs:
         t0 = _utc(add["acquired_at"])
         t1 = min(_utc(add.get("released_at")) or now, hi)
-        produced = sum(f for at, f in games(add["player_id"]) if t0 <= at < t1 and _active_at(lineup.get(add["player_id"], []), at))
-        given_up = sum(f for at, f in games(drop["player_id"]) if t0 <= at < t1) if drop else 0.0
-        rows.append({"player_id": add["player_id"], "name": (players.get(add["player_id"]) or {}).get("name"),
-                     "dropped": (players.get(drop["player_id"]) or {}).get("name") if drop else None,
+        produced = points_between(all_games[add["player_id"]], t0, t1, lambda at: _active_at(lineup.get(add["player_id"], []), at))
+        given_up = points_between(all_games[drop["player_id"]], t0, t1) if drop else 0.0
+        rows.append({"player_id": add["player_id"], "name": names.get(add["player_id"]),
+                     "dropped": names.get(drop["player_id"]) if drop else None,
                      "produced": round(produced, 2), "given_up": round(given_up, 2),
                      "value": add_value(produced, given_up)})
     return _summary(rows)

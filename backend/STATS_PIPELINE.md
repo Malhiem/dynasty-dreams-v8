@@ -249,7 +249,7 @@ Source: `backend/routes/ratings.py`. A closed matchup updates both teams (standa
   league's percentile compares its average with other qualifying leagues.
 - **Re-scoring** redoes a result from the stored pre-game ratings and the `k` that was stored with it (32 for old entries).
 
-## Manager skill: lineup efficiency, waiver value, percentiles and badges
+## Manager skill: lineup efficiency, waiver, draft and trade value, percentiles and badges
 
 Sources: `services/lineup_efficiency.py`, `services/waiver_value.py`, `services/manager_skill.py`, endpoints in
 `routes/manager_skill.py` (`GET /api/teams/{id}/manager-skill`, `GET /api/u/{username}/manager-skill`). Display only:
@@ -266,12 +266,27 @@ active slot, minus the points of the player dropped in the same transaction (a r
 team, not a trade/admin move) over the same window, capped at +/-100 per add. No drop counts as 0. A benched add earns
 nothing and a bad swap is negative, so churn is neutral in expectation. Trades and draft value are not scored.
 
+**Draft value** (`services/draft_value.py`). In a completed draft each drafted player gets his points in the 365 days
+after the pick. The slot equivalent of overall pick k is the k-th best total in that draft, and a pick is worth the
+player's points minus that, capped at +/-150, credited to the team that made the pick. It is zero-sum per draft and
+needs no outside rankings. A draft is scored once a season of games has passed; before that its picks are pending.
+
+**Trade value** (`services/trade_value.py`). For an executed two-team trade, a side's value is what its incoming assets
+produced for it minus what the other side's incoming assets produced for it (zero-sum, capped at +/-150). A player
+counts for the points he scores on the receiving team while in an active slot, until he leaves it or the horizon ends.
+A pick counts as the player it became: when the pick is used, that player's production from then on counts for the team
+that made the pick (a pick the receiver traded on counts 0 here; it belongs to its own trade). A prospect counts like
+any player, so nothing until he plays. Futures take time: a trade is **pending**, with no verdict, percentile or badge,
+until the horizon has passed (730 days if either side got a pick or a prospect, 365 for veterans only) and every pick
+in it has been used. So a star-for-futures trade shows as pending while the picks are unspent, then settles on what the
+futures actually delivered against the star. Multi-team trades are not scored.
+
 **Cache and percentiles.** `manager_skill` holds one document per team, rebuilt nightly by a leased worker and on
 demand when a team has none or a stale (over 26 hours) one. Percentiles compare with every qualifying team (league not
-opted out or a sandbox, at least 4 teams): lineup needs 10 scored game days, waiver value needs 3 adds, otherwise the
+opted out or a sandbox, at least 4 teams): lineup needs 10 scored game days, waiver value 3 adds, draft value 5 scored picks, trade value 3 settled trades, otherwise the
 measure is `provisional` with no percentile and no badge.
 
-**Badges.** Lineup Genius (lineup efficiency) and Waiver Wizard (waiver value) at Top 25%, 10%, 5% and 1%; a manager
+**Badges.** Lineup Genius, Waiver Wizard, Draft Savant and Trade Shark at Top 25%, 10%, 5% and 1%; a manager
 shows the best level reached. Visibility matches ELO: opted-out and sandbox leagues are not counted, private-league
 teams are for members only, and a user's public number includes private leagues without naming them. Members also see
-a team's best and worst adds.
+a team's best and worst adds, picks and trades.

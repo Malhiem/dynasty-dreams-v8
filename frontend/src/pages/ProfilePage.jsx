@@ -272,7 +272,7 @@ export default function ProfilePage() {
           </section>
         )}
 
-        {skill && (skill.lineup_efficiency != null || skill.waiver_adds > 0) && (
+        {skill && (skill.lineup_efficiency != null || skill.waiver_adds > 0 || skill.draft_picks > 0 || skill.draft_pending > 0 || skill.trades_resolved > 0 || skill.trades_pending > 0) && (
           <section data-testid="profile-skill-card">
             <div className="rounded-2xl p-5 bg-white/5 border border-white/10 space-y-4">
               {skill.badges?.length > 0 && (
@@ -305,6 +305,28 @@ export default function ProfilePage() {
                     {skill.waiver_provisional
                       ? `Provisional: ${skill.waiver_adds} add${skill.waiver_adds === 1 ? '' : 's'} so far (needs ${skill.min_adds_for_waiver})`
                       : `Top ${Math.max(0.1, +(100 - skill.waiver_percentile).toFixed(1))}% of managers · net of players dropped`}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] uppercase text-white/60 tracking-wider">Draft value</div>
+                  <div className="text-3xl font-black text-white tabular-nums" data-testid="profile-draft-value">
+                    {skill.draft_value > 0 ? '+' : ''}{Math.round(skill.draft_value)} pts
+                  </div>
+                  <div className="text-xs text-white/60 mt-1">
+                    {skill.draft_provisional
+                      ? `Provisional: ${skill.draft_picks} scored pick${skill.draft_picks === 1 ? '' : 's'} (needs ${skill.min_picks_for_draft}), ${skill.draft_pending} still in their first season`
+                      : `Top ${Math.max(0.1, +(100 - skill.draft_percentile).toFixed(1))}% of managers · picks vs the slot they were taken at`}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] uppercase text-white/60 tracking-wider">Trade value</div>
+                  <div className="text-3xl font-black text-white tabular-nums" data-testid="profile-trade-value">
+                    {skill.trade_value > 0 ? '+' : ''}{Math.round(skill.trade_value)} pts
+                  </div>
+                  <div className="text-xs text-white/60 mt-1">
+                    {skill.trade_provisional
+                      ? `Provisional: ${skill.trades_resolved} settled trade${skill.trades_resolved === 1 ? '' : 's'} (needs ${skill.min_trades_for_trade}), ${skill.trades_pending} still playing out`
+                      : `Top ${Math.max(0.1, +(100 - skill.trade_percentile).toFixed(1))}% of managers · ${skill.trades_pending} still playing out`}
                   </div>
                 </div>
               </div>
