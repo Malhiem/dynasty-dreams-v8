@@ -29,7 +29,7 @@ async def player(db, name, goals, at, ptype="skater", pos="C"):
 async def test_draft_value_is_zero_sum_against_the_slot_and_pending_until_the_window_passes():
     async with isolated_router_app(skill_routes) as ctx:
         db = ctx.db
-        for age, expect_resolved in ((400, True), (10, False)):
+        for age, expect_resolved in ((1500, True), (10, False)):
             lid = str((await db.leagues.insert_one({"name": f"L{age}"})).inserted_id)
             at = NOW - age * DAY
             picks = []

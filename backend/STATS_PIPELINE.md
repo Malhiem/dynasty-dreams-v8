@@ -266,10 +266,10 @@ active slot, minus the points of the player dropped in the same transaction (a r
 team, not a trade/admin move) over the same window, capped at +/-100 per add. No drop counts as 0. A benched add earns
 nothing and a bad swap is negative, so churn is neutral in expectation. Trades and draft value are not scored.
 
-**Draft value** (`services/draft_value.py`). In a completed draft each drafted player gets his points in the 365 days
-after the pick. The slot equivalent of overall pick k is the k-th best total in that draft, and a pick is worth the
+**Draft value** (`services/draft_value.py`). In a completed draft each drafted player gets his points in the sport's futures
+horizon after the pick (hockey: four years, as for trades). The slot equivalent of overall pick k is the k-th best total in that draft, and a pick is worth the
 player's points minus that, capped at +/-150, credited to the team that made the pick. It is zero-sum per draft and
-needs no outside rankings. A draft is scored once a season of games has passed; before that its picks are pending.
+needs no outside rankings. A draft is scored once the whole window since its last pick has passed; before that its picks are pending.
 
 **Trade value** (`services/trade_value.py`). For an executed two-team trade, a side's value is what its incoming assets
 produced for it minus what the other side's incoming assets produced for it (zero-sum, capped at +/-150). A player
