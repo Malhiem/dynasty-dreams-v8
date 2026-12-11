@@ -379,29 +379,11 @@ async def get_team_compliance(team_id: str, request: Request):
     team = team_doc
     league = await db.leagues.find_one({"_id": ObjectId(team["league_id"])})
 
-    reasons: list[dict] = []
     roster_ids = team.get("roster") or []
     roster_count = len(roster_ids)
     max_roster = int((league or {}).get("roster_spots") or 25)
 
-    # Iter 230o — empty rosters must surface as non-compliant. A team
-    # with zero players cannot field a lineup and skips every other
-    # downstream check (salary cap, IR, minors) silently, which used
-    # to mis-render expansion / abandoned teams (e.g. Hamilton Coyotes)
-    # as "Compliant" in the Roster Status tile.
-    if roster_count == 0:
-        reasons.append({
-            "code": "empty_roster",
-            "label": "Roster is empty",
-            "detail": f"Team has 0 players on the roster (league requires up to {max_roster}). Draft or claim players to field a lineup.",
-        })
-    elif roster_count > max_roster:
-        reasons.append({
-            "code": "too_many_players",
-            "label": "Too many players on the roster",
-            "detail": f"{roster_count} on roster vs limit {max_roster}",
-        })
-
+    # An empty roster is non-compliant too: a team with zero players cannot field a lineup (iter 230o).
     salary_used = float(team.get("salary_used") or 0.0)
     salary_cap = (league or {}).get("salary_cap")
     if (league or {}).get("salary_cap_enabled") and salary_cap is not None:
@@ -409,65 +391,10 @@ async def get_team_compliance(team_id: str, request: Request):
             salary_used = await _recompute_team_salary_used(team_id)
         except Exception:
             pass
-    if (league or {}).get("salary_cap_enabled") and salary_cap is not None and salary_used > salary_cap:
-        reasons.append({
-            "code": "over_salary_cap",
-            "label": "Over the salary cap",
-            "detail": f"${salary_used:,.0f} used vs ${salary_cap:,.0f} cap",
-        })
-
+    from services.roster_compliance import load_players, roster_reasons
     lineup = team.get("lineup") or {}
-    if lineup and roster_ids:
-        try:
-            obj_ids = [ObjectId(pid) for pid in roster_ids]
-        except Exception:
-            obj_ids = []
-        players = await db.players.find(
-            {"_id": {"$in": obj_ids}},
-            {"name": 1, "position": 1, "games_played": 1, "birth_date": 1,
-             "injury_status": 1, "injury_type": 1, "status": 1},
-        ).to_list(200)
-        max_age = int((league or {}).get("minors_max_age") or 22)
-        max_games = int((league or {}).get("minors_max_career_games") or 25)
-
-        def _age_of(p):
-            bd = p.get("birth_date")
-            if not bd:
-                return None
-            try:
-                bd_dt = datetime.fromisoformat(bd.split("T")[0]) if isinstance(bd, str) else bd
-                return (datetime.now(timezone.utc).replace(tzinfo=None) - bd_dt).days // 365
-            except Exception:
-                return None
-
-        for p in players:
-            pid = str(p["_id"])
-            slot_info = lineup.get(pid)
-            if not slot_info:
-                continue
-            section = (slot_info.get("section") or "").lower()
-            if section == "ir":
-                injury = (p.get("injury_status") or p.get("status") or "").lower()
-                if not injury or injury in ("healthy", "active", "ok"):
-                    reasons.append({
-                        "code": "healthy_on_ir",
-                        "label": "Healthy player on IR",
-                        "detail": f"{p.get('name')} is on IR but has no injury status",
-                        "player_id": pid,
-                        "player_name": p.get("name"),
-                    })
-            elif section == "minors":
-                gp = int(p.get("games_played") or 0)
-                age = _age_of(p)
-                eligible = (gp <= max_games) or (age is not None and age <= max_age)
-                if not eligible:
-                    reasons.append({
-                        "code": "minor_ineligible",
-                        "label": "Minor league player ineligible to be on minors",
-                        "detail": f"{p.get('name')} ({age}y, {gp} GP) exceeds league minors caps ({max_age}y / {max_games} GP)",
-                        "player_id": pid,
-                        "player_name": p.get("name"),
-                    })
+    players = await load_players(db, roster_ids) if lineup and roster_ids else {}
+    reasons = roster_reasons(league or {}, roster_ids, lineup, players, salary_used)
 
     compliant = len(reasons) == 0
 

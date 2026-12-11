@@ -258,3 +258,12 @@ member access. The admin account is only created when `ADMIN_PASSWORD` is set; t
   the number but are only named to the user themselves; opted-out leagues are not counted at all.
 - `GET /api/teams/{id}/manager-skill` and `GET /api/u/{username}/manager-skill` follow the same rules: private-league
   teams are members-only, opted-out and sandbox leagues are not counted, and private leagues are never named to others. Only members see the names behind a team's best and worst adds, picks and trades.
+
+## Trade roster pre-set
+
+- `GET/PUT /api/trades/{id}/incoming-roster` are for the owners (or co-owners) of a team that receives players in the
+  trade. Anyone else, including other league members, gets a 404 so the trade's existence isn't confirmed; a trade that
+  isn't `pending` (processing) answers 409.
+- `PUT` validates every choice server-side: the player must be coming to the caller's team, the section must be Bench,
+  IR or Minors, IR/Minors eligibility is checked against the league's rules (`ir_eligibility_modes`, minors age and
+  games-played limits) and the section must have room. The client's eligibility display is a convenience only.

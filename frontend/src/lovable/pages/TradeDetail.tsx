@@ -29,6 +29,7 @@ import { toast } from "sonner";
 import api from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { TradeThreadTimeline } from "@/lovable/components/trade/TradeThreadTimeline";
+import { IncomingRosterCard } from "@/lovable/components/trade/IncomingRosterCard";
 
 const STATUS_META: Record<string, { label: string; tone: string }> = {
   proposed: { label: "Awaiting Response", tone: "bg-amber-500/20 text-amber-300" },
@@ -295,6 +296,8 @@ export default function TradeDetail() {
             )}
           </CardContent>
         </Card>
+
+        {status === "pending" && tradeId && <IncomingRosterCard tradeId={tradeId} />}
 
         {/* Action row — Iter 231k: mobile-friendly. On small screens the
             buttons stack full-width with a comfortable 44px+ touch target

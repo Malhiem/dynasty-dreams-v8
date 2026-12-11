@@ -729,6 +729,8 @@ async def _execute_multi_party_trade_impl(trade: dict) -> dict:
         await _db().teams.update_one({"_id": ObjectId(tid)}, {"$set": {"roster": roster}})
 
     await _record_scoring_moves(trade, moves)
+    from services.trade_presets import apply_at_execution
+    await apply_at_execution(_db(), trade, _create_notification)
 
     from services.salary_policy import persist_trade_finances
     await persist_trade_finances(_db(), trade, trade.get("_financial_retentions") or [])
@@ -1027,6 +1029,8 @@ async def _execute_trade_impl(trade: dict) -> dict:
     await _db().teams.update_one({"_id": target["_id"]}, {"$set": {"roster": target_roster}})
 
     await _record_scoring_moves(trade, moves["players_out"] + moves["players_in"])
+    from services.trade_presets import apply_at_execution
+    await apply_at_execution(_db(), trade, _create_notification)
 
     from services.salary_policy import persist_trade_finances
     await persist_trade_finances(_db(), trade, trade.get("_financial_retentions") or [])

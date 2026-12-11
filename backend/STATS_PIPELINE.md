@@ -290,3 +290,21 @@ measure is `provisional` with no percentile and no badge.
 shows the best level reached. Visibility matches ELO: opted-out and sandbox leagues are not counted, private-league
 teams are for members only, and a user's public number includes private leagues without naming them. Members also see
 a team's best and worst adds, picks and trades.
+
+## Trade roster pre-set
+
+While a trade is processing (`status: pending`, after acceptance, until `processes_at`), the owner of each team that
+receives players can choose Bench, IR or Minors for each one (`services/trade_presets.py`, `routes/trade_presets.py`,
+UI `IncomingRosterCard` on the trade page). Choices are stored on the trade as `incoming_presets[team_id][player_id]`.
+
+- IR needs an injured player whose status the league accepts (`ir_eligibility_modes`); Minors needs the player to be
+  within the league's minors limits (`minors_max_age` OR `minors_max_career_games`); the section must have room
+  (`ir_slots`, `minors_spots`; 0 disables it). Rules live in `services/roster_compliance.py`, shared with
+  `GET /teams/{id}/compliance`.
+- The response previews the roster as it will stand after the trade, including each preset's effect on the cap
+  (IR and minors can be charged differently), and lists illegal-roster reasons: too many or no players, over the salary
+  cap, under the cap floor (a new reason, now also reported by the compliance endpoint), healthy player on IR, an
+  ineligible player in the minors. The UI shows them as a banner; the trade is not blocked by them.
+- When the trade executes, sent players leave the lineup and incoming players go to their preset section. A preset
+  that is no longer valid (the player healed, aged out, the section filled) is replaced by Bench and the owners get a
+  `lineup_problem` notification in the bell. Players with no preset go to Bench. A failure here never undoes the trade.
