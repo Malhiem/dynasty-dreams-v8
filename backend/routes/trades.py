@@ -1163,6 +1163,8 @@ async def create_trade_proposal(input: TradeProposalCreate, request: Request):
         "_review_period_hours": review_period_hours,
     }
 
+    from services.salary_policy import check_retention_limits
+    await check_retention_limits(db, trade_doc)
     result = await db.trades.insert_one(trade_doc)
     trade_doc["_id"] = str(result.inserted_id)
     trade_id_str = str(result.inserted_id)
@@ -1487,6 +1489,8 @@ async def respond_to_trade_proposal(trade_id: str, request: Request):
             "counter_thread_root": trade.get("counter_thread_root") or trade_id,
             "counter_depth": int(trade.get("counter_depth") or 0) + 1,
         }
+        from services.salary_policy import check_retention_limits
+        await check_retention_limits(db, counter_doc)
         counter_result = await db.trades.insert_one(counter_doc)
         counter_id = str(counter_result.inserted_id)
 
@@ -2354,6 +2358,8 @@ async def create_multi_party_trade(input: MultiPartyTradeProposalCreate, request
         "_review_period_hours": review_period_hours,
     }
 
+    from services.salary_policy import check_retention_limits
+    await check_retention_limits(db, trade_doc)
     result = await db.trades.insert_one(trade_doc)
     trade_doc["_id"] = str(result.inserted_id)
     multi_trade_link = f"/transactions/trade/{result.inserted_id}"

@@ -267,3 +267,6 @@ member access. The admin account is only created when `ADMIN_PASSWORD` is set; t
 - `PUT` validates every choice server-side: the player must be coming to the caller's team, the section must be Bench,
   IR or Minors, IR/Minors eligibility is checked against the league's rules (`ir_eligibility_modes`, minors age and
   games-played limits) and the section must have room. The client's eligibility display is a convenience only.
+- Trade proposals (new, counter, multi-party) call `check_retention_limits` before saving: a retention percentage the
+  league disables, caps lower, or has no slot for is a 400 at proposal time, not only at execution. The client sends
+  the percentage, so it is never trusted.

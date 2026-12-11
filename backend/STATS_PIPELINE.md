@@ -301,11 +301,25 @@ UI `IncomingRosterCard` on the trade page). Choices are stored on the trade as `
   within the league's minors limits (`minors_max_age` OR `minors_max_career_games`); the section must have room
   (`ir_slots`, `minors_spots`; 0 disables it). Rules live in `services/roster_compliance.py`, shared with
   `GET /teams/{id}/compliance`.
-- The response also carries what the trade is judged on, for the players received and the players sent: season stat line
-  (skaters G/A/P, +/-, SOG; goalies W, GAA, SV%, SO), games played, fantasy points and FP/G in the league's scoring, and
-  cap hit (the player's contract on his current team; only when the league has a salary cap, so no salary figures appear
-  otherwise), with totals for each side. The lines come from `services/player_lines.py`, the same helper the Rosters
-  page uses.
+- The response also carries what the trade is judged on, for the players received and the players sent: every category
+  the league scores (non-zero weight in `skater_scoring` / `goalie_scoring`; the defaults when none is configured),
+  games played, fantasy points and FP/G in the league's scoring, and cap hit (the player's contract on his current
+  team; only when the league has a salary cap, so no salary figures appear otherwise), with totals for each side. The
+  lines come from `services/player_lines.py`, the same helper the Rosters page uses.
+- Scoring-config category ids and player/game-log field names differ (`blocks` vs `blocked_shots`, `shots_on_goal` vs
+  `shots`/`sog`, `shorthanded_points` vs `short_handed_points`). `services/stat_categories.py` is the one alias table:
+  labels, abbreviations and the fields each category reads from. Aliased values are fed into the fantasy-points
+  calculation, so a category that is shown is also counted. A category the data doesn't carry (takeaways/giveaways
+  exist only in game logs, not on season records) is shown as "—", never as a misleading 0.
+- Windows: Season (stat bucket), Last 30 days and Last 7 days. Nothing populates `players.stats.l30`/`l7`, so the
+  windows are summed from `player_game_logs` (skaters) and from `live_stats` by game date (goalies, who have no
+  game logs). Rate stats (SV%, GAA) aren't additive and show as unavailable in a window; a window with no games is null.
+- Retention: incoming players show the cap hit, the part the sending team keeps retained, and the charge that lands on
+  the receiver; outgoing players show what the caller keeps retained and the cap that actually leaves. Draft picks in
+  the trade are listed on each side with no valuation (there are no draft-pick rules yet).
+- Proposals (new, counter and multi-party) are checked by `salary_policy.check_retention_limits` before they are saved:
+  retention enabled, percentage within `salary_retention_max_pct`, and a free retention slot (`salary_retention_slots`,
+  max 3) for each player a team retains on. Ownership and the cap are still checked at execution.
 - The response previews the roster as it will stand after the trade, including each preset's effect on the cap
   (IR and minors can be charged differently), and lists illegal-roster reasons: too many or no players, over the salary
   cap, under the cap floor (a new reason, now also reported by the compliance endpoint), healthy player on IR, an

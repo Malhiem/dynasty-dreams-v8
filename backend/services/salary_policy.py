@@ -180,6 +180,43 @@ def trade_transfers(trade):
     return [(trade["proposer_team_id"], trade["target_team_id"], a) for a in trade.get("assets_offered") or [] if a.get("asset_type") == "player"] +            [(trade["target_team_id"], trade["proposer_team_id"], a) for a in trade.get("assets_requested") or [] if a.get("asset_type") == "player"]
 
 
+async def check_retention_limits(db, trade) -> list[dict]:
+    """Retention rules a trade must meet before it is even proposed: retention enabled, each percentage within the
+    league maximum, and a free retention slot for every player a team retains salary on (a team holds up to three
+    active retentions at once). Returns the retentions the trade would create (retainer, player, pct, amount).
+    Ownership and the cap are checked later, at execution, by `validate_trade`."""
+    league = await db.leagues.find_one({"_id": ObjectId(trade["league_id"])}) or {}
+    maximum = league.get("salary_retention_max_pct", 50)
+    teams: dict = {}
+    new_by_team: dict = {}
+    rows = []
+    for sender, receiver, asset in trade_transfers(trade):
+        pct = float(asset.get("salary_retained_pct") or 0)
+        if not pct:
+            continue
+        if not league.get("salary_retention_enabled"):
+            raise HTTPException(400, "Salary retention is disabled in this league")
+        if not 0 < pct <= maximum:
+            raise HTTPException(400, f"Salary retention can be at most {maximum}% in this league (got {pct:g}%)")
+        if sender not in teams:
+            team = await db.teams.find_one({"_id": ObjectId(sender)})
+            if not team or team.get("league_id") != trade["league_id"]:
+                raise HTTPException(400, "Trade team does not belong to league")
+            teams[sender] = (team, await retention_slots(db, league, team), await payroll(db, team, league))
+        team, slots, totals = teams[sender]
+        new_by_team[sender] = new_by_team.get(sender, 0) + 1
+        if slots["slots_used"] + new_by_team[sender] > slots["slots_total"]:
+            raise HTTPException(400, f"{team.get('name')} has no salary retention slots left "
+                                     f"({slots['slots_used']} of {slots['slots_total']} in use)")
+        base = totals["base_prices"].get(asset.get("player_id"))
+        if base is None:
+            player = await db.players.find_one({"_id": ObjectId(asset["player_id"])}) if ObjectId.is_valid(str(asset.get("player_id"))) else None
+            base = player_base_price(player, league, await db.scoring_configs.find_one({"league_id": trade["league_id"]})) if player else 0.0
+        rows.append({"player_id": asset.get("player_id"), "retainer_team_id": sender, "receiver_team_id": receiver, "pct": pct,
+                     "amount": float((Decimal(str(base)) * Decimal(str(pct)) / 100).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))})
+    return rows
+
+
 async def validate_trade(db, trade):
     league = await db.leagues.find_one({"_id": ObjectId(trade["league_id"])})
     transfers = trade_transfers(trade)

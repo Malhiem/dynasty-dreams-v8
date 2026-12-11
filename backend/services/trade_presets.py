@@ -15,11 +15,11 @@ from typing import Optional
 from bson import ObjectId
 from fastapi import HTTPException
 
-from services.player_lines import player_line
+from services.player_lines import player_line, window_lines
 from services.roster_compliance import (ir_eligibility, load_players, minors_eligibility, roster_reasons,
                                         section_capacity)
 from services.cap_visibility import league_cap_enabled
-from services.salary_policy import payroll, player_base_price, trade_transfers
+from services.salary_policy import check_retention_limits, payroll, player_base_price, trade_transfers
 
 logger = logging.getLogger(__name__)
 
@@ -77,6 +77,31 @@ async def _incoming_prices(db, trade: dict, league: dict, team_id: str) -> dict[
     return prices
 
 
+def pick_moves(trade: dict, team_id: str) -> tuple[list[dict], list[dict]]:
+    """(pick assets the team receives, pick assets it sends); picks carry no value rule, so they are only listed."""
+    def picks(assets):
+        return [a for a in assets or [] if (a.get("asset_type") or a.get("type")) == "pick"]
+    if trade.get("is_multi_party"):
+        for party in trade.get("parties") or []:
+            if party.get("team_id") == team_id:
+                return picks(party.get("receives")), picks(party.get("sends"))
+        return [], []
+    if trade.get("target_team_id") == team_id:
+        return picks(trade.get("assets_offered")), picks(trade.get("assets_requested"))
+    if trade.get("proposer_team_id") == team_id:
+        return picks(trade.get("assets_requested")), picks(trade.get("assets_offered"))
+    return [], []
+
+
+async def _pick_labels(db, assets: list[dict]) -> list[dict]:
+    out = []
+    for a in assets:
+        row = await db.draft_picks.find_one({"_id": ObjectId(a["pick_id"])}) if ObjectId.is_valid(str(a.get("pick_id"))) else None
+        year, rnd = (row or {}).get("year") or a.get("pick_year"), (row or {}).get("round") or a.get("pick_round")
+        out.append({"pick_id": a.get("pick_id"), "label": f"{year} round {rnd}" if year and rnd else "Draft pick"})
+    return out
+
+
 async def _line_for(db, player: dict, league: dict, config, fantasy_fn, prices: dict, cap_on: bool) -> dict:
     """A player's evaluation line (stats, fantasy points, FP/G, cap hit) in this league's scoring."""
     pid = str(player["_id"])
@@ -119,10 +144,34 @@ async def preview(db, trade: dict, team: dict, fantasy_fn=None) -> dict:
         salary_used = (await payroll(db, {**team, "lineup": placed}, league, roster=roster,
                                      contract_overrides=prices, extra_retained=extra))["used"]
     reasons = roster_reasons(league, roster, placed, players, salary_used)
+    try:
+        retentions = trade.get("_financial_retentions") or await check_retention_limits(db, trade)
+        retention_problem = None
+    except HTTPException as exc:           # e.g. a slot was used up since the trade was proposed
+        retentions, retention_problem = [], exc.detail
+    kept_by_sender = {r["player_id"]: r["amount"] for r in retentions if r["receiver_team_id"] == team_id}
+    kept_by_me = {r["player_id"]: r["amount"] for r in retentions if r["retainer_team_id"] == team_id}
+    for r in rows:
+        if r["line"] and cap_on:
+            r["line"]["retained_by_sender"] = kept_by_sender.get(r["player_id"], 0.0)
+            r["line"]["cap_charge"] = max(0.0, (r["line"].get("cap_hit") or 0) - r["line"]["retained_by_sender"])
+    in_picks, out_picks = pick_moves(trade, team_id)
     outgoing = [{"player_id": pid, "name": docs[pid].get("name"), "line": await _line_for(db, docs[pid], league, config, fantasy_fn, own_prices, cap_on)}
                 for pid in sent if pid in docs]
+    for o in outgoing:
+        if cap_on:
+            o["line"]["retained_by_me"] = kept_by_me.get(o["player_id"], 0.0)
+            o["line"]["cap_relief"] = max(0.0, (o["line"].get("cap_hit") or 0) - o["line"]["retained_by_me"])
+    windows = await window_lines(db, [docs[i] for i in got + sent if i in docs], config, fantasy_fn)
+    for r in rows:
+        if r["line"]:
+            r["line"]["windows"] = windows.get(r["player_id"], {})
+    for o in outgoing:
+        o["line"]["windows"] = windows.get(o["player_id"], {})
     return {"trade_id": str(trade["_id"]), "team_id": team_id, "team_name": team.get("name"), "status": trade.get("status"),
-            "incoming": rows, "outgoing": outgoing, "cap_enabled": cap_on, "roster_count_after": len(roster), "max_roster": int(league.get("roster_spots") or 25),
+            "incoming": rows, "outgoing": outgoing, "cap_enabled": cap_on,
+            "incoming_picks": await _pick_labels(db, in_picks), "outgoing_picks": await _pick_labels(db, out_picks),
+            "retention_problem": retention_problem, "roster_count_after": len(roster), "max_roster": int(league.get("roster_spots") or 25),
             "salary_used_after": salary_used, "salary_cap": league.get("salary_cap") if league.get("salary_cap_enabled") else None,
             "legal": not reasons, "reasons": reasons}
 

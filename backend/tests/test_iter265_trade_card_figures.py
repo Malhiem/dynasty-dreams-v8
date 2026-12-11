@@ -1,0 +1,128 @@
+"""Trade card: league-scored stats, last-30/7-day windows, retention in totals, picks, and the pre-proposal retention check."""
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from bson import ObjectId
+from fastapi import HTTPException
+
+from routes import trade_presets as preset_routes
+from router_test_utils import isolated_router_app
+from services import player_lines as pl
+from services import salary_policy as sp
+from services import trade_presets as tp
+from tests.test_iter264_trade_presets import ME, player, setup_trade
+
+CONFIG = {"skater_scoring": {"goals": 3, "blocks": 0.5, "hits": 0.2, "takeaways": 0.5, "giveaways": -0.5, "shots_on_goal": 0.1}}
+
+
+def fantasy(values, config):
+    return sum(float(values.get(k) or 0) * w for k, w in (config.get("skater_scoring") or {}).items())
+
+
+def test_scored_line_shows_every_league_category_through_aliases():
+    p = {"_id": ObjectId(), "name": "P", "position": "C", "games_played": 10, "goals": 4, "blocked_shots": 20, "hits": 30, "shots": 50}
+    line = pl.player_line(p, "season", CONFIG, fantasy)
+    by = {r["key"]: r["value"] for r in line["scored"]}
+    assert by["blocks"] == 20 and by["hits"] == 30 and by["shots_on_goal"] == 50 and by["goals"] == 4
+    assert by["takeaways"] is None and by["giveaways"] is None            # not tracked on the season record: shown as unavailable
+    assert line["fantasy_points"] == 4 * 3 + 20 * 0.5 + 30 * 0.2 + 50 * 0.1   # aliased categories count toward FP
+    assert [r["abbr"] for r in line["scored"]][:2] == ["G", "SOG"]
+
+
+def test_categories_with_zero_weight_are_not_shown():
+    p = {"_id": ObjectId(), "name": "P", "position": "C", "goals": 4, "hits": 9}
+    line = pl.player_line(p, "season", {"skater_scoring": {"goals": 1, "hits": 0}}, fantasy)
+    assert [r["key"] for r in line["scored"]] == ["goals"]
+
+
+@pytest.mark.asyncio
+async def test_windows_come_from_game_logs():
+    async with isolated_router_app(preset_routes) as ctx:
+        db = ctx.db
+        pid = await player(db, "Hot")
+        now = datetime.now(timezone.utc)
+        for days, goals, blocks, takeaways in ((2, 1, 2, 1), (20, 2, 1, 0), (60, 5, 5, 5)):
+            await db.player_game_logs.insert_one({"player_id": pid, "date_dt": now - timedelta(days=days), "goals": goals,
+                                                  "blocks": blocks, "takeaways": takeaways})
+        out = await pl.window_lines(db, [await db.players.find_one({"_id": ObjectId(pid)})], CONFIG, fantasy)
+        l7, l30 = out[pid]["l7"], out[pid]["l30"]
+        assert l7["games_played"] == 1 and l30["games_played"] == 2          # the 60-day-old game is outside both
+        assert l30["fantasy_points"] == (1 + 2) * 3 + (2 + 1) * 0.5 + (1 + 0) * 0.5
+        assert {r["key"]: r["value"] for r in l7["scored"]}["blocks"] == 2
+        none = await pl.window_lines(db, [{"_id": ObjectId(), "position": "C"}], CONFIG, fantasy)
+        assert list(none.values())[0] == {"l30": None, "l7": None}            # no games: a missing window, not zeros
+
+
+@pytest.mark.asyncio
+async def test_retention_limits_checked_before_proposal():
+    async with isolated_router_app(preset_routes) as ctx:
+        db = ctx.db
+        s = await setup_trade(db)
+        trade = await db.trades.find_one({"_id": ObjectId(s["trade"])})
+        trade["assets_offered"][0]["salary_retained_pct"] = 25
+        assert await sp.check_retention_limits(db, {**trade, "assets_offered": [{**trade["assets_offered"][0], "salary_retained_pct": 0}]}) == []
+        with pytest.raises(HTTPException) as err:                                       # disabled in the league
+            await sp.check_retention_limits(db, trade)
+        assert err.value.status_code == 400 and "disabled" in err.value.detail
+        lid = ObjectId(s["lid"])
+        await db.leagues.update_one({"_id": lid}, {"$set": {"salary_retention_enabled": True, "salary_retention_max_pct": 20}})
+        with pytest.raises(HTTPException) as err:                                       # 25% over a 20% maximum
+            await sp.check_retention_limits(db, trade)
+        assert "at most 20%" in err.value.detail
+        await db.leagues.update_one({"_id": lid}, {"$set": {"salary_retention_max_pct": 50, "salary_retention_slots": 0}})
+        with pytest.raises(HTTPException) as err:                                       # the sender has no slot to spend
+            await sp.check_retention_limits(db, trade)
+        assert "no salary retention slots" in err.value.detail
+        await db.leagues.update_one({"_id": lid}, {"$set": {"salary_retention_slots": 3}})
+        rows = await sp.check_retention_limits(db, trade)
+        assert len(rows) == 1 and rows[0]["retainer_team_id"] == s["a"] and rows[0]["receiver_team_id"] == s["b"]
+        assert rows[0]["amount"] == 250_000.0                                          # 25% of a $1M price
+
+
+@pytest.mark.asyncio
+async def test_preview_totals_include_retention_and_list_picks():
+    async with isolated_router_app(preset_routes) as ctx:
+        db = ctx.db
+        s = await setup_trade(db, {"salary_cap_enabled": True, "salary_cap": 90_000_000, "salary_retention_enabled": True})
+        pick = str((await db.draft_picks.insert_one({"league_id": s["lid"], "year": 2028, "round": 2})).inserted_id)
+        await db.trades.update_one({"_id": ObjectId(s["trade"])}, {"$set": {
+            "assets_offered": [{"asset_type": "player", "player_id": s["well"], "salary_retained_pct": 50},
+                               {"asset_type": "player", "player_id": s["inj"]}, {"asset_type": "player", "player_id": s["kid"]},
+                               {"asset_type": "pick", "pick_id": pick}]}})
+        out = await tp.preview(db, await db.trades.find_one({"_id": ObjectId(s["trade"])}), await db.teams.find_one({"_id": ObjectId(s["b"])}), fantasy)
+        well = next(r for r in out["incoming"] if r["player_id"] == s["well"])["line"]
+        assert well["cap_hit"] == 1_000_000 and well["retained_by_sender"] == 500_000 and well["cap_charge"] == 500_000
+        assert out["incoming_picks"] == [{"pick_id": pick, "label": "2028 round 2"}] and out["outgoing_picks"] == []
+        assert set(well["windows"]) == {"l30", "l7"}
+
+
+@pytest.mark.asyncio
+async def test_proposal_endpoint_rejects_retention_the_league_does_not_allow():
+    """Live API: a proposal carrying salary retention is refused up front when the league disables or caps it."""
+    import os
+    from httpx import AsyncClient
+    from motor.motor_asyncio import AsyncIOMotorClient
+    from tests.test_iter231h_trade_state_machine import BASE, _setup_two_team_league
+
+    async with AsyncClient(base_url=BASE) as client:
+        s = await _setup_two_team_league(client)
+        mongo = AsyncIOMotorClient(os.environ["MONGO_URL"])
+        db = mongo[os.environ["DB_NAME"]]
+        try:
+            mine = str((await db.players.insert_one({"name": "Mine", "position": "C", "salary": 2_000_000})).inserted_id)
+            await db.teams.update_one({"_id": ObjectId(s["team_a_id"])}, {"$set": {"roster": [mine]}})
+
+            def body(pct):
+                return {"league_id": s["league_id"], "target_team_id": s["team_b_id"], "assets_requested": [],
+                        "assets_offered": [{"asset_type": "player", "player_id": mine, "salary_retained_pct": pct}]}
+            headers = {"Authorization": f"Bearer {s['token_a']}"}
+            r = await client.post("/api/trades", headers=headers, json=body(25))
+            assert r.status_code == 400 and "disabled" in r.text
+            await db.leagues.update_one({"_id": ObjectId(s["league_id"])}, {"$set": {"salary_retention_enabled": True, "salary_retention_max_pct": 20}})
+            r = await client.post("/api/trades", headers=headers, json=body(25))
+            assert r.status_code == 400 and "at most 20%" in r.text
+            assert await db.trades.count_documents({"league_id": s["league_id"]}) == 0      # nothing was saved
+            r = await client.post("/api/trades", headers=headers, json=body(10))
+            assert r.status_code == 200, r.text
+        finally:
+            mongo.close()
