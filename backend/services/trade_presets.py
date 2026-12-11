@@ -15,9 +15,11 @@ from typing import Optional
 from bson import ObjectId
 from fastapi import HTTPException
 
+from services.player_lines import player_line
 from services.roster_compliance import (ir_eligibility, load_players, minors_eligibility, roster_reasons,
                                         section_capacity)
-from services.salary_policy import payroll, trade_transfers
+from services.cap_visibility import league_cap_enabled
+from services.salary_policy import payroll, player_base_price, trade_transfers
 
 logger = logging.getLogger(__name__)
 
@@ -62,22 +64,38 @@ def _space_error(section: str, league: dict, lineup: dict, taking: int) -> Optio
 async def _incoming_prices(db, trade: dict, league: dict, team_id: str) -> dict[str, float]:
     """What each incoming player is paid on the sending team, so projected payroll uses his real contract."""
     prices: dict[str, float] = {}
+    league_id = str(league.get("_id") or "")
     for sender, receiver, asset in trade_transfers(trade):
         if receiver != team_id or not asset.get("player_id"):
             continue
         team = await db.teams.find_one({"_id": ObjectId(sender)})
-        if team:
-            prices[asset["player_id"]] = (await payroll(db, team, league))["base_prices"].get(asset["player_id"], 0.0)
+        price = (await payroll(db, team, league))["base_prices"].get(asset["player_id"]) if team else None
+        if price is None:                       # not on the sender's roster/contracts (stale data): fall back to his own contract
+            player = await db.players.find_one({"_id": ObjectId(asset["player_id"])})
+            price = player_base_price(player, league, await db.scoring_configs.find_one({"league_id": league_id})) if player else 0.0
+        prices[asset["player_id"]] = price
     return prices
 
 
-async def preview(db, trade: dict, team: dict) -> dict:
-    """Incoming players with the options open to each, the saved presets, and the roster's legality after the trade."""
+async def _line_for(db, player: dict, league: dict, config, fantasy_fn, prices: dict, cap_on: bool) -> dict:
+    """A player's evaluation line (stats, fantasy points, FP/G, cap hit) in this league's scoring."""
+    pid = str(player["_id"])
+    return player_line(player, "season", config, fantasy_fn, cap_hit=prices.get(pid), include_cap=cap_on)
+
+
+async def preview(db, trade: dict, team: dict, fantasy_fn=None) -> dict:
+    """What the team receives and sends (stat lines, fantasy points, FP/G, cap hit), the options open for each incoming
+    player, the saved presets, and the roster's legality after the trade."""
     league = await db.leagues.find_one({"_id": ObjectId(team["league_id"])}) or {}
     team_id = str(team["_id"])
     got, sent = moves_for(trade, team_id)
     saved = ((trade.get("incoming_presets") or {}).get(team_id)) or {}
     players = await load_players(db, list(team.get("roster") or []) + got)
+    cap_on = await league_cap_enabled(db, team["league_id"])
+    prices = await _incoming_prices(db, trade, league, team_id) if cap_on else {}
+    own_prices = (await payroll(db, team, league))["base_prices"] if cap_on else {}
+    config = await db.scoring_configs.find_one({"league_id": team["league_id"]})
+    docs = {str(d["_id"]): d async for d in db.players.find({"_id": {"$in": [ObjectId(i) for i in got + sent]}})}
     lineup = {pid: e for pid, e in (team.get("lineup") or {}).items() if pid not in sent}
     rows, placed = [], dict(lineup)
     for pid in got:
@@ -88,7 +106,8 @@ async def preview(db, trade: dict, team: dict) -> dict:
             options[section] = {"eligible": ok, "reason": why}
         want = saved.get(pid, "bench")
         stale = not options[want]["eligible"]
-        rows.append({"player_id": pid, "name": p.get("name"), "position": p.get("position"),
+        line = await _line_for(db, docs[pid], league, config, fantasy_fn, prices, cap_on) if pid in docs else None
+        rows.append({"player_id": pid, "name": p.get("name"), "position": p.get("position"), "line": line,
                      "injury_status": p.get("injury_status") or p.get("status") or None,
                      "preset": "bench" if stale else want, "options": options,
                      "preset_invalid": stale and want != "bench", "invalid_reason": options[want]["reason"] if stale else None})
@@ -98,15 +117,17 @@ async def preview(db, trade: dict, team: dict) -> dict:
     if league.get("salary_cap_enabled"):
         extra = [r for r in trade.get("_financial_retentions") or []]
         salary_used = (await payroll(db, {**team, "lineup": placed}, league, roster=roster,
-                                     contract_overrides=await _incoming_prices(db, trade, league, team_id), extra_retained=extra))["used"]
+                                     contract_overrides=prices, extra_retained=extra))["used"]
     reasons = roster_reasons(league, roster, placed, players, salary_used)
+    outgoing = [{"player_id": pid, "name": docs[pid].get("name"), "line": await _line_for(db, docs[pid], league, config, fantasy_fn, own_prices, cap_on)}
+                for pid in sent if pid in docs]
     return {"trade_id": str(trade["_id"]), "team_id": team_id, "team_name": team.get("name"), "status": trade.get("status"),
-            "incoming": rows, "roster_count_after": len(roster), "max_roster": int(league.get("roster_spots") or 25),
+            "incoming": rows, "outgoing": outgoing, "cap_enabled": cap_on, "roster_count_after": len(roster), "max_roster": int(league.get("roster_spots") or 25),
             "salary_used_after": salary_used, "salary_cap": league.get("salary_cap") if league.get("salary_cap_enabled") else None,
             "legal": not reasons, "reasons": reasons}
 
 
-async def save(db, trade: dict, team: dict, presets: dict) -> dict:
+async def save(db, trade: dict, team: dict, presets: dict, fantasy_fn=None) -> dict:
     """Validate and store a team's presets (400 on an unknown player, section, ineligible player or full section)."""
     league = await db.leagues.find_one({"_id": ObjectId(team["league_id"])}) or {}
     team_id = str(team["_id"])
@@ -130,7 +151,7 @@ async def save(db, trade: dict, team: dict, presets: dict) -> dict:
         if err and any(s == section for s in clean.values()):
             raise HTTPException(400, err)
     await db.trades.update_one({"_id": trade["_id"]}, {"$set": {f"incoming_presets.{team_id}": clean}})
-    return await preview(db, {**trade, "incoming_presets": {**(trade.get("incoming_presets") or {}), team_id: clean}}, team)
+    return await preview(db, {**trade, "incoming_presets": {**(trade.get("incoming_presets") or {}), team_id: clean}}, team, fantasy_fn)
 
 
 async def apply_at_execution(db, trade: dict, notify) -> None:

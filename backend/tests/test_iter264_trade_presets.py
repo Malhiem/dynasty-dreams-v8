@@ -118,3 +118,25 @@ async def test_endpoints_are_for_receiving_owners_while_the_trade_is_processing(
         await db.teams.update_one({"_id": ObjectId(s["b"])}, {"$set": {"owner_id": ME}})
         await db.trades.update_one({"_id": ObjectId(s["trade"])}, {"$set": {"status": "proposed"}})
         assert (await ctx.client.get(f"/api/trades/{s['trade']}/incoming-roster")).status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_preview_carries_the_numbers_a_trade_is_judged_on_for_both_sides():
+    async with isolated_router_app(preset_routes) as ctx:
+        db = ctx.db
+        for cap_on in (True, False):
+            s = await setup_trade(db, {"salary_cap_enabled": cap_on, "salary_cap": 50_000_000})
+            await db.players.update_one({"_id": ObjectId(s["inj"])}, {"$set": {"games_played": 10, "goals": 5, "assists": 3, "points": 8,
+                                                                                "fantasy_points": 20, "salary": 2_500_000}})
+            await db.players.update_one({"_id": ObjectId(s["gone"])}, {"$set": {"games_played": 4, "fantasy_points": 6, "salary": 900_000}})
+            out = await tp.preview(db, await db.trades.find_one({"_id": ObjectId(s["trade"])}), await db.teams.find_one({"_id": ObjectId(s["b"])}))
+            got = {r["player_id"]: r["line"] for r in out["incoming"]}[s["inj"]]
+            assert got["fantasy_points"] == 20 and got["fp_per_game"] == 2.0 and got["games_played"] == 10
+            assert got["stats"]["goals"] == 5 and got["stats"]["assists"] == 3 and got["stats"]["points"] == 8
+            sent = out["outgoing"][0]["line"]
+            assert out["outgoing"][0]["name"] == "Gone" and sent["fantasy_points"] == 6 and sent["fp_per_game"] == 1.5
+            assert out["cap_enabled"] is cap_on
+            if cap_on:                         # cap hit = what he is paid; the sent player's is his cost on your team
+                assert got["cap_hit"] == 2_500_000 and sent["cap_hit"] == 900_000
+            else:                              # no cap, no salaries anywhere in the payload
+                assert "cap_hit" not in got and "cap_hit" not in sent

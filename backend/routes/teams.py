@@ -1088,75 +1088,8 @@ async def get_team_roster_truncated(
     from services.cap_visibility import league_cap_enabled
     cap_enabled = await league_cap_enabled(db, team.get("league_id"))
 
-    def _stat_from_bucket(p: dict, key: str, default: float = 0) -> float:
-        if not isinstance(p, dict):
-            return default
-        stats = p.get("stats") or {}
-        bucket = stats.get(stat_filter) if isinstance(stats, dict) else None
-        if isinstance(bucket, dict) and key in bucket:
-            return float(bucket.get(key) or default)
-        return float(p.get(key) or default)
-
-    out = []
-    # Helper — pull a stat for the requested bucket with sensible flat fallbacks
-    def _bucket_stat(p: dict, key: str) -> float:
-        if not isinstance(p, dict):
-            return 0
-        stats = p.get("stats") or {}
-        b = stats.get(stat_filter) if isinstance(stats, dict) else None
-        if isinstance(b, dict) and key in b:
-            try:
-                return float(b.get(key) or 0)
-            except (TypeError, ValueError):
-                return 0
-        try:
-            return float(p.get(key) or 0)
-        except (TypeError, ValueError):
-            return 0
-
-    SKATER_KEYS = [
-        "goals", "assists", "points", "plus_minus", "penalty_minutes",
-        "power_play_goals", "power_play_points", "short_handed_goals",
-        "short_handed_points", "game_winning_goals", "shots",
-    ]
-    GOALIE_KEYS = [
-        "wins", "losses", "overtime_losses", "saves", "goals_against",
-        "shots_against", "shutouts", "save_pct", "goals_against_avg",
-    ]
-
-    for p in players_docs:
-        pos = (p.get("position") or p.get("primary_position") or "").split(",")[0].strip() or "—"
-        is_goalie = pos == "G"
-        # Compute the per-bucket categories first so FP recomputes from the same numbers
-        cats = {}
-        for k in (GOALIE_KEYS if is_goalie else SKATER_KEYS):
-            cats[k] = _bucket_stat(p, k)
-        # Bucketed games_played (preferred), with sensible fallbacks
-        b = (p.get("stats") or {}).get(stat_filter) if isinstance(p.get("stats"), dict) else None
-        gp = int((b or {}).get("games_played") or p.get("games_played") or p.get("gp") or 0)
-        # Merge bucket categories + games_played into a player-shaped dict so the
-        # canonical FP helper computes the right number for the selected bucket.
-        bucket_player = {**p, **cats, "games_played": gp}
-        if calculate_fantasy_points:
-            try:
-                fp = float(calculate_fantasy_points(bucket_player, config) or 0)
-            except Exception:
-                fp = float(_bucket_stat(p, "fantasy_points"))
-        else:
-            fp = float(_bucket_stat(p, "fantasy_points"))
-        fp_pg = (fp / gp) if gp > 0 else 0
-
-        out.append({
-            "id": str(p.get("_id")),
-            "name": p.get("name") or p.get("full_name") or "—",
-            "position": pos,
-            "fantasy_points": round(fp, 1) if fp else 0,
-            "fp_per_game": round(fp_pg, 2) if fp_pg else 0,
-            **({"cap_hit": p.get("cap_hit") or p.get("salary") or 0} if cap_enabled else {}),
-            "games_played": gp,
-            "nhl_team": p.get("team") or p.get("nhl_team") or "",
-            "stats": cats,
-        })
+    from services.player_lines import player_line
+    out = [player_line(p, stat_filter, config, calculate_fantasy_points, include_cap=cap_enabled) for p in players_docs]
 
     # Default-sort by fantasy_points desc (frontend may re-sort by column).
     out.sort(key=lambda x: x.get("fantasy_points") or 0, reverse=True)

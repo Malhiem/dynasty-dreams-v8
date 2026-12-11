@@ -301,6 +301,11 @@ UI `IncomingRosterCard` on the trade page). Choices are stored on the trade as `
   within the league's minors limits (`minors_max_age` OR `minors_max_career_games`); the section must have room
   (`ir_slots`, `minors_spots`; 0 disables it). Rules live in `services/roster_compliance.py`, shared with
   `GET /teams/{id}/compliance`.
+- The response also carries what the trade is judged on, for the players received and the players sent: season stat line
+  (skaters G/A/P, +/-, SOG; goalies W, GAA, SV%, SO), games played, fantasy points and FP/G in the league's scoring, and
+  cap hit (the player's contract on his current team; only when the league has a salary cap, so no salary figures appear
+  otherwise), with totals for each side. The lines come from `services/player_lines.py`, the same helper the Rosters
+  page uses.
 - The response previews the roster as it will stand after the trade, including each preset's effect on the cap
   (IR and minors can be charged differently), and lists illegal-roster reasons: too many or no players, over the salary
   cap, under the cap floor (a new reason, now also reported by the compliance endpoint), healthy player on IR, an

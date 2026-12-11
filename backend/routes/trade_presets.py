@@ -35,7 +35,7 @@ async def _load(trade_id: str, request: Request):
 @router.get("/trades/{trade_id}/incoming-roster")
 async def get_incoming_roster(trade_id: str, request: Request):
     trade, team = await _load(trade_id, request)
-    return await trade_presets.preview(_deps["db"], trade, team)
+    return await trade_presets.preview(_deps["db"], trade, team, _deps.get("calculate_fantasy_points"))
 
 
 @router.put("/trades/{trade_id}/incoming-roster")
@@ -45,4 +45,4 @@ async def set_incoming_roster(trade_id: str, payload: dict, request: Request):
     presets = payload.get("presets")
     if not isinstance(presets, dict):
         raise HTTPException(status_code=400, detail="presets must be an object of player id to bench, ir or minors")
-    return await trade_presets.save(_deps["db"], trade, team, presets)
+    return await trade_presets.save(_deps["db"], trade, team, presets, _deps.get("calculate_fantasy_points"))
