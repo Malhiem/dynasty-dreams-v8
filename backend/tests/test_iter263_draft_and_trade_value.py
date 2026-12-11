@@ -16,7 +16,8 @@ def test_pure_values_are_net_and_capped():
     assert draft_value.slot_values([3, 9, 1]) == [9, 3, 1]
     assert draft_value.pick_value(40, 10) == 30 and draft_value.pick_value(0, 900) == -draft_value.PICK_CAP
     assert trade_value.trade_value(80, 20) == 60 and trade_value.trade_value(0, 999) == -trade_value.TRADE_CAP
-    assert trade_value.horizon_days(True) > trade_value.horizon_days(False)
+    assert trade_value.horizon_days(True) == 4 * 365 and trade_value.horizon_days(False) == 365       # hockey
+    assert trade_value.horizon_days(True, "nfl") == trade_value.DEFAULT_HORIZONS[0] < trade_value.horizon_days(True, "nhl")
 
 
 async def player(db, name, goals, at, ptype="skater", pos="C"):
@@ -48,7 +49,7 @@ async def test_draft_value_is_zero_sum_against_the_slot_and_pending_until_the_wi
 async def seed_futures_trade(db, pick_state):
     """B (rebuilder) trades star S to A for a pick; the pick becomes prospect X (used by B) or is still unspent / used by someone else."""
     lid = str((await db.leagues.insert_one({"name": f"F-{pick_state}"})).inserted_id)
-    t0 = NOW - 800 * DAY
+    t0 = NOW - 1500 * DAY
     star = await player(db, f"S-{pick_state}", 4, t0 + 50 * DAY)
     star_late = await db.players.update_one({"name": f"S-{pick_state}"}, {"$set": {"live_stats.late": {"goals": 4, "updated_at": (t0 + 300 * DAY).isoformat()}}})
     prospect = await player(db, f"X-{pick_state}", 1, t0 + 200 * DAY, ptype="prospect")

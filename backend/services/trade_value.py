@@ -11,8 +11,9 @@ which is zero-sum, so one side's gain is the other's loss.
 
 Futures take time, so a trade is PENDING (no verdict, no percentile, no badge) until
 
-  * the horizon has passed - TRADE_HORIZON_DAYS (two seasons) if either side received a pick or a prospect,
-    VETERAN_HORIZON_DAYS (one season) if it was veterans only, AND
+  * the horizon has passed - the sport's futures horizon if either side received a pick or a prospect (hockey: four
+    years, since picks and prospects take that long to become NHL players), its veterans horizon (one season) if it
+    was veterans only, AND
   * every pick in it has been used in a draft.
 
 Value per trade is capped at +/-TRADE_CAP. A star-for-futures trade therefore reads as pending while the picks are
@@ -28,8 +29,9 @@ from bson import ObjectId
 from services.lineup_efficiency import _active_at, _utc
 from services.player_points import load_games, points_between
 
-TRADE_HORIZON_DAYS = 730
-VETERAN_HORIZON_DAYS = 365
+# Days until a trade is judged, by sport: (involving picks or prospects, veterans only). Unlisted sports use DEFAULT_HORIZONS.
+HORIZONS = {"nhl": (4 * 365, 365), "hockey": (4 * 365, 365)}
+DEFAULT_HORIZONS = (2 * 365, 365)
 TRADE_CAP = 150.0
 SPAN_SLACK = timedelta(days=1)       # the ownership log and the trade stamp their own "now"
 
@@ -38,8 +40,9 @@ def trade_value(received: float, given: float, cap: float = TRADE_CAP) -> float:
     return round(max(-cap, min(cap, received - given)), 2)
 
 
-def horizon_days(has_futures: bool) -> int:
-    return TRADE_HORIZON_DAYS if has_futures else VETERAN_HORIZON_DAYS
+def horizon_days(has_futures: bool, sport: str = "nhl") -> int:
+    futures, veterans = HORIZONS.get((sport or "nhl").lower(), DEFAULT_HORIZONS)
+    return futures if has_futures else veterans
 
 
 def _assets(trade: dict, key_a: str, key_b: str) -> list[dict]:
@@ -143,7 +146,7 @@ async def league_trade_values(db, league: dict) -> dict[str, dict]:
                         players.append((out[2], out[3]))
                         needed.add(out[2])
             legs[team] = players
-        end = when + timedelta(days=horizon_days(futures))
+        end = when + timedelta(days=horizon_days(futures, league.get("sport", "nhl")))
         plan.append((tr, a_team, b_team, when, end, legs, pending or now < end))
     games = await load_games(db, league_id, needed)
     teams: dict[str, dict] = {}

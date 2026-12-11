@@ -277,7 +277,7 @@ counts for the points he scores on the receiving team while in an active slot, u
 A pick counts as the player it became: when the pick is used, that player's production from then on counts for the team
 that made the pick (a pick the receiver traded on counts 0 here; it belongs to its own trade). A prospect counts like
 any player, so nothing until he plays. Futures take time: a trade is **pending**, with no verdict, percentile or badge,
-until the horizon has passed (730 days if either side got a pick or a prospect, 365 for veterans only) and every pick
+until the horizon has passed (by sport; hockey is 4 years if either side got a pick or a prospect and 1 year for veterans only, other sports default to 2 years and 1 year) and every pick
 in it has been used. So a star-for-futures trade shows as pending while the picks are unspent, then settles on what the
 futures actually delivered against the star. Multi-team trades are not scored.
 
