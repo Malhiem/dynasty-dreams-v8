@@ -28,6 +28,7 @@ from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Request
 from routes.league_guards import require_league_member
 from pydantic import BaseModel
+from utils.roster_rules import compute_minor_eligible, player_age as _player_age
 
 router = APIRouter()
 _deps: dict = {}
@@ -111,29 +112,8 @@ def _resolve_minor_auto_section(
     if total_minors <= 0:
         return None
 
-    # Player-level eligibility (matches GET /roster/{team_id}/detail).
-    player_type = (player.get("player_type") or "").lower()
-    if player_type == "prospect" or bool(player.get("minor_eligible")):
-        is_eligible = True
-    else:
-        try:
-            from datetime import datetime as _dt, timezone as _tz
-            bd = player.get("birth_date") or player.get("dob")
-            player_age = None
-            if bd:
-                bd_dt = _dt.fromisoformat(bd.split("T")[0]) if isinstance(bd, str) else bd
-                today = _dt.now(_tz.utc).replace(tzinfo=None)
-                player_age = today.year - bd_dt.year - (
-                    (today.month, today.day) < (bd_dt.month, bd_dt.day)
-                )
-        except Exception:
-            player_age = None
-        career_gp = player.get("career_games_played")
-        max_age = int(league.get("minors_max_age") or 22)
-        max_career_gp = int(league.get("minors_max_career_games") or 25)
-        age_ok = player_age is None or player_age <= max_age
-        gp_ok = career_gp is None or int(career_gp) <= max_career_gp
-        is_eligible = age_ok and gp_ok
+    # Player-level eligibility: the shared rule (age AND career games within the league limits).
+    is_eligible = compute_minor_eligible(player, league)
     if not is_eligible:
         return None
 
@@ -503,37 +483,12 @@ async def _build_roster_detail(team, league, config, players_raw):
         # the NHL stats API make these resolutions accurate. Falls back
         # to whatever the player doc carries if backfill hasn't reached
         # this row yet.
-        player_age = p.get("age")
-        bd = p.get("birth_date")
-        if not player_age and bd:
-            try:
-                from datetime import datetime as _dt, timezone as _tz
-                bd_dt = _dt.fromisoformat(bd.split("T")[0]) if isinstance(bd, str) else bd
-                today = _dt.now(_tz.utc).replace(tzinfo=None)
-                player_age = today.year - bd_dt.year - (
-                    (today.month, today.day) < (bd_dt.month, bd_dt.day)
-                )
-            except Exception:
-                player_age = None
         career_gp = p.get("career_games_played")
-        # Iter 175 — Minor-eligibility now follows the strict league
-        # rules (age AND career-GP thresholds, with sensible defaults).
-        # A player is eligible to occupy a minors slot if BOTH:
-        #   • age is unknown OR ≤ league.minors_max_age  (default 22)
-        #   • career_gp is unknown OR ≤ league.minors_max_career_games  (default 25)
-        # Explicit prospect status (player_type or minor_eligible flag)
-        # always wins so seeded prospects keep their eligibility even
-        # without backfilled NHL stats.
-        max_age = int((league or {}).get("minors_max_age") or 22)
-        max_career_gp = int((league or {}).get("minors_max_career_games") or 25)
-        age_ok = player_age is None or player_age <= max_age
-        gp_ok = career_gp is None or int(career_gp) <= max_career_gp
+        # Minor-eligibility follows the league rule (age AND career games within the limits); a prospect flag does not
+        # override it, so a player who ages out or plays past the limit loses the status (and the badge).
+        player_age = _player_age(p)
+        is_prospect = compute_minor_eligible(p, league)
         player_type = (p.get("player_type") or "").lower()
-        is_prospect = (
-            player_type == "prospect"
-            or bool(p.get("minor_eligible"))
-            or (age_ok and gp_ok)
-        )
 
         stats_by_period = {
             "season": round(fpts_season, 1),

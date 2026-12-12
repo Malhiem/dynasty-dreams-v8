@@ -135,14 +135,42 @@ async def test_prospect_badge_uses_the_player_pool_rule_for_both_sides():
     async with isolated_router_app(preset_routes) as ctx:
         db = ctx.db
         s = await setup_trade(db)
-        await db.players.update_one({"_id": ObjectId(s["inj"])}, {"$set": {"player_type": "prospect", "age": 30, "career_games_played": 900}})
+        await db.players.update_one({"_id": ObjectId(s["inj"])}, {"$set": {"minor_eligible": True, "age": 30, "career_games_played": 900}})
         await db.players.update_one({"_id": ObjectId(s["well"])}, {"$set": {"age": 30, "career_games_played": 900}})
         await db.players.update_one({"_id": ObjectId(s["kid"])}, {"$set": {"age": 19, "career_games_played": 3}})
-        await db.players.update_one({"_id": ObjectId(s["gone"])}, {"$set": {"age": 19, "career_games_played": 3}})
+        await db.players.update_one({"_id": ObjectId(s["gone"])}, {"$set": {"birth_date": "2007-01-01", "career_games_played": 3}})
         out = await tp.preview(db, await db.trades.find_one({"_id": ObjectId(s["trade"])}), await db.teams.find_one({"_id": ObjectId(s["b"])}), fantasy)
         flags = {r["player_id"]: r["line"]["minor_eligible"] for r in out["incoming"]}
-        assert flags == {s["inj"]: True, s["well"]: False, s["kid"]: True}
+        assert flags == {s["inj"]: False, s["well"]: False, s["kid"]: True}   # `inj` is a flagged prospect over the limits: no badge
         assert out["outgoing"][0]["line"]["minor_eligible"] is True
         league = await db.leagues.find_one({"_id": ObjectId(s["lid"])})
         for pid, flag in flags.items():
             assert compute_minor_eligible(await db.players.find_one({"_id": ObjectId(pid)}), league) is flag
+
+
+def test_prospect_who_ages_out_in_minors_makes_the_roster_illegal():
+    """A minors player past the league's age or games limit (prospect flag or not) is reported, so the banner shows."""
+    from services.roster_compliance import roster_reasons
+    league = {"minors_max_age": 25, "minors_max_career_games": 100}
+    born = lambda years: f"{datetime.now(timezone.utc).year - years}-01-01"
+    players = {
+        "ok": {"name": "Ok", "player_type": "prospect", "birth_date": born(22), "career_games_played": 40},
+        "many": {"name": "Many", "player_type": "prospect", "birth_date": born(24), "career_games_played": 101},   # 24 but 101 GP
+        "old": {"name": "Old", "player_type": "prospect", "birth_date": born(27), "career_games_played": 3},
+    }
+    lineup = {pid: {"section": "minors", "slot": "MIN"} for pid in players}
+    reasons = roster_reasons(league, list(players), lineup, players)
+    assert sorted(r["player_id"] for r in reasons if r["code"] == "minor_ineligible") == ["many", "old"]
+    assert not roster_reasons(league, ["ok"], {"ok": lineup["ok"]}, {"ok": players["ok"]})
+
+
+@pytest.mark.asyncio
+async def test_compliance_loader_carries_the_fields_minors_eligibility_needs():
+    from services.roster_compliance import load_players, roster_reasons
+    async with isolated_router_app(preset_routes) as ctx:
+        db = ctx.db
+        pid = await player(db, "Veteran", birth_date="2002-03-01", career_games_played=101)   # 24 years old, 101 career games
+        loaded = await load_players(db, [pid])
+        league = {"minors_max_age": 25, "minors_max_career_games": 100}
+        reasons = roster_reasons(league, [pid], {pid: {"section": "minors", "slot": "MIN"}}, loaded)
+        assert [r["code"] for r in reasons] == ["minor_ineligible"]

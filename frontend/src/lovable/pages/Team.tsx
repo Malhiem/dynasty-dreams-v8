@@ -9,6 +9,7 @@ import TradeBlockManager from "@/lovable/components/team/TradeBlockManager";
 import LiveTeamHeader from "@/lovable/components/dashboard/LiveTeamHeader";
 import TeamDraftPicks from "@/lovable/components/dashboard/TeamDraftPicks";
 import TeamSalaryCap from "@/lovable/components/dashboard/TeamSalaryCap";
+import { IllegalRosterBanner } from "@/lovable/components/dashboard/IllegalRosterBanner";
 import TeamClaimCounter from "@/lovable/components/dashboard/TeamClaimCounter";
 import CommissionerPendingTrades from "@/lovable/components/dashboard/CommissionerPendingTrades";
 import StatCard from "@/lovable/components/dashboard/StatCard";
@@ -841,6 +842,7 @@ const Team = () => {
           </div>
         )}
 
+        <IllegalRosterBanner teamId={selectedTeamId} key={`illegal-${selectedTeamId}-${rosterReloadKey}`} />
         <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-3" data-testid="team-overview-tiles">
           <StatCard title="League Rank" value={rank} subtitle={`of ${allTeams.length} teams`} icon={Trophy} highlight />
           <StatCard title="Total Points" value={String(pointsTotal)} subtitle="Season + live" icon={TrendingUp} />

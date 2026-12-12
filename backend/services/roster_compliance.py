@@ -9,12 +9,12 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Optional
 
-from utils.roster_rules import compute_minor_eligible
+from utils.roster_rules import career_games, compute_minor_eligible, player_age
 
 from bson import ObjectId
 
 HEALTHY = ("", "healthy", "active", "ok")
-PLAYER_FIELDS = {"name": 1, "position": 1, "games_played": 1, "birth_date": 1, "injury_status": 1, "injury_type": 1, "status": 1,
+PLAYER_FIELDS = {"name": 1, "position": 1, "games_played": 1, "career_games_played": 1, "birth_date": 1, "age": 1, "injury_status": 1, "injury_type": 1, "status": 1,
                  "player_type": 1, "salary": 1, "contract": 1, "cap_hit": 1}
 
 
@@ -27,14 +27,7 @@ def is_healthy(player: dict) -> bool:
 
 
 def age_of(player: dict) -> Optional[int]:
-    bd = player.get("birth_date")
-    if not bd:
-        return None
-    try:
-        born = datetime.fromisoformat(bd.split("T")[0]) if isinstance(bd, str) else bd
-        return (datetime.now(timezone.utc).replace(tzinfo=None) - born).days // 365
-    except Exception:
-        return None
+    return player_age(player)
 
 
 def ir_eligibility(player: dict, league: dict) -> tuple[bool, Optional[str]]:
@@ -47,25 +40,13 @@ def ir_eligibility(player: dict, league: dict) -> tuple[bool, Optional[str]]:
     return True, None
 
 
-def is_minor_eligible(player: dict, league: dict) -> bool:
-    """The one prospect / minors rule, shared by the badge and the Minors check: a flagged prospect, or a player who is
-    within BOTH league limits (age <= `minors_max_age` and career games <= `minors_max_career_games`). Going over
-    either limit loses the status. Age falls back to the birth date and games to the season total when the backfilled
-    fields are missing; a value that is still unknown counts as within the limit."""
-    enriched = {**player, "age": player.get("age") if player.get("age") is not None else age_of(player),
-                "career_games_played": player.get("career_games_played") if player.get("career_games_played") is not None else player.get("games_played")}
-    return compute_minor_eligible(enriched, league)
-
-
 def minors_eligibility(player: dict, league: dict) -> tuple[bool, Optional[str]]:
-    """(eligible, reason when not). Within the league's minors limits on age AND career games (see `is_minor_eligible`)."""
-    if is_minor_eligible(player, league):
+    """(eligible, reason when not). Within the league's minors limits on age AND career games (see `compute_minor_eligible`)."""
+    if compute_minor_eligible(player, league):
         return True, None
     max_age = int(league.get("minors_max_age") or 22)
     max_games = int(league.get("minors_max_career_games") or 25)
-    gp = player.get("career_games_played") if player.get("career_games_played") is not None else player.get("games_played")
-    age = player.get("age") if player.get("age") is not None else age_of(player)
-    return False, f"{player.get('name')} ({age}y, {gp} GP) exceeds the league's minors limits ({max_age}y / {max_games} GP)"
+    return False, f"{player.get('name')} ({player_age(player)}y, {career_games(player)} GP) exceeds the league's minors limits ({max_age}y / {max_games} GP)"
 
 
 def section_capacity(league: dict, section: str) -> int:

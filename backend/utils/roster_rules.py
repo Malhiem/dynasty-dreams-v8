@@ -13,6 +13,7 @@ times would create a drift hazard.
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Iterable, Optional
 
 
@@ -155,45 +156,52 @@ def check_min_games_played(
     return None
 
 
-def compute_minor_eligible(player: dict, league: Optional[dict] = None) -> bool:
-    """Iter 181 — Shared helper for the "is this player eligible to be
-    rostered in a Minors slot?" question. Centralises the rule that was
-    previously duplicated across `roster.py`, `drafts.py`, and now the
-    waivers / players directory.
+def player_age(player: dict) -> Optional[int]:
+    """Whole years old today. The birth date wins over the stored `age` (which is only as fresh as the last NHL sync)."""
+    bd = player.get("birth_date") or player.get("dob")
+    if bd:
+        try:
+            born = datetime.fromisoformat(bd.split("T")[0]) if isinstance(bd, str) else bd
+            today = datetime.now(timezone.utc).replace(tzinfo=None)
+            return today.year - born.year - ((today.month, today.day) < (born.month, born.day))
+        except Exception:
+            pass
+    try:
+        return int(player["age"]) if player.get("age") is not None else None
+    except (TypeError, ValueError):
+        return None
 
-    A player is minor-eligible when ANY of the following holds:
-      • They are explicitly seeded as a prospect (`player_type ==
-        "prospect"` or the legacy `minor_eligible: True` flag).
-      • Both their age AND career games played fall under the league's
-        configured thresholds (defaults: ≤22 years old, ≤25 career
-        NHL games). Unknown values count as "eligible" so a freshly
-        signed prospect without backfilled NHL stats still qualifies.
+
+def career_games(player: dict) -> Optional[int]:
+    """Career NHL games: the backfilled total, else the season total as a stand-in, else unknown (None)."""
+    for key in ("career_games_played", "games_played"):
+        try:
+            if player.get(key) is not None:
+                return int(player[key])
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
+def compute_minor_eligible(player: dict, league: Optional[dict] = None) -> bool:
+    """The one rule for "can this player be in a Minors slot / show the prospect badge?".
+
+    A player is eligible only while he is within BOTH league limits: age <= `minors_max_age` (default 22) AND career
+    games <= `minors_max_career_games` (default 25). Going over either loses the status, and a prospect flag
+    (`player_type == "prospect"` / `minor_eligible`) does not override that. A value that is not on record counts as
+    within the limit (a draftee with no NHL games has no career total; a prospect without a birth date has no age).
     """
     league = league or {}
-    player_type = (player.get("player_type") or "").lower()
-    if player_type == "prospect" or bool(player.get("minor_eligible")):
-        return True
     try:
         max_age = int(league.get("minors_max_age") or 22)
     except (TypeError, ValueError):
         max_age = 22
     try:
-        max_career_gp = int(league.get("minors_max_career_games") or 25)
+        max_games = int(league.get("minors_max_career_games") or 25)
     except (TypeError, ValueError):
-        max_career_gp = 25
-    age_val = player.get("age")
-    gp_val = player.get("career_games_played")
-    try:
-        age_int = int(age_val) if age_val is not None else None
-    except (TypeError, ValueError):
-        age_int = None
-    try:
-        gp_int = int(gp_val) if gp_val is not None else None
-    except (TypeError, ValueError):
-        gp_int = None
-    age_ok = age_int is None or age_int <= max_age
-    gp_ok = gp_int is None or gp_int <= max_career_gp
-    return age_ok and gp_ok
+        max_games = 25
+    age, games = player_age(player), career_games(player)
+    return (age is None or age <= max_age) and (games is None or games <= max_games)
 
 
 def check_position_breakdown_within_caps(

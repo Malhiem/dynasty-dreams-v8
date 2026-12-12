@@ -44,7 +44,9 @@ def test_eligibility_rules():
     assert ok(5, young)                                   # within both limits
     assert not ok(300, young)                             # young but over the games limit: loses prospect status
     assert not ok(5, old_)                                # few games but over the age limit: loses it too
-    assert rc.minors_eligibility({"name": "x", "games_played": 300, "birth_date": young, "player_type": "prospect"}, league)[0]   # flagged prospect
+    assert not rc.minors_eligibility({"name": "x", "games_played": 300, "birth_date": young, "player_type": "prospect"}, league)[0]  # a prospect flag doesn't override the limits
+    assert rc.minors_eligibility({"name": "x"}, league)[0]                                  # nothing on record: counts as within the limits
+    assert rc.minors_eligibility({"name": "x", "age": 30, "birth_date": young}, league)[0]  # birth date beats a stale stored age
 
 
 @pytest.mark.asyncio

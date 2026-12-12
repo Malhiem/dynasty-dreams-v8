@@ -59,7 +59,7 @@ def seed_disposable_suite(*, reset=False):
         # Six explicit draft classes support prospect filtering/watchlist tests.
         for i, year in enumerate(range(2020, 2026)):
             players[-1-i].update({"name": "Gavin McKenna" if i == 0 else f"Fixture Prospect {year}", "player_type": "prospect", "is_prospect": True,
-                "drafted_by_team": ["EDM", "WSH", "TOR", "BOS", "NYR", "COL"][i], "draft_year": year, "draft_pick_overall": i+1, "position": "C", "age": 19, "career_games_played": 0, "minor_eligible": True})
+                "drafted_by_team": ["EDM", "WSH", "TOR", "BOS", "NYR", "COL"][i], "draft_year": year, "draft_pick_overall": i+1, "position": "C", "age": 19, "birth_date": "2007-03-01", "career_games_played": 0, "minor_eligible": True})
         db.players.insert_many(players)
     pids = [str(p["_id"]) for p in db.players.find({"_suite_baseline": True})]
     from seed_demo_leagues import DEMO_LEAGUES

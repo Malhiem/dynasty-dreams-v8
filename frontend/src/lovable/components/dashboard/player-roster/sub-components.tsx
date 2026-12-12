@@ -1153,7 +1153,7 @@ export const PlayerRow = ({
           <div className="flex flex-col gap-0.5 min-w-0">
             <div className="flex items-center gap-1.5 min-w-0">
               <button onClick={() => onPlayerClick(player)} className="font-medium text-sm text-foreground hover:text-primary transition-colors cursor-pointer truncate text-left">{player.name}</button>
-              <MinorEligibleBadge eligible={(player as any).minor_eligible || (player as any).player_type === "prospect"} />
+              <MinorEligibleBadge eligible={(player as any).minor_eligible} />
               <PlayerStatusBadges flags={(player as any).status_flags} />
               <PlayerTrendBadge trends={(player as any).trends} />
               {newsInfo && <NewsSignalIcon player={{ ...newsInfo, _id: player.id, name: player.name }} />}

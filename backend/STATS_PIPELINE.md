@@ -298,7 +298,7 @@ receives players can choose Bench, IR or Minors for each one (`services/trade_pr
 UI `IncomingRosterCard` on the trade page). Choices are stored on the trade as `incoming_presets[team_id][player_id]`.
 
 - IR needs an injured player whose status the league accepts (`ir_eligibility_modes`); Minors needs the player to be
-  within both of the league's minors limits (`minors_max_age` AND `minors_max_career_games`; going over either loses prospect status), or flagged a prospect; the section must have room
+  within both of the league's minors limits (`minors_max_age` AND `minors_max_career_games`; going over either loses prospect status, and a prospect flag does not override that); the section must have room
   (`ir_slots`, `minors_spots`; 0 disables it). Rules live in `services/roster_compliance.py`, shared with
   `GET /teams/{id}/compliance`.
 - The response also carries what the trade is judged on, for the players received and the players sent: every category
@@ -314,8 +314,12 @@ UI `IncomingRosterCard` on the trade page). Choices are stored on the trade as `
 - Windows: Season (stat bucket), Last 30 days and Last 7 days. Nothing populates `players.stats.l30`/`l7`, so the
   windows are summed from `player_game_logs` (skaters) and from `live_stats` by game date (goalies, who have no
   game logs). Rate stats (SV%, GAA) aren't additive and show as unavailable in a window; a window with no games is null.
-- Each line carries `minor_eligible`, computed by `utils.roster_rules.compute_minor_eligible` (the rule the player pool
-  uses), and the card renders the same Sprout `MinorEligibleBadge` as the rosters and player pool.
+- Each line carries `minor_eligible`, computed by `utils.roster_rules.compute_minor_eligible`, and the card renders the
+  same Sprout `MinorEligibleBadge` as the rosters and player pool. That function is the single rule for the badge, the
+  Minors button, minors auto-placement, the roster page and the roster-legality check: age (from the birth date, else
+  the stored age) <= `minors_max_age` AND career games <= `minors_max_career_games`; a value not on record counts as
+  within the limit. A minors player who goes over a limit makes `GET /teams/{id}/compliance` report `minor_ineligible`,
+  and the Team page shows an "This roster is illegal" banner (`IllegalRosterBanner`).
 - Retention: incoming players show the cap hit, the part the sending team keeps retained, and the charge that lands on
   the receiver; outgoing players show what the caller keeps retained and the cap that actually leaves. Draft picks in
   the trade are listed on each side with no valuation (there are no draft-pick rules yet).
