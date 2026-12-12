@@ -14,6 +14,7 @@ export interface Line {
   cap_charge?: number;           // what the incoming player costs you after that retention
   retained_by_me?: number;       // you keep this much of an outgoing player's cap hit
   cap_relief?: number;           // what leaves your cap after that retention
+  minor_eligible?: boolean;      // prospect / minors-eligible under the league's rules: the Sprout badge used on rosters
   scored: Scored[];
   windows?: { l30?: WindowLine | null; l7?: WindowLine | null };
 }

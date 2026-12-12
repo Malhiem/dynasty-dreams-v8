@@ -314,6 +314,8 @@ UI `IncomingRosterCard` on the trade page). Choices are stored on the trade as `
 - Windows: Season (stat bucket), Last 30 days and Last 7 days. Nothing populates `players.stats.l30`/`l7`, so the
   windows are summed from `player_game_logs` (skaters) and from `live_stats` by game date (goalies, who have no
   game logs). Rate stats (SV%, GAA) aren't additive and show as unavailable in a window; a window with no games is null.
+- Each line carries `minor_eligible`, computed by `utils.roster_rules.compute_minor_eligible` (the rule the player pool
+  uses), and the card renders the same Sprout `MinorEligibleBadge` as the rosters and player pool.
 - Retention: incoming players show the cap hit, the part the sending team keeps retained, and the charge that lands on
   the receiver; outgoing players show what the caller keeps retained and the cap that actually leaves. Draft picks in
   the trade are listed on each side with no valuation (there are no draft-pick rules yet).

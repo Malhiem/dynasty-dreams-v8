@@ -16,6 +16,7 @@ from bson import ObjectId
 from fastapi import HTTPException
 
 from services.player_lines import player_line, window_lines
+from utils.roster_rules import compute_minor_eligible
 from services.roster_compliance import (ir_eligibility, load_players, minors_eligibility, roster_reasons,
                                         section_capacity)
 from services.cap_visibility import league_cap_enabled
@@ -105,7 +106,10 @@ async def _pick_labels(db, assets: list[dict]) -> list[dict]:
 async def _line_for(db, player: dict, league: dict, config, fantasy_fn, prices: dict, cap_on: bool) -> dict:
     """A player's evaluation line (stats, fantasy points, FP/G, cap hit) in this league's scoring."""
     pid = str(player["_id"])
-    return player_line(player, "season", config, fantasy_fn, cap_hit=prices.get(pid), include_cap=cap_on)
+    line = player_line(player, "season", config, fantasy_fn, cap_hit=prices.get(pid), include_cap=cap_on)
+    # the same rule the player pool and rosters use for the Sprout badge, so the icon never disagrees with them
+    line["minor_eligible"] = compute_minor_eligible(player, league)
+    return line
 
 
 async def preview(db, trade: dict, team: dict, fantasy_fn=None) -> dict:

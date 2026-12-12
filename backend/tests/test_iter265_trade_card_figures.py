@@ -126,3 +126,23 @@ async def test_proposal_endpoint_rejects_retention_the_league_does_not_allow():
             assert r.status_code == 200, r.text
         finally:
             mongo.close()
+
+
+@pytest.mark.asyncio
+async def test_prospect_badge_uses_the_player_pool_rule_for_both_sides():
+    """The trade card's `minor_eligible` is the shared rule behind the Sprout badge on rosters and the player pool."""
+    from utils.roster_rules import compute_minor_eligible
+    async with isolated_router_app(preset_routes) as ctx:
+        db = ctx.db
+        s = await setup_trade(db)
+        await db.players.update_one({"_id": ObjectId(s["inj"])}, {"$set": {"player_type": "prospect", "age": 30, "career_games_played": 900}})
+        await db.players.update_one({"_id": ObjectId(s["well"])}, {"$set": {"age": 30, "career_games_played": 900}})
+        await db.players.update_one({"_id": ObjectId(s["kid"])}, {"$set": {"age": 19, "career_games_played": 3}})
+        await db.players.update_one({"_id": ObjectId(s["gone"])}, {"$set": {"age": 19, "career_games_played": 3}})
+        out = await tp.preview(db, await db.trades.find_one({"_id": ObjectId(s["trade"])}), await db.teams.find_one({"_id": ObjectId(s["b"])}), fantasy)
+        flags = {r["player_id"]: r["line"]["minor_eligible"] for r in out["incoming"]}
+        assert flags == {s["inj"]: True, s["well"]: False, s["kid"]: True}
+        assert out["outgoing"][0]["line"]["minor_eligible"] is True
+        league = await db.leagues.find_one({"_id": ObjectId(s["lid"])})
+        for pid, flag in flags.items():
+            assert compute_minor_eligible(await db.players.find_one({"_id": ObjectId(pid)}), league) is flag

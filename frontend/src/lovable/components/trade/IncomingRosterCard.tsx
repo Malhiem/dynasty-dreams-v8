@@ -5,6 +5,7 @@ import api from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { MinorEligibleBadge } from "@/lovable/components/MinorEligibleBadge";
 import { Figures, Line, Totals, Window, WINDOW_LABEL } from "./TradeFigures";
 
 type Section = "bench" | "ir" | "minors";
@@ -105,7 +106,7 @@ export function IncomingRosterCard({ tradeId }: { tradeId: string }) {
         {data.incoming.map((row) => (
           <div key={row.player_id} className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-white/5 p-3" data-testid={`incoming-row-${row.player_id}`}>
             <div className="min-w-0">
-              <div className="text-sm font-medium text-white">{row.name} <span className="text-xs text-[#A1A1AA]">{row.position}</span></div>
+              <div className="flex items-center gap-1.5 text-sm font-medium text-white">{row.name} <span className="text-xs text-[#A1A1AA]">{row.position}</span><MinorEligibleBadge eligible={row.line?.minor_eligible} /></div>
               {row.line && <Figures line={row.line} cap={data.cap_enabled} window={win} />}
               {row.injury_status && <Badge className="mt-1 bg-amber-500/20 text-amber-300 border-0">{row.injury_status}</Badge>}
               {row.preset_invalid && (
@@ -140,7 +141,7 @@ export function IncomingRosterCard({ tradeId }: { tradeId: string }) {
             <div className="text-xs uppercase tracking-wider text-[#A1A1AA] font-semibold">You are sending</div>
             {data.outgoing.map((o) => (
               <div key={o.player_id} className="rounded-md bg-white/5 p-3" data-testid={`outgoing-row-${o.player_id}`}>
-                <div className="text-sm font-medium text-white">{o.name} <span className="text-xs text-[#A1A1AA]">{o.line.position}</span></div>
+                <div className="flex items-center gap-1.5 text-sm font-medium text-white">{o.name} <span className="text-xs text-[#A1A1AA]">{o.line.position}</span><MinorEligibleBadge eligible={o.line.minor_eligible} /></div>
                 <Figures line={o.line} cap={data.cap_enabled} window={win} />
               </div>
             ))}
