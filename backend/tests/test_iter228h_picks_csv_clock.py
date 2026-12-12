@@ -129,10 +129,10 @@ def test_admin_bulk_csv_import_inserts_rows_and_skips_duplicates():
     name1 = f"Bulk-{uuid.uuid4().hex[:6]} Tester"
     name2 = f"Bulk-{uuid.uuid4().hex[:6]} Two"
     rows = [
-        {"name": name1, "position": "C", "team": "TOR", "league_status": "AHL"},
+        {"name": name1, "position": "C", "team": "TOR", "league_status": "AHL", "date_of_birth": "2004-03-09"},
         {"name": name2, "position": "RW", "team": "NYR", "league_status": "Junior",
          "date_of_birth": "2007-04-12"},
-        {"name": name1, "position": "C", "team": "TOR", "league_status": "AHL"},
+        {"name": name1, "position": "C", "team": "TOR", "league_status": "AHL", "date_of_birth": "2004-03-09"},
     ]
     r = requests.post(f"{API_URL}/api/admin/players/bulk-import", headers=Ha,
                       json={"rows": rows, "skip_duplicates": True})

@@ -771,6 +771,8 @@ async def get_player(player_id: str, league_id: Optional[str] = None, request: R
             player["birth_state"] = _default(raw.get("birthStateProvince"))
             player["birth_country"] = raw.get("birthCountry")
             player["headshot"] = raw.get("headshot")
+            from services.career_seasons import career_rows
+            player["career"] = career_rows(raw, is_goalie=(raw.get("position") == "G" or player.get("position") == "G"))
             d = raw.get("draftDetails") or {}
             player["draft_year"] = d.get("year")
             player["draft_round"] = d.get("round")

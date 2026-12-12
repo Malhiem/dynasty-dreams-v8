@@ -187,7 +187,7 @@ def test_admin_verify_players_filters_by_league_status():
     name = f"E2E Euro {uuid.uuid4().hex[:6]}"
     r = requests.post(f"{API_URL}/api/admin/players", headers=Ha, json={
         "name": name, "position": "RW", "team": "SKA",
-        "league_status": "Europe", "player_type": "skater",
+        "league_status": "Europe", "player_type": "skater", "birth_date": "2004-03-09",
     })
     assert r.status_code == 200, r.text
     pid = r.json()["id"]

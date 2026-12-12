@@ -1412,9 +1412,13 @@ async def startup():
                                     name = f"{(p.get('firstName') or '').strip()} {(p.get('lastName') or '').strip()}".strip()
                                     if not name:
                                         continue
-                                    q: dict = {"name": {"$regex": f"^{re.escape(name)}$", "$options": "i"}}
-                                    if p.get("birthDate"):
-                                        q["date_of_birth"] = p.get("birthDate")
+                                    from services.player_identity import identity_fields
+                                    try:
+                                        identity = identity_fields(p.get("birthDate"))
+                                    except ValueError:
+                                        continue          # no date of birth, so the player can't be added
+                                    q: dict = {"name": {"$regex": f"^{re.escape(name)}$", "$options": "i"},
+                                               "date_of_birth": identity["date_of_birth"]}
                                     if await db.players.find_one(q):
                                         continue
                                     position = (p.get("positionCode") or "").upper() or "C"
@@ -1425,7 +1429,7 @@ async def startup():
                                         "team": p.get("lastAmateurClub") or "",
                                         "league_status": "Draft Eligible",
                                         "player_type": "goalie" if cat_id >= 3 else "skater",
-                                        "date_of_birth": p.get("birthDate"),
+                                        **identity,
                                         "draft_year": target_year,
                                         "draft_rank_midterm": p.get("midtermRank"),
                                         "draft_rank_final": p.get("finalRank"),

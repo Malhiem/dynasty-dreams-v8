@@ -341,3 +341,24 @@ UI `IncomingRosterCard` on the trade page). Choices are stored on the trade as `
 - When the trade executes, sent players leave the lineup and incoming players go to their preset section. A preset
   that is no longer valid (the player healed, aged out, the section filled) is replaced by Bench and the owners get a
   `lineup_problem` notification in the bell. Players with no preset go to Bench. A failure here never undoes the trade.
+
+## Player identity: date of birth and draft class
+
+A new player is only created with a valid date of birth (`services/player_identity.py`). `identity_fields()` stores it as both
+`birth_date` and `date_of_birth` (the two names already in use) and derives `draft_eligible_year`: the first NHL draft the player
+could enter, i.e. birth year + 18, one year later when the birthday falls after Sept 15 (the NHL cut-off). A player who was in
+a draft class but never selected is still valid; the draft year is eligibility, not a pick.
+
+Where it is enforced: `POST /admin/players` (422 without a plausible DOB, 14-60 years old), CSV commit and bulk import (rows
+that would create a new player and have no DOB are skipped and reported; updating an existing player needs none), the NHL
+sync's new-player inserts, the draft-class sync (admin and nightly: rankings rows without a `birthDate` are skipped).
+
+Known gaps: the picks backfill (`services/prospect_backfill.py`) reads the draft-picks feed, which carries no birth date, so
+it is not covered; players created before this rule are not audited.
+
+### Career table on the player card
+
+`GET /players/{id}` returns `career`: NHL regular-season rows from the NHL profile's `seasonTotals` (`services/career_seasons.py`;
+playoff and non-NHL rows excluded). Columns are only what the profile carries (skaters GP G A PTS +/- PIM PPP SOG; goalies
+GP W L OTL GAA SV% SO); hits, blocks and fantasy points are not in the season totals, so they are not shown for past seasons.
+The card shows "No NHL season totals on record" instead of inventing numbers.

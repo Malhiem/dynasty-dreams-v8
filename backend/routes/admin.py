@@ -19,6 +19,7 @@ from bson import ObjectId
 from metrics import snapshot as _metrics_snapshot
 
 
+from services.player_identity import identity_fields
 router = APIRouter()
 _deps: dict = {}
 
@@ -966,6 +967,10 @@ async def admin_create_player(req: AdminCreatePlayerRequest, request: Request):
 
     if not req.name.strip():
         raise HTTPException(status_code=400, detail="name is required")
+    try:
+        identity = identity_fields(req.date_of_birth)       # a player needs a date of birth (and so a draft class)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
 
     # Synthetic nhl_id in 9xx,xxx,xxx range (reserved for admin-created)
     synth_id = 900_000_000 + secrets.randbelow(99_999_999)
@@ -979,7 +984,7 @@ async def admin_create_player(req: AdminCreatePlayerRequest, request: Request):
         "league_status": req.league_status,
         "player_type": req.player_type,
         "nhl_id": synth_id,
-        "date_of_birth": req.date_of_birth,
+        **identity,
         "notes": req.notes,
         "source": "admin_manual",
         "created_at": _dt.now(_tz.utc).isoformat(),
@@ -1045,6 +1050,11 @@ async def admin_sync_draft_class(req: DraftClassSyncRequest, request: Request):
                 if not first and not last:
                     continue
                 name = f"{first} {last}".strip()
+                try:
+                    identity = identity_fields(p.get("birthDate"))
+                except ValueError:
+                    errors.append(f"{cat_name}: {name} skipped, no valid birthDate in the rankings feed")
+                    continue
                 position = (p.get("positionCode") or "").upper() or ("G" if "Goalie" in cat_name else "C")
                 team = p.get("lastAmateurClub") or p.get("lastAmateurLeague") or ""
 
@@ -1062,7 +1072,7 @@ async def admin_sync_draft_class(req: DraftClassSyncRequest, request: Request):
                     "team": team,
                     "league_status": "Draft Eligible",
                     "player_type": "goalie" if "Goalie" in cat_name else "skater",
-                    "date_of_birth": p.get("birthDate"),
+                    **identity,
                     "draft_year": req.year,
                     "draft_category": cat_name,
                     "draft_rank_midterm": p.get("midtermRank"),
@@ -1141,10 +1151,14 @@ async def admin_bulk_import_players(req: BulkImportRequest, request: Request):
             errors.append({"row": idx + 1, "error": "name is required"})
             continue
         try:
+            identity = identity_fields(row.date_of_birth)
+        except ValueError as exc:
+            errors.append({"row": idx + 1, "name": row.name, "error": str(exc)})
+            continue
+        try:
             query: dict = {"name": {"$regex": f"^{re.escape(row.name.strip())}$",
                                      "$options": "i"}}
-            if row.date_of_birth:
-                query["date_of_birth"] = row.date_of_birth
+            query["date_of_birth"] = identity["date_of_birth"]
             if req.skip_duplicates:
                 existing = await _db().players.find_one(query)
                 if existing:
@@ -1159,7 +1173,7 @@ async def admin_bulk_import_players(req: BulkImportRequest, request: Request):
                 "jersey_number": row.jersey_number,
                 "league_status": row.league_status or "NHL",
                 "player_type": "goalie" if (row.position or "").upper() == "G" else "skater",
-                "date_of_birth": row.date_of_birth,
+                **identity,
                 "notes": row.notes,
                 "source": "admin_bulk_csv",
                 "nhl_id": 950_000_000 + secrets.randbelow(49_999_999),

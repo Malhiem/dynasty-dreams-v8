@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { PlayerAgeDob } from "@/lovable/components/PlayerAgeDob";
+import { usePlayerProfile, type CareerRow } from "@/lovable/hooks/usePlayerProfile";
 import { useState, useEffect } from "react";
 import {
   Dialog,
@@ -135,39 +136,6 @@ const generatePlayerNews = (name: string) => [
     summary: `After missing two games with a lower-body injury, ${name} is back in the lineup and expected to play tonight.`,
   },
 ];
-
-const generateCareerStats = (player: Player) => {
-  const seasons = [];
-  const startYear = 2026 - ((player.age ?? 24) - 18);
-  for (let y = startYear; y <= 2025; y++) {
-    const gp = 60 + Math.floor(Math.random() * 23);
-    const g = Math.floor(player.categoryBreakdown.G * (0.5 + Math.random() * 0.7));
-    const a = Math.floor(player.categoryBreakdown.A * (0.5 + Math.random() * 0.7));
-    seasons.push({
-      season: `${y}-${(y + 1).toString().slice(-2)}`,
-      team: player.team,
-      GP: gp,
-      G: g,
-      A: a,
-      PTS: g + a,
-      PPP: Math.floor(player.categoryBreakdown.PPP * (0.4 + Math.random() * 0.8)),
-      SOG: Math.floor(player.categoryBreakdown.SOG * (0.6 + Math.random() * 0.5)),
-      HIT: Math.floor(player.categoryBreakdown.HIT * (0.5 + Math.random() * 0.7)),
-      BLK: Math.floor(player.categoryBreakdown.BLK * (0.5 + Math.random() * 0.7)),
-      PIM: Math.floor(player.categoryBreakdown.PIM * (0.4 + Math.random() * 0.8)),
-      "+/-": Math.floor((Math.random() - 0.3) * 40),
-      FPTS: 0,
-    });
-    seasons[seasons.length - 1].FPTS =
-      seasons[seasons.length - 1].G * 6 +
-      seasons[seasons.length - 1].A * 4 +
-      seasons[seasons.length - 1].PPP * 2 +
-      Math.floor(seasons[seasons.length - 1].SOG * 0.5) +
-      seasons[seasons.length - 1].HIT +
-      seasons[seasons.length - 1].BLK;
-  }
-  return seasons;
-};
 
 const mockTransactions = (name: string) => [
   { date: "Oct 1, 2025", type: "Signed", detail: `${name} signed to starting roster` },
@@ -324,7 +292,9 @@ const PlayerCardModal = ({ open, onOpenChange, player, defaultTab = "overview", 
         tag: (n.signal || n.tag || "update").toString(),
       }))
     : generatePlayerNews(player.name);
-  const careerStats = generateCareerStats(player);
+  // Real NHL season totals from the player's profile (null while loading or when the NHL feed has none).
+  const { profile } = usePlayerProfile((player as any).id);
+  const careerStats = profile ? (profile.career ?? { columns: [], rows: [] }) : null;
   const last10Games = (liveGames && liveGames.length > 0)
     ? liveGames.slice(0, 10).map((g) => ({
         date: g.date || "",
@@ -833,56 +803,49 @@ const CareerStatsTab = ({
   setChartType,
 }: {
   player: Player;
-  careerStats: ReturnType<typeof generateCareerStats>;
+  careerStats: { columns: string[]; rows: CareerRow[] } | null;
   chartCategory: string;
   setChartCategory: (c: string) => void;
   chartType: "season" | "career";
   setChartType: (t: "season" | "career") => void;
-}) => (
+}) => {
+  // A goalie has no "G" column: fall back to the first real column so the chart isn't empty.
+  const key = careerStats?.columns.includes(chartCategory) || ["PTS", "FPTS"].includes(chartCategory)
+    ? chartCategory
+    : careerStats?.columns.find((c) => c !== "GP") ?? chartCategory;
+  return (
   <div className="space-y-6">
-    {/* Career Table */}
-    <div className="overflow-x-auto">
+    {/* Career Table: real NHL regular-season totals from the NHL player profile */}
+    {!careerStats || careerStats.rows.length === 0 ? (
+      <div className="text-sm text-muted-foreground p-4 border border-border rounded-md" data-testid="career-unavailable">
+        {careerStats ? "No NHL season totals on record for this player." : "Loading NHL season totals…"}
+      </div>
+    ) : (
+    <div className="overflow-x-auto" data-testid="career-table">
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b border-border bg-secondary/30">
             <th className="text-left p-2 text-xs text-muted-foreground">Season</th>
             <th className="text-center p-2 text-xs text-muted-foreground">Team</th>
-            <th className="text-center p-2 text-xs text-muted-foreground">GP</th>
-            {categories.map((cat) => (
-              <th
-                key={cat}
-                className="text-center p-2 text-xs text-muted-foreground"
-              >
-                {cat}
-              </th>
+            {careerStats.columns.map((col) => (
+              <th key={col} className="text-center p-2 text-xs text-muted-foreground">{col}</th>
             ))}
-            <th className="text-center p-2 text-xs text-muted-foreground">PTS</th>
-            <th className="text-center p-2 text-xs text-muted-foreground font-bold text-primary">
-              FPTS
-            </th>
           </tr>
         </thead>
         <tbody>
-          {careerStats.map((s, i) => (
-            <tr
-              key={i}
-              className="border-b border-border/30 hover:bg-secondary/10"
-            >
+          {careerStats.rows.map((s, i) => (
+            <tr key={i} className="border-b border-border/30 hover:bg-secondary/10">
               <td className="p-2 text-xs font-medium">{s.season}</td>
-              <td className="p-2 text-center text-xs">{s.team}</td>
-              <td className="p-2 text-center">{s.GP}</td>
-              {categories.map((cat) => (
-                <td key={cat} className="p-2 text-center">
-                  {s[cat as keyof typeof s]}
-                </td>
+              <td className="p-2 text-center text-xs">{s.team ?? "—"}</td>
+              {careerStats.columns.map((col) => (
+                <td key={col} className="p-2 text-center">{s[col] ?? "—"}</td>
               ))}
-              <td className="p-2 text-center font-medium">{s.PTS}</td>
-              <td className="p-2 text-center font-bold text-primary">{s.FPTS}</td>
             </tr>
           ))}
         </tbody>
       </table>
     </div>
+    )}
 
     {/* Interactive Chart */}
     <Card className="border-border">
@@ -890,18 +853,16 @@ const CareerStatsTab = ({
         <div className="flex items-center justify-between">
           <CardTitle className="text-sm">Career Trend</CardTitle>
           <div className="flex gap-2">
-            <Select value={chartCategory} onValueChange={setChartCategory}>
+            <Select value={key} onValueChange={setChartCategory}>
               <SelectTrigger className="w-[120px] h-8 text-xs">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {categories.map((cat) => (
+                {(careerStats?.columns ?? ["G", "A", "PTS"]).filter((c) => c !== "GP").map((cat) => (
                   <SelectItem key={cat} value={cat}>
-                    {categoryLabels[cat]}
+                    {categoryLabels[cat] ?? cat}
                   </SelectItem>
                 ))}
-                <SelectItem value="PTS">Points</SelectItem>
-                <SelectItem value="FPTS">Fantasy Pts</SelectItem>
               </SelectContent>
             </Select>
             <Select
@@ -923,7 +884,7 @@ const CareerStatsTab = ({
         <div className="h-64">
           <ResponsiveContainer width="100%" height="100%">
             {chartType === "career" ? (
-              <LineChart data={careerStats}>
+              <LineChart data={careerStats?.rows ?? []}>
                 <CartesianGrid
                   strokeDasharray="3 3"
                   stroke="hsl(222 30% 20%)"
@@ -947,7 +908,7 @@ const CareerStatsTab = ({
                 />
                 <Line
                   type="monotone"
-                  dataKey={chartCategory}
+                  dataKey={key}
                   stroke="hsl(192 82% 55%)"
                   strokeWidth={2}
                   dot={{ fill: "hsl(192 82% 55%)", r: 4 }}
@@ -1002,7 +963,8 @@ const CareerStatsTab = ({
       </CardContent>
     </Card>
   </div>
-);
+  );
+};
 
 // ── Transactions Tab ───────────────────────────────────
 
