@@ -298,7 +298,7 @@ receives players can choose Bench, IR or Minors for each one (`services/trade_pr
 UI `IncomingRosterCard` on the trade page). Choices are stored on the trade as `incoming_presets[team_id][player_id]`.
 
 - IR needs an injured player whose status the league accepts (`ir_eligibility_modes`); Minors needs the player to be
-  within the league's minors limits (`minors_max_age` OR `minors_max_career_games`); the section must have room
+  within both of the league's minors limits (`minors_max_age` AND `minors_max_career_games`; going over either loses prospect status), or flagged a prospect; the section must have room
   (`ir_slots`, `minors_spots`; 0 disables it). Rules live in `services/roster_compliance.py`, shared with
   `GET /teams/{id}/compliance`.
 - The response also carries what the trade is judged on, for the players received and the players sent: every category

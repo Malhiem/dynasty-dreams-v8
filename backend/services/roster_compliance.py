@@ -9,6 +9,8 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Optional
 
+from utils.roster_rules import compute_minor_eligible
+
 from bson import ObjectId
 
 HEALTHY = ("", "healthy", "active", "ok")
@@ -45,13 +47,24 @@ def ir_eligibility(player: dict, league: dict) -> tuple[bool, Optional[str]]:
     return True, None
 
 
+def is_minor_eligible(player: dict, league: dict) -> bool:
+    """The one prospect / minors rule, shared by the badge and the Minors check: a flagged prospect, or a player who is
+    within BOTH league limits (age <= `minors_max_age` and career games <= `minors_max_career_games`). Going over
+    either limit loses the status. Age falls back to the birth date and games to the season total when the backfilled
+    fields are missing; a value that is still unknown counts as within the limit."""
+    enriched = {**player, "age": player.get("age") if player.get("age") is not None else age_of(player),
+                "career_games_played": player.get("career_games_played") if player.get("career_games_played") is not None else player.get("games_played")}
+    return compute_minor_eligible(enriched, league)
+
+
 def minors_eligibility(player: dict, league: dict) -> tuple[bool, Optional[str]]:
-    """(eligible, reason when not). Within the league's minors caps on games played OR age."""
+    """(eligible, reason when not). Within the league's minors limits on age AND career games (see `is_minor_eligible`)."""
+    if is_minor_eligible(player, league):
+        return True, None
     max_age = int(league.get("minors_max_age") or 22)
     max_games = int(league.get("minors_max_career_games") or 25)
-    gp, age = int(player.get("games_played") or 0), age_of(player)
-    if gp <= max_games or (age is not None and age <= max_age):
-        return True, None
+    gp = player.get("career_games_played") if player.get("career_games_played") is not None else player.get("games_played")
+    age = player.get("age") if player.get("age") is not None else age_of(player)
     return False, f"{player.get('name')} ({age}y, {gp} GP) exceeds the league's minors limits ({max_age}y / {max_games} GP)"
 
 

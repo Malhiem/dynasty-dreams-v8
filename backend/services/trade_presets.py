@@ -16,8 +16,7 @@ from bson import ObjectId
 from fastapi import HTTPException
 
 from services.player_lines import player_line, window_lines
-from utils.roster_rules import compute_minor_eligible
-from services.roster_compliance import (ir_eligibility, load_players, minors_eligibility, roster_reasons,
+from services.roster_compliance import (ir_eligibility, is_minor_eligible, load_players, minors_eligibility, roster_reasons,
                                         section_capacity)
 from services.cap_visibility import league_cap_enabled
 from services.salary_policy import check_retention_limits, payroll, player_base_price, trade_transfers
@@ -107,8 +106,8 @@ async def _line_for(db, player: dict, league: dict, config, fantasy_fn, prices: 
     """A player's evaluation line (stats, fantasy points, FP/G, cap hit) in this league's scoring."""
     pid = str(player["_id"])
     line = player_line(player, "season", config, fantasy_fn, cap_hit=prices.get(pid), include_cap=cap_on)
-    # the same rule the player pool and rosters use for the Sprout badge, so the icon never disagrees with them
-    line["minor_eligible"] = compute_minor_eligible(player, league)
+    # the same rule the Minors button checks, so the badge and the button never disagree
+    line["minor_eligible"] = is_minor_eligible(player, league)
     return line
 
 

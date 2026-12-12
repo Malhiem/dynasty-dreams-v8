@@ -39,8 +39,12 @@ def test_eligibility_rules():
     assert rc.ir_eligibility({"name": "x", "injury_status": "IR"}, league)[0]
     assert not rc.ir_eligibility({"name": "x"}, league)[0]                                  # healthy
     assert not rc.ir_eligibility({"name": "x", "injury_status": "DTD"}, league)[0]          # not a status this league accepts
-    assert rc.minors_eligibility({"name": "x", "games_played": 5, "birth_date": "1990-01-01"}, league)[0]   # few games
-    assert not rc.minors_eligibility({"name": "x", "games_played": 300, "birth_date": "1990-01-01"}, league)[0]
+    young, old_ = "2007-01-01", "1990-01-01"
+    ok = lambda gp, born: rc.minors_eligibility({"name": "x", "games_played": gp, "birth_date": born}, league)[0]
+    assert ok(5, young)                                   # within both limits
+    assert not ok(300, young)                             # young but over the games limit: loses prospect status
+    assert not ok(5, old_)                                # few games but over the age limit: loses it too
+    assert rc.minors_eligibility({"name": "x", "games_played": 300, "birth_date": young, "player_type": "prospect"}, league)[0]   # flagged prospect
 
 
 @pytest.mark.asyncio
