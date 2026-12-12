@@ -129,19 +129,9 @@ def _player_is_injured(player: dict, policy: str) -> bool:
 
 
 def _player_is_minor(player: dict, league: dict) -> bool:
-    """Same rule the lineup compliance check uses."""
-    gp = int(player.get("games_played") or 0)
-    bd = player.get("birth_date")
-    age = None
-    if bd:
-        try:
-            bd_dt = datetime.fromisoformat(bd.split("T")[0]) if isinstance(bd, str) else bd
-            age = (datetime.now(timezone.utc).replace(tzinfo=None) - bd_dt).days // 365
-        except Exception:
-            age = None
-    max_age = int(league.get("minors_max_age") or 22)
-    max_games = int(league.get("minors_max_career_games") or 25)
-    return (gp <= max_games) or (age is not None and age <= max_age)
+    """Minors-eligible under the league's prospect limits (age AND career games); the one shared rule."""
+    from utils.roster_rules import compute_minor_eligible
+    return compute_minor_eligible(player, league)
 
 
 async def _enforce_player_filters(player: dict, league: dict, tx_kind: TxKind) -> None:
@@ -170,23 +160,8 @@ async def _enforce_player_filters(player: dict, league: dict, tx_kind: TxKind) -
 
 
 def _player_is_prospect(player: dict, league: dict) -> bool:
-    """Prospect = player flagged `is_prospect`, OR meeting the league's
-    `prospect_max_age` / `prospect_max_career_games` guideline. We default
-    to NHL convention: ≤24 yrs and ≤100 career games."""
-    if player.get("is_prospect") is True:
-        return True
-    gp = int(player.get("games_played") or 0)
-    bd = player.get("birth_date")
-    age = None
-    if bd:
-        try:
-            bd_dt = datetime.fromisoformat(bd.split("T")[0]) if isinstance(bd, str) else bd
-            age = (datetime.now(timezone.utc).replace(tzinfo=None) - bd_dt).days // 365
-        except Exception:
-            age = None
-    max_age = int(league.get("prospect_max_age") or 24)
-    max_games = int(league.get("prospect_max_career_games") or 100)
-    return (gp <= max_games) and (age is not None and age <= max_age)
+    """A prospect is a minors-eligible player: within the league's prospect age and career-games limits."""
+    return _player_is_minor(player, league)
 
 
 async def _enforce_lock_at_first_game(db, league: dict) -> None:

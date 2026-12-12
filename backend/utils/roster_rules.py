@@ -183,23 +183,41 @@ def career_games(player: dict) -> Optional[int]:
     return None
 
 
-def compute_minor_eligible(player: dict, league: Optional[dict] = None) -> bool:
-    """The one rule for "can this player be in a Minors slot / show the prospect badge?".
+DEFAULT_PROSPECT_MAX_AGE = 24
+DEFAULT_PROSPECT_MAX_GAMES = 100
 
-    A player is eligible only while he is within BOTH league limits: age <= `minors_max_age` (default 22) AND career
-    games <= `minors_max_career_games` (default 25). Going over either loses the status, and a prospect flag
-    (`player_type == "prospect"` / `minor_eligible`) does not override that. A value that is not on record counts as
-    within the limit (a draftee with no NHL games has no career total; a prospect without a birth date has no age).
+
+def minors_limits(league: Optional[dict]) -> tuple[int, int]:
+    """(max age, max career games) a player may be at and still count as a prospect / minors-eligible.
+
+    These are the values the commissioner sets in League Administration -> Rosters ("Prospect definition":
+    `prospect_max_age`, `prospect_max_career_games`; defaults 24 / 100). The older `minors_max_age` /
+    `minors_max_career_games` fields have no settings screen; they are honoured only when the league has them and
+    has not set the League Administration values.
     """
     league = league or {}
-    try:
-        max_age = int(league.get("minors_max_age") or 22)
-    except (TypeError, ValueError):
-        max_age = 22
-    try:
-        max_games = int(league.get("minors_max_career_games") or 25)
-    except (TypeError, ValueError):
-        max_games = 25
+
+    def pick(*keys, default):
+        for key in keys:
+            try:
+                if league.get(key) not in (None, ""):
+                    return int(league[key])
+            except (TypeError, ValueError):
+                continue
+        return default
+    return (pick("prospect_max_age", "minors_max_age", default=DEFAULT_PROSPECT_MAX_AGE),
+            pick("prospect_max_career_games", "minors_max_career_games", default=DEFAULT_PROSPECT_MAX_GAMES))
+
+
+def compute_minor_eligible(player: dict, league: Optional[dict] = None) -> bool:
+    """The one rule for "is this player a prospect / can he sit in a Minors slot?".
+
+    Eligible only while within BOTH league limits (see `minors_limits`): age <= max age AND career games <= max
+    games. Going over either loses the status, and a prospect flag (`player_type == "prospect"` / `minor_eligible`)
+    does not override that. A value that is not on record counts as within the limit (a draftee with no NHL games has
+    no career total; a prospect without a birth date has no age).
+    """
+    max_age, max_games = minors_limits(league)
     age, games = player_age(player), career_games(player)
     return (age is None or age <= max_age) and (games is None or games <= max_games)
 

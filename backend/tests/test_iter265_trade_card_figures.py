@@ -220,3 +220,16 @@ async def test_age_and_dob_reach_the_pool_profile_and_trade_assets():
         from routes.trade_hydration import _compute_age
         assert _compute_age({"birth_date": f"{year - 30}-01-01", "age": 99}) in (29, 30)
         assert _compute_age({}) == 0
+
+
+def test_minors_limits_come_from_league_administration_settings():
+    """League Administration -> Rosters sets prospect_max_age / prospect_max_career_games (defaults 24 / 100)."""
+    from utils.roster_rules import compute_minor_eligible, minors_limits
+    assert minors_limits({}) == (24, 100)
+    assert minors_limits({"prospect_max_age": 25, "prospect_max_career_games": 150}) == (25, 150)
+    assert minors_limits({"minors_max_age": 22, "minors_max_career_games": 25}) == (22, 25)           # legacy fields, no UI
+    assert minors_limits({"prospect_max_age": 25, "minors_max_age": 22}) == (25, 100)  # the UI value wins
+    year = datetime.now(timezone.utc).year
+    p = {"birth_date": f"{year - 25}-01-01", "career_games_played": 101}                               # 25y, 101 GP
+    assert not compute_minor_eligible(p, {"prospect_max_age": 25, "prospect_max_career_games": 100})   # over the games limit
+    assert compute_minor_eligible(p, {"prospect_max_age": 26, "prospect_max_career_games": 150})

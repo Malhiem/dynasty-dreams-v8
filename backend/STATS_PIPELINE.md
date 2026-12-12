@@ -298,7 +298,7 @@ receives players can choose Bench, IR or Minors for each one (`services/trade_pr
 UI `IncomingRosterCard` on the trade page). Choices are stored on the trade as `incoming_presets[team_id][player_id]`.
 
 - IR needs an injured player whose status the league accepts (`ir_eligibility_modes`); Minors needs the player to be
-  within both of the league's minors limits (`minors_max_age` AND `minors_max_career_games`; going over either loses prospect status, and a prospect flag does not override that); the section must have room
+  within both of the league's minors limits (`prospect_max_age` AND `prospect_max_career_games`; going over either loses prospect status, and a prospect flag does not override that); the section must have room
   (`ir_slots`, `minors_spots`; 0 disables it). Rules live in `services/roster_compliance.py`, shared with
   `GET /teams/{id}/compliance`.
 - The response also carries what the trade is judged on, for the players received and the players sent: every category
@@ -317,7 +317,9 @@ UI `IncomingRosterCard` on the trade page). Choices are stored on the trade as `
 - Each line carries `minor_eligible`, computed by `utils.roster_rules.compute_minor_eligible`, and the card renders the
   same Sprout `MinorEligibleBadge` as the rosters and player pool. That function is the single rule for the badge, the
   Minors button, minors auto-placement, the roster page and the roster-legality check: age (from the birth date, else
-  the stored age) <= `minors_max_age` AND career games <= `minors_max_career_games`; a value not on record counts as
+  the stored age) <= the league's prospect max age AND career games <= its prospect max career games (League
+  Administration -> Rosters, `prospect_max_age` / `prospect_max_career_games`, defaults 24 / 100; the legacy
+  `minors_max_*` fields have no screen and are only a fallback; see `utils.roster_rules.minors_limits`); a value not on record counts as
   within the limit. A minors player who goes over a limit makes `GET /teams/{id}/compliance` report `minor_ineligible`,
   and the Team page shows an "This roster is illegal" banner (`IllegalRosterBanner`).
 - Age and date of birth are part of how a trade is judged: every line carries `age` and `birth_date`, and the totals show

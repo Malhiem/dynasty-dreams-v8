@@ -10,7 +10,7 @@ from typing import Optional
 from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Request
 
-from utils.roster_rules import career_games as _career_games, compute_minor_eligible, player_age
+from utils.roster_rules import career_games as _career_games, compute_minor_eligible, minors_limits, player_age
 
 router = APIRouter()
 _deps: dict = {}
@@ -823,8 +823,7 @@ async def get_player(player_id: str, league_id: Optional[str] = None, request: R
 
             # Minors eligibility: the shared rule (age AND career games within the league limits). Career games come
             # from the NHL profile when it was fetched, else from the stored totals.
-            max_games = league.get("minors_max_career_games", 25)
-            max_age = league.get("minors_max_age", 22)
+            max_age, max_games = minors_limits(league)
             career_games = None
             if nhl_id and _career_cache.get(nhl_id):
                 career = _career_cache[nhl_id][1].get("careerTotals", {}).get("regularSeason") or {}

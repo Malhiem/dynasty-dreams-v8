@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Optional
 
-from utils.roster_rules import career_games, compute_minor_eligible, player_age
+from utils.roster_rules import career_games, compute_minor_eligible, minors_limits, player_age
 
 from bson import ObjectId
 
@@ -44,8 +44,7 @@ def minors_eligibility(player: dict, league: dict) -> tuple[bool, Optional[str]]
     """(eligible, reason when not). Within the league's minors limits on age AND career games (see `compute_minor_eligible`)."""
     if compute_minor_eligible(player, league):
         return True, None
-    max_age = int(league.get("minors_max_age") or 22)
-    max_games = int(league.get("minors_max_career_games") or 25)
+    max_age, max_games = minors_limits(league)
     return False, f"{player.get('name')} ({player_age(player)}y, {career_games(player)} GP) exceeds the league's minors limits ({max_age}y / {max_games} GP)"
 
 

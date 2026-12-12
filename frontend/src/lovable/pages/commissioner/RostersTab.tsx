@@ -780,8 +780,8 @@ export default function RostersTab() {
             Defines who counts as a "prospect" for league rules — used by the
             <em className="px-1">Prevent claims on prospects</em> toggle in
             League Administration → Transactions → Waivers. A player who is
-            BOTH under the age limit AND under the career-games limit is
-            treated as a prospect.
+            BOTH within the age limit AND within the career-games limit is
+            treated as a prospect (and can sit in the minors).
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -811,9 +811,9 @@ export default function RostersTab() {
           </div>
           <p className="text-xs text-muted-foreground">
             Leave blank to use the league-wide defaults (24 years / 100 GP).
-            Players explicitly flagged <code className="text-xs">is_prospect: true</code>
-            in the player record are also treated as prospects regardless of these
-            thresholds.
+            These limits decide the prospect badge, who can be placed in the minors, and the
+            prospect waiver rule. A player over either limit loses prospect status, even if he
+            is flagged as a prospect in the player record.
           </p>
         </CardContent>
       </Card>
