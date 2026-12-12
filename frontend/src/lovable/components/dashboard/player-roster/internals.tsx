@@ -13,7 +13,7 @@
  *   • Module-level constants: slotEligibility, LEAGUE_ROSTER_SLOTS,
  *     sectionConfig, sectionOrder, rosterStatCategories,
  *     trackedCategories, untrackedCategories, allStatCategories,
- *     filterLabels, MINORS_MAX_AGE, MINORS_MAX_GAMES,
+ *     filterLabels,
  *     POSITION_ACQUISITION_THRESHOLD, ALL_POSITIONS.
  *   • Pure helpers: buildLeagueRosterSlots, checkIneligibility,
  *     isPositionHighlighted, findHighlightedPlayer,
@@ -81,7 +81,9 @@ export interface Player {
   gamesPlayed: number;
   dynastyValue: number;
   trend: "up" | "down" | "stable";
-  age: number;
+  age: number | null;
+  birthDate?: string | null;
+  minorEligible?: boolean;   // the league rule, decided by the server (age AND career games within the league's limits)
   contract: Contract;
   rosterSection: RosterSection;
   rosterSlotId?: string;
@@ -135,8 +137,6 @@ export type RosterConfigShape = {
 
 export const POSITION_ACQUISITION_THRESHOLD = 20;
 export const ALL_POSITIONS = ["C", "LW", "RW", "D", "G"];
-export const MINORS_MAX_AGE = 23;
-export const MINORS_MAX_GAMES = 40;
 
 export const slotEligibility: Record<RosterSlotType, string[]> = {
   C: ["C"],
@@ -221,14 +221,8 @@ export const checkIneligibility = (player: Player): IneligibilityInfo => {
     const hasRecentStats = player.statsByPeriod["7d"] > 0 || player.statsByPeriod["1d"] > 0;
     if (hasRecentStats) return { isIneligible: true, reason: "Healthy player on Injury Reserve" };
   }
-  if (player.rosterSection === "minors") {
-    if (player.age > MINORS_MAX_AGE) {
-      return { isIneligible: true, reason: `Player has aged out of minors eligibility (age ${player.age}, max ${MINORS_MAX_AGE})` };
-    }
-    const gamesPlayed = player.schedule.filter((g) => g.played).length;
-    if (gamesPlayed > MINORS_MAX_GAMES) {
-      return { isIneligible: true, reason: `Player has played out of minors eligibility (${gamesPlayed} games, max ${MINORS_MAX_GAMES})` };
-    }
+  if (player.rosterSection === "minors" && player.minorEligible === false) {
+    return { isIneligible: true, reason: `Past the league's minors limits on age or career games (age ${player.age ?? "unknown"})` };
   }
   return { isIneligible: false, reason: "" };
 };

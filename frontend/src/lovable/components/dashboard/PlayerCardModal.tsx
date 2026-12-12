@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { PlayerAgeDob } from "@/lovable/components/PlayerAgeDob";
 import { useState, useEffect } from "react";
 import {
   Dialog,
@@ -90,7 +91,7 @@ interface Player {
   points: number;
   dynastyValue: number;
   trend: "up" | "down" | "stable";
-  age: number;
+  age: number | null;
   contract: Contract;
   rosterSection: string;
   statsByPeriod: Record<string, number>;
@@ -137,7 +138,7 @@ const generatePlayerNews = (name: string) => [
 
 const generateCareerStats = (player: Player) => {
   const seasons = [];
-  const startYear = 2026 - (player.age - 18);
+  const startYear = 2026 - ((player.age ?? 24) - 18);
   for (let y = startYear; y <= 2025; y++) {
     const gp = 60 + Math.floor(Math.random() * 23);
     const g = Math.floor(player.categoryBreakdown.G * (0.5 + Math.random() * 0.7));
@@ -426,7 +427,7 @@ const PlayerCardModal = ({ open, onOpenChange, player, defaultTab = "overview", 
                       </TooltipContent>
                     </Tooltip>
                   )}
-                  <span className="text-sm text-muted-foreground">• Age {player.age}</span>
+                  <PlayerAgeDob playerId={(player as any).id} age={player.age} birthDate={(player as any).birthDate ?? (player as any).birth_date} />
                   <Badge className={`text-xs ${getContractTypeColor(player.contract.type)}`}>
                     {player.contract.type}
                   </Badge>

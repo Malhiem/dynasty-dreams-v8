@@ -6,6 +6,8 @@ export interface Scored { key: string; abbr: string; label: string; value: numbe
 interface WindowLine { games_played: number; fantasy_points: number; fp_per_game: number; scored: Scored[] }
 export interface Line {
   position: string;
+  age?: number | null;
+  birth_date?: string | null;
   fantasy_points: number;
   fp_per_game: number;
   games_played: number;
@@ -33,6 +35,9 @@ export function Figures({ line, cap, window }: { line: Line; cap: boolean; windo
   const w = inWindow(line, window);
   return (
     <div className="text-xs text-[#A1A1AA] tabular-nums" data-testid="player-figures">
+      <div data-testid="player-age" title={line.birth_date ? `Born ${line.birth_date}` : "Date of birth not on record"}>
+        Age <span className="text-white">{line.age ?? "—"}</span>
+      </div>
       {w ? (
         <>
           <div data-testid="scored-stats">
@@ -67,6 +72,8 @@ const total = (rows: Rated[], w: Window) => rows.reduce((t, r) => t + (r.line ? 
 export function Totals({ label, rows, cap, window, picks, capKey }: {
   label: string; rows: Rated[]; cap: boolean; window: Window; picks: { label: string }[]; capKey: "cap_charge" | "cap_relief";
 }) {
+  const ages = rows.map((r) => r.line?.age).filter((a): a is number => typeof a === "number");
+  const avgAge = ages.length ? (ages.reduce((t, a) => t + a, 0) / ages.length).toFixed(1) : null;
   const capTotal = rows.reduce((t, r) => t + (r.line ? r.line[capKey] ?? r.line.cap_hit ?? 0 : 0), 0);
   return (
     <div className="flex-1 min-w-[10rem]">
@@ -74,6 +81,7 @@ export function Totals({ label, rows, cap, window, picks, capKey }: {
       <div className="text-sm text-white tabular-nums">
         {total(rows, window).toFixed(1)} FP
         {cap && <> · {money(capTotal)} cap</>}
+        {avgAge && <span data-testid="avg-age"> · avg age {avgAge}</span>}
       </div>
       {picks.length > 0 && <div className="text-xs text-[#A1A1AA]" data-testid="trade-picks">+ {picks.map((p) => p.label).join(", ")}</div>}
     </div>

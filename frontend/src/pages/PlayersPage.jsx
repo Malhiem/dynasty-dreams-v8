@@ -643,6 +643,7 @@ export default function PlayersPage() {
                 <SortHeader label="Player"  sortKey="name"     currentSort={sortBy} currentDir={sortDir} onSort={handleSort} align="left" />
                 <SortHeader label="Pos"     sortKey="position" currentSort={sortBy} currentDir={sortDir} onSort={handleSort} />
                 <SortHeader label="Team"    sortKey="team"     currentSort={sortBy} currentDir={sortDir} onSort={handleSort} />
+                <th className="p-2 text-center text-xs uppercase tracking-wider text-muted-foreground" data-testid="players-age-header">Age</th>
                 <SortHeader label="FPTS"    sortKey="fantasy_points" currentSort={sortBy} currentDir={sortDir} onSort={handleSort} />
                 <SortHeader label="FP/G"    sortKey="fantasy_points_per_game" currentSort={sortBy} currentDir={sortDir} onSort={handleSort} />
                 <th className="p-2 text-center text-xs uppercase tracking-wider text-muted-foreground">Owned</th>
@@ -658,10 +659,10 @@ export default function PlayersPage() {
             </thead>
             <tbody>
               {loading && (
-                <tr><td colSpan={11 + STAT_COLS.length + 1} className="p-8 text-center text-muted-foreground">Loading…</td></tr>
+                <tr><td colSpan={12 + STAT_COLS.length + 1} className="p-8 text-center text-muted-foreground">Loading…</td></tr>
               )}
               {!loading && players.length === 0 && (
-                <tr><td colSpan={11 + STAT_COLS.length + 1} className="p-8 text-center text-muted-foreground">No players match these filters.</td></tr>
+                <tr><td colSpan={12 + STAT_COLS.length + 1} className="p-8 text-center text-muted-foreground">No players match these filters.</td></tr>
               )}
               {!loading && players.map((p) => {
                 const stats = p.category_breakdown || p.stats || {};
@@ -683,7 +684,7 @@ export default function PlayersPage() {
                     <td className="p-2">
                       <div className="flex items-center gap-1.5">
                         <Link to={`/players/${p._id}`} className="font-medium text-white hover:text-primary">{p.name}</Link>
-                        <MinorEligibleBadge eligible={p.minor_eligible || p.player_type === "prospect"} />
+                        <MinorEligibleBadge eligible={p.minor_eligible} />
                         {/* Iter 232N.2 — Player status badges (injured / minors / unsigned / undrafted). */}
                         <PlayerStatusBadges flags={p.status_flags} />
                         <PlayerTrendBadge trends={p.trends} />
@@ -692,6 +693,7 @@ export default function PlayersPage() {
                     </td>
                     <td className="p-2 text-center text-xs text-muted-foreground">{p.position}</td>
                     <td className="p-2 text-center text-xs text-muted-foreground">{p.team}</td>
+                    <td className="p-2 text-center text-xs text-muted-foreground tabular-nums" title={p.birth_date ? `Born ${p.birth_date}` : "Date of birth not on record"} data-testid={`players-age-${p._id}`}>{p.age ?? "—"}</td>
                     <td className="p-2 text-center text-xs font-bold text-cyan-300 tabular-nums" data-testid={`players-fpts-${p._id}`}>{p.fantasy_points != null ? p.fantasy_points.toFixed(1) : "—"}</td>
                     <td className="p-2 text-center text-xs text-cyan-200 tabular-nums" data-testid={`players-fpg-${p._id}`}>{p.fantasy_points_per_game != null ? p.fantasy_points_per_game.toFixed(2) : "—"}</td>
                     <td className="p-2 text-center"><OwnedCell player={p} /></td>

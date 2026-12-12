@@ -99,22 +99,10 @@ def _order_categories(cfg_section: dict) -> list[dict]:
 
 
 def _compute_age(player: dict) -> int:
-    """Prefer the flat `age` field; fall back to computing from `birth_date`
-    for older seeds. Returns 0 when neither is available."""
-    age = player.get("age")
-    if age:
-        return int(age)
-    bd = player.get("birth_date")
-    if not bd:
-        return 0
-    try:
-        bd_dt = datetime.fromisoformat(bd.split("T")[0]) if isinstance(bd, str) else bd
-        today = datetime.now(timezone.utc).replace(tzinfo=None)
-        return int(
-            today.year - bd_dt.year - ((today.month, today.day) < (bd_dt.month, bd_dt.day))
-        )
-    except Exception:
-        return 0
+    """Age in whole years from the birth date (the stored `age` only as a fallback); 0 when neither is known."""
+    from utils.roster_rules import player_age
+    age = player_age(player)
+    return int(age) if age is not None else 0
 
 
 async def _resolve_cap_hit(db, league_id: str, player_id: str, player: dict, scoring_cfg: dict) -> float:

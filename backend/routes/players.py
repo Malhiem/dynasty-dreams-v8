@@ -10,7 +10,7 @@ from typing import Optional
 from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Request
 
-from utils.roster_rules import compute_minor_eligible
+from utils.roster_rules import career_games as _career_games, compute_minor_eligible, player_age
 
 router = APIRouter()
 _deps: dict = {}
@@ -417,6 +417,9 @@ async def get_players(
         # Iter 181 — surface minor-eligibility so the Players directory
         # renders the same Sprout badge as the rest of the app.
         player["minor_eligible"] = compute_minor_eligible(player, league_doc)
+        # Age (from the birth date, so it never goes stale) and the DOB itself for the pool table / player card.
+        player["age"] = player_age(player)
+        player["birth_date"] = player.get("birth_date") or player.get("date_of_birth")
         # Iter 232N.2 — status_flags for the badge layer.
         player["status_flags"] = compute_player_status_flags(
             player, previously_drafted_pids if league_id else None,
@@ -818,26 +821,20 @@ async def get_player(player_id: str, league_id: Optional[str] = None, request: R
             gp = max(1, player.get("games_played", 0) or 0)
             player["fantasy_points_per_game"] = round(fpts / gp, 2) if gp else 0.0
 
-            # Minors eligibility — use league's stored criteria with a
-            # sensible default of "≤25 NHL career games OR ≤22 years old".
+            # Minors eligibility: the shared rule (age AND career games within the league limits). Career games come
+            # from the NHL profile when it was fetched, else from the stored totals.
             max_games = league.get("minors_max_career_games", 25)
             max_age = league.get("minors_max_age", 22)
-            career_games = 0
+            career_games = None
             if nhl_id and _career_cache.get(nhl_id):
                 career = _career_cache[nhl_id][1].get("careerTotals", {}).get("regularSeason") or {}
                 career_games = career.get("gamesPlayed", 0)
-            age = None
-            bd = player.get("birth_date")
-            if bd:
-                try:
-                    bd_dt = datetime.fromisoformat(bd)
-                    age = (datetime.now(timezone.utc).replace(tzinfo=None) - bd_dt).days // 365
-                except Exception:
-                    pass
-            player["minors_eligible"] = bool(
-                (career_games and career_games <= max_games) or
-                (age is not None and age <= max_age)
-            )
+            player["birth_date"] = player.get("birth_date") or player.get("date_of_birth")
+            age = player_age(player)
+            player["age"] = age
+            if career_games is None:
+                career_games = _career_games(player)
+            player["minors_eligible"] = compute_minor_eligible({**player, "career_games_played": career_games}, league)
             player["minors_criteria"] = {
                 "max_career_games": max_games,
                 "max_age": max_age,
@@ -848,6 +845,9 @@ async def get_player(player_id: str, league_id: Optional[str] = None, request: R
             player["fantasy_points"] = None
             player["fantasy_points_per_game"] = None
 
+    # Age and date of birth are returned with or without a league, for the player card.
+    player["birth_date"] = player.get("birth_date") or player.get("date_of_birth")
+    player["age"] = player_age(player)
     return player
 
 

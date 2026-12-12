@@ -532,6 +532,7 @@ async def _build_roster_detail(team, league, config, players_raw):
             # page's compliance check accurate (no more "Player aged
             # out" false positives when age was a hardcoded 27).
             "age": player_age,
+            "birth_date": p.get("birth_date") or p.get("date_of_birth"),
             "career_games_played": career_gp,
             # Iter 173/175 — surface prospect status + minor-eligibility
             # (now derived from age AND career-GP, with prospect flag as

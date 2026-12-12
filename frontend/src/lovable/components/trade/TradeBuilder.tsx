@@ -231,7 +231,7 @@ const TradePlayerCard = ({
                 {pos}
               </span>
             ))}
-            <span className="text-[10px] text-muted-foreground">Age {player.age}</span>
+            <span className="text-[10px] text-muted-foreground">Age {player.age || "—"}</span>
           </div>
         </div>
         {canRemove && (

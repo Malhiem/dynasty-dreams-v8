@@ -82,8 +82,6 @@ import {
   allStatCategories,
   filterLabels,
   categoryLabels,
-  MINORS_MAX_AGE,
-  MINORS_MAX_GAMES,
   // helpers
   buildLeagueRosterSlots,
   checkIneligibility,
@@ -302,7 +300,9 @@ const PlayerRoster = ({
           gamesPlayed: Number(p.games_played || p.gp || 0),
           dynastyValue: p.dynastyValue || 1000,
           trend: (p.trend || "stable") as "up" | "down" | "stable",
-          age: p.age || 27,
+          age: p.age ?? null,
+          birthDate: p.birth_date ?? null,
+          minorEligible: p.minor_eligible,
           contract: {
             salary: p.contract?.salary || 950000,
             yearsRemaining: p.contract?.yearsRemaining || 1,

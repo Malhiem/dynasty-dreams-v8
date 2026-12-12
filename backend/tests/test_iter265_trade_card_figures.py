@@ -143,6 +143,11 @@ async def test_prospect_badge_uses_the_player_pool_rule_for_both_sides():
         flags = {r["player_id"]: r["line"]["minor_eligible"] for r in out["incoming"]}
         assert flags == {s["inj"]: False, s["well"]: False, s["kid"]: True}   # `inj` is a flagged prospect over the limits: no badge
         assert out["outgoing"][0]["line"]["minor_eligible"] is True
+        ages = {r["player_id"]: (r["line"]["age"], r["line"]["birth_date"]) for r in out["incoming"]}
+        year = datetime.now(timezone.utc).year
+        assert ages[s["well"]][1] == "1990-01-01" and ages[s["well"]][0] in (year - 1990, year - 1990 - 1)
+        assert ages[s["kid"]][1] is not None and ages[s["kid"]][0] < 25
+        assert out["outgoing"][0]["line"]["birth_date"] == "2007-01-01"
         league = await db.leagues.find_one({"_id": ObjectId(s["lid"])})
         for pid, flag in flags.items():
             assert compute_minor_eligible(await db.players.find_one({"_id": ObjectId(pid)}), league) is flag
@@ -186,3 +191,32 @@ def test_age_reads_every_birth_date_field_the_app_writes():
     assert not compute_minor_eligible(old, league)
     assert compute_minor_eligible({"date_of_birth": f"{year - 19}-01-01"}, league)
     assert player_age({}) is None
+
+
+@pytest.mark.asyncio
+async def test_age_and_dob_reach_the_pool_profile_and_trade_assets():
+    """Live API: the player pool and the profile return age + birth date (from either stored field), and a trade
+    asset's age is computed from the birth date rather than a stale stored age."""
+    import os
+    from httpx import AsyncClient
+    from motor.motor_asyncio import AsyncIOMotorClient
+    from tests.test_iter231h_trade_state_machine import BASE, _setup_two_team_league
+
+    year = datetime.now(timezone.utc).year
+    async with AsyncClient(base_url=BASE, timeout=30) as client:
+        s = await _setup_two_team_league(client)
+        db = AsyncIOMotorClient(os.environ["MONGO_URL"])[os.environ["DB_NAME"]]
+        headers = {"Authorization": f"Bearer {s['token_a']}"}
+        pid = str((await db.players.insert_one({"name": "Zz Agecheck", "position": "C", "date_of_birth": f"{year - 21}-01-01",
+                                                "age": 40, "player_type": "skater", "salary": 1_000_000})).inserted_id)
+        r = await client.get(f"/api/players/{pid}", headers=headers)
+        assert r.status_code == 200
+        body = r.json()
+        assert body["birth_date"] == f"{year - 21}-01-01" and body["age"] in (20, 21)       # birth date beats the stale 40
+        r = await client.get("/api/players", headers=headers, params={"search": "Zz Agecheck", "league_id": s["league_id"]})
+        rows = r.json().get("players") if isinstance(r.json(), dict) else r.json()
+        row = next(p for p in rows if str(p.get("_id") or p.get("id")) == pid)
+        assert row["age"] in (20, 21) and row["birth_date"] == f"{year - 21}-01-01"
+        from routes.trade_hydration import _compute_age
+        assert _compute_age({"birth_date": f"{year - 30}-01-01", "age": 99}) in (29, 30)
+        assert _compute_age({}) == 0

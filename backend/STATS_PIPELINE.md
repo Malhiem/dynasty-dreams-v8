@@ -320,6 +320,12 @@ UI `IncomingRosterCard` on the trade page). Choices are stored on the trade as `
   the stored age) <= `minors_max_age` AND career games <= `minors_max_career_games`; a value not on record counts as
   within the limit. A minors player who goes over a limit makes `GET /teams/{id}/compliance` report `minor_ineligible`,
   and the Team page shows an "This roster is illegal" banner (`IllegalRosterBanner`).
+- Age and date of birth are part of how a trade is judged: every line carries `age` and `birth_date`, and the totals show
+  each side's average age. Age is always computed from the birth date (`utils.roster_rules.player_age`, which reads
+  `birth_date`, `date_of_birth` or `dob`), not from the stored `age`. The same values are returned by the roster
+  detail, the player pool (`GET /players`) and the profile (`GET /players/{id}`), and shown as an Age column on the
+  roster, pool, trade offer and trade card, with the DOB on the player card (`PlayerAgeDob`). An unknown age shows
+  "—" and is never defaulted.
 - Retention: incoming players show the cap hit, the part the sending team keeps retained, and the charge that lands on
   the receiver; outgoing players show what the caller keeps retained and the cap that actually leaves. Draft picks in
   the trade are listed on each side with no valuation (there are no draft-pick rules yet).
