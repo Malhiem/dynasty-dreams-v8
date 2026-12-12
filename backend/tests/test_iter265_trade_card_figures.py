@@ -174,3 +174,15 @@ async def test_compliance_loader_carries_the_fields_minors_eligibility_needs():
         league = {"minors_max_age": 25, "minors_max_career_games": 100}
         reasons = roster_reasons(league, [pid], {pid: {"section": "minors", "slot": "MIN"}}, loaded)
         assert [r["code"] for r in reasons] == ["minor_ineligible"]
+
+
+def test_age_reads_every_birth_date_field_the_app_writes():
+    """The NHL sync writes `birth_date`; the draft-class sync and admin add/import write `date_of_birth`."""
+    from utils.roster_rules import compute_minor_eligible, player_age
+    year = datetime.now(timezone.utc).year
+    league = {"minors_max_age": 25, "minors_max_career_games": 100}
+    old = {"date_of_birth": f"{year - 30}-01-01"}
+    assert player_age(old) == 29 or player_age(old) == 30
+    assert not compute_minor_eligible(old, league)
+    assert compute_minor_eligible({"date_of_birth": f"{year - 19}-01-01"}, league)
+    assert player_age({}) is None

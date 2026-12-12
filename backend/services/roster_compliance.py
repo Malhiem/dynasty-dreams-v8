@@ -14,7 +14,7 @@ from utils.roster_rules import career_games, compute_minor_eligible, player_age
 from bson import ObjectId
 
 HEALTHY = ("", "healthy", "active", "ok")
-PLAYER_FIELDS = {"name": 1, "position": 1, "games_played": 1, "career_games_played": 1, "birth_date": 1, "age": 1, "injury_status": 1, "injury_type": 1, "status": 1,
+PLAYER_FIELDS = {"name": 1, "position": 1, "games_played": 1, "career_games_played": 1, "birth_date": 1, "date_of_birth": 1, "age": 1, "injury_status": 1, "injury_type": 1, "status": 1,
                  "player_type": 1, "salary": 1, "contract": 1, "cap_hit": 1}
 
 

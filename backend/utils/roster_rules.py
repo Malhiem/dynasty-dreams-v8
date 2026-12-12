@@ -158,7 +158,7 @@ def check_min_games_played(
 
 def player_age(player: dict) -> Optional[int]:
     """Whole years old today. The birth date wins over the stored `age` (which is only as fresh as the last NHL sync)."""
-    bd = player.get("birth_date") or player.get("dob")
+    bd = player.get("birth_date") or player.get("date_of_birth") or player.get("dob")
     if bd:
         try:
             born = datetime.fromisoformat(bd.split("T")[0]) if isinstance(bd, str) else bd
