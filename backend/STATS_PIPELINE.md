@@ -362,3 +362,32 @@ it is not covered; players created before this rule are not audited.
 playoff and non-NHL rows excluded). Columns are only what the profile carries (skaters GP G A PTS +/- PIM PPP SOG; goalies
 GP W L OTL GAA SV% SO); hits, blocks and fantasy points are not in the season totals, so they are not shown for past seasons.
 The card shows "No NHL season totals on record" instead of inventing numbers.
+
+## Appraisal backtest (age curve, steadiness, draft slots and classes)
+
+`scripts/backtest_player_appraisal.py` answers, from real NHL data, the questions the forward-looking trade appraisal depends
+on, before any number is put into the product. Nothing here changes trade value, which stays the realised production over the horizon.
+
+```
+python scripts/backtest_player_appraisal.py check                     # field names; run where api.nhle.com is reachable
+python scripts/backtest_player_appraisal.py fetch   --out DATA_DIR    # skater seasons, bios, draft picks -> CSV (resumable)
+python scripts/backtest_player_appraisal.py analyze --data DATA_DIR [--weights goals=3,assists=2] [--cases "Name,Name"]
+python scripts/backtest_player_appraisal.py demo    --out DIR         # offline, synthetic data with planted answers
+```
+
+Logic is in `services/appraisal_backtest.py` (age curve, steadiness) and `services/appraisal_prospects.py` (slot tables, class
+effects, blend validation); both are pure functions over three tables and are tested against `scripts/appraisal_synth.py`.
+
+- **Age curve**: year-over-year change by age and position (F/D), games-weighted, player-level bootstrap. Production is per game
+  as a multiple of the average skater of that season and position, so scoring eras cancel. Players who leave the league are
+  missing from year-over-year pairs; `retention` shows how much that flatters the older ages.
+- **Steadiness**: spread of log production over the last four qualifying seasons after removing the age curve. The test is a regression of next
+  season's value (0 if he stops playing) against the window average, with steadiness x years past the peak; the recommended maximum
+  shift is the lower end of the 90% interval, rounded down to a half year, so it is 0 unless the data rule out "no effect".
+- **Draft slots and classes**: every pick, played or not, is followed season by season; slot buckets 1-3, 4-10, 11-20, 21-32,
+  33-64, 65-128, 129+. Class effects are estimated separately for picks 1-10 and 11-64 (variance components and their correlation).
+  Predictions blend slot expectation, own results (weight games / (games + K)) and classmates' results (leave-one-class-out, classmates enter only as of the prior season).
+
+Limits: the NHL fetch and its field names are unverified from the build environment (`check` verifies them); goalies are
+excluded; junior and AHL results are not used yet (a prospect with no NHL games is judged on slot and class alone); the time-on-ice
+`toi_pg` column is fetched but not used.
