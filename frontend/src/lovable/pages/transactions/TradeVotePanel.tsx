@@ -1,7 +1,8 @@
 // @ts-nocheck
 // Veto controls for a trade in its processing window: the threshold and live tally, Veto / Approve, slow-mode wait,
 // who voted (when the league isn't anonymous, or to commissioners), the hold banner when the threshold is met, and
-// the commissioner's Cancel / Let it through. Data comes from GET /trades/{id}/votes (backend services/trade_veto.py).
+// the commissioner's Cancel / Let it through. Teams in the trade can't vote; they get the mutual cancel instead (every
+// team in the trade has to ask). Data comes from GET /trades/{id}/votes (backend services/trade_veto.py, trade_cancel.py).
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ThumbsUp, ThumbsDown, ShieldAlert, Timer } from "lucide-react";
@@ -20,6 +21,9 @@ export function TradeVotePanel({ trade }) {
   const vetoes = trade.votes.veto;
   const waiting = info?.can_change_at && new Date(info.can_change_at) > new Date();
   const canVote = !!info?.can_vote && !!trade.onVote;
+  const party = !!info?.is_party;
+  const cancel = info?.cancel;
+  const unreachable = th?.enabled && info?.eligible_teams != null && th.teams_required > info.eligible_teams;
   const hold = info?.veto_review?.status === "awaiting_commissioner";
   const slow = info?.settings?.slow_mode_hours || 0;
   const voteButton = (vote) => {
@@ -65,14 +69,35 @@ export function TradeVotePanel({ trade }) {
         </Badge>
       )}
 
-      {th?.enabled && (
+      {unreachable && (
+        <p className="text-[11px] text-amber-300" data-testid={`trade-veto-unreachable-${trade.id}`}>
+          Only {info.eligible_teams} team{info.eligible_teams === 1 ? "" : "s"} can vote on this trade, fewer than the {th.teams_required} needed — only a commissioner can stop it.
+        </p>
+      )}
+
+      {th?.enabled && !party && (
         <div className="flex gap-2 justify-end">
           {voteButton("approve")}
           {voteButton("veto")}
         </div>
       )}
 
-      {info && !info.can_vote && info.cannot_vote_reason && (
+      {party && cancel && (
+        <div className="flex flex-col items-end gap-1" data-testid={`trade-cancel-${trade.id}`}>
+          <p className="text-[11px] text-muted-foreground text-right">
+            Your team is in this trade, so it can't vote. It is cancelled only if every team asks to cancel
+            {cancel.asked.length ? ` — asked so far: ${cancel.asked.join(", ")}` : ""}
+            {cancel.waiting_on.length ? `; waiting on: ${cancel.waiting_on.join(", ")}` : ""}.
+          </p>
+          {cancel.can_request && (
+            <Button size="sm" variant="outline" onClick={() => trade.onCancel?.(cancel.you_asked)} data-testid={`trade-cancel-btn-${trade.id}`}>
+              {cancel.you_asked ? "Withdraw cancel request" : "Ask to cancel"}
+            </Button>
+          )}
+        </div>
+      )}
+
+      {info && !party && !info.can_vote && info.cannot_vote_reason && (
         <p className="text-[11px] text-muted-foreground" data-testid={`trade-vote-cannot-${trade.id}`}>{info.cannot_vote_reason}</p>
       )}
       {slow > 0 && th?.enabled && (

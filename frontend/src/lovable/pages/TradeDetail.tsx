@@ -141,7 +141,12 @@ export default function TradeDetail() {
   const status = trade.status as string;
   const meta = STATUS_META[status] || { label: status, tone: "bg-zinc-500/20 text-zinc-300" };
   const canRespond = isRecipient && status === "proposed";
-  const canCancel = isProposer && (status === "proposed" || status === "pending");
+  // Before acceptance only the proposer cancels (at once). In the league review window every team in the trade can
+  // ask to cancel, and the trade is cancelled once all of them have (backend services/trade_cancel.py).
+  const isParty = isProposer || isRecipient || (trade.parties || []).some((p) => p.owner_id === user?.id);
+  const inReview = status === "pending";
+  const iAskedToCancel = Object.values(trade.cancel_requests || {}).some((r: any) => r.user_id === user?.id);
+  const canCancel = inReview ? isParty : isProposer && status === "proposed";
 
   const refetch = async () => {
     try {
@@ -185,11 +190,12 @@ export default function TradeDetail() {
   };
 
   const handleCancel = async () => {
-    if (!window.confirm("Cancel this trade proposal?")) return;
+    const ask = inReview && !iAskedToCancel;
+    if (!iAskedToCancel && !window.confirm(inReview ? "Ask to cancel this trade? It is cancelled only when every team in it asks to cancel." : "Cancel this trade proposal?")) return;
     setActing("cancel");
     try {
-      await api.post(`/trades/${tradeId}/cancel`);
-      toast.success("Trade cancelled.");
+      const { data } = await api.post(`/trades/${tradeId}/cancel`, iAskedToCancel ? { action: "withdraw" } : {});
+      toast.success(data?.message || (ask ? "Cancel requested." : "Trade cancelled."));
       await refetch();
     } catch (e: any) {
       toast.error(e?.response?.data?.detail || "Couldn't cancel trade");
@@ -359,7 +365,7 @@ export default function TradeDetail() {
                 className="w-full sm:w-auto min-h-[44px]"
               >
                 {acting === "cancel" ? <Loader2 className="h-4 w-4 animate-spin mr-1.5" /> : <X className="h-4 w-4 mr-1.5" />}
-                Cancel Proposal
+                {inReview ? (iAskedToCancel ? "Withdraw Cancel Request" : "Ask to Cancel") : "Cancel Proposal"}
               </Button>
             )}
           </div>

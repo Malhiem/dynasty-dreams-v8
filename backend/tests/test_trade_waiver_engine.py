@@ -530,7 +530,7 @@ class TestTradeActions:
         assert data["status"] == "accepted"
         print("PASS: Target team accepted trade")
 
-    def test_repeated_vote_is_idempotent(self, authenticated_client, second_user_client, test_league_and_teams, test_players):
+    def test_teams_in_a_trade_cannot_vote_on_it(self, authenticated_client, second_user_client, test_league_and_teams, test_players):
         # The original trade was accepted through the legacy auto-execution path.
         # Create a separate reverse swap and enter review through /respond.
         proposal = authenticated_client.post(f"{BASE_URL}/api/trades", json={
@@ -542,12 +542,13 @@ class TestTradeActions:
         accepted = second_user_client.post(f"{BASE_URL}/api/trades/{trade_id}/respond", json={"action": "accept"})
         assert accepted.status_code == 200, accepted.text
         url = f"{BASE_URL}/api/trades/{trade_id}/vote"
-        for vote in ("approve", "approve"):
-            response = authenticated_client.post(url, json={"vote": vote})
-            assert response.status_code == 200, response.text
+        # Both teams in the trade are blocked from voting on it (repeat/toggle voting is covered by test_iter270_trade_veto).
+        for client in (authenticated_client, second_user_client):
+            response = client.post(url, json={"vote": "approve"})
+            assert response.status_code == 403, response.text
+            assert response.json()["detail"] == "Teams in this trade can't vote on it"
         trade = authenticated_client.get(f"{BASE_URL}/api/trades/{trade_id}").json()
-        assert trade["votes"]["approve"] == 1
-        assert trade["votes"]["veto"] == 0
+        assert trade["votes"]["approve"] == 0 and trade["votes"]["veto"] == 0
 
     def test_accept_already_accepted_fails(self, second_user_client):
         """Test POST /api/trades/{id}/accept on non-pending trade returns 400"""

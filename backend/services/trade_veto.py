@@ -24,6 +24,7 @@ from fastapi import HTTPException
 
 from routes.league_guards import is_league_manager
 from routes.notification_events import EVT_TRADE_DECLINED_OR_VETOED_MINE, EVT_TRADE_VETOED_ANY
+from services import trade_cancel, trade_parties
 
 SLOW_MODE_HOURS = (0, 1, 2, 4, 6, 12)
 OPEN = ("pending", "accepted")           # statuses in which a trade can still be voted on / vetoed
@@ -73,6 +74,12 @@ def blurb(league: dict) -> str:
     return f"{th['teams_required']} of {th['total_teams']} teams must vote Veto to block it."
 
 
+def valid_choices(trade: dict) -> dict:
+    """The ballots that count: those of teams outside the trade."""
+    in_trade = set(trade_parties.team_ids(trade))
+    return {k: v for k, v in ((trade.get("votes") or {}).get("choices") or {}).items() if k not in in_trade}
+
+
 def recount(choices: dict) -> dict:
     return {"approve": sum(1 for v in choices.values() if v == "approve"),
             "veto": sum(1 for v in choices.values() if v == "veto")}
@@ -84,14 +91,20 @@ def _is_commissioner(user: dict, league: dict) -> bool:
     return any(c is not None and str(c) == uid for c in staff)
 
 
-async def _team_of(db, user: dict, league_id: str) -> Optional[dict]:
+async def _voting_team(db, user: dict, league_id: str, trade: Optional[dict]) -> tuple[Optional[dict], bool]:
+    """(the user's team that may vote, whether the user is only in this trade). Teams in the trade never vote on it."""
     uid = str(user["_id"])
-    return await db.teams.find_one({"league_id": league_id, "$or": [{"owner_id": uid}, {"co_owner_ids": uid}]})
+    owned = await db.teams.find({"league_id": league_id, "$or": [{"owner_id": uid}, {"co_owner_ids": uid}]}).to_list(20)
+    in_trade = set(trade_parties.team_ids(trade)) if trade else set()
+    free = [t for t in owned if str(t["_id"]) not in in_trade]
+    return (free[0] if free else None), bool(owned) and not free
 
 
-async def voter(db, user: dict, league: dict) -> tuple[Optional[str], Optional[str]]:
+async def voter(db, user: dict, league: dict, trade: Optional[dict] = None) -> tuple[Optional[str], Optional[str]]:
     """(ballot key, None) when the user may vote under the league's voting system, else (None, why not)."""
-    team = await _team_of(db, user, str(league["_id"]))
+    team, only_in_trade = await _voting_team(db, user, str(league["_id"]), trade)
+    if only_in_trade:
+        return None, "Teams in this trade can't vote on it"
     system = settings(league)["voting_system"]
     if system is None:
         allowed, why = True, ""
@@ -144,10 +157,12 @@ async def view(db, trade: dict, league: dict, user: dict) -> dict:
     """Everything the trade card needs: tally, threshold, the caller's ballot, slow-mode wait, review state, and (to
     commissioners, or to everyone when voting is not anonymous) who voted how."""
     cfg, th = settings(league), threshold(league)
-    key, why = await voter(db, user, league)
-    ballots = (trade.get("votes") or {}).get("ballots") or {}
-    choices = (trade.get("votes") or {}).get("choices") or {}
+    key, why = await voter(db, user, league, trade)
+    in_trade = set(trade_parties.team_ids(trade))
+    ballots = {k: b for k, b in ((trade.get("votes") or {}).get("ballots") or {}).items() if k not in in_trade}
+    choices = valid_choices(trade)
     mine = ballots.get(key) if key else None
+    party = await trade_parties.team_of_user(db, trade, user)
     wait = _next_change(mine, cfg["slow_mode_hours"])
     commissioner = _is_commissioner(user, league) or is_league_manager(user, league)
     out = {
@@ -159,6 +174,9 @@ async def view(db, trade: dict, league: dict, user: dict) -> dict:
         "is_commissioner": commissioner,
         "can_decide": commissioner and trade.get("status") in OPEN,
         "veto_resolution": trade.get("veto_resolution"),
+        "is_party": bool(party),
+        "eligible_teams": None if cfg["voting_system"] == "commissioners" else max(0, th["total_teams"] - len(in_trade)),
+        "cancel": await trade_cancel.state(db, trade, user),
     }
     if commissioner or not cfg["anonymous"]:
         names = await _team_names(db, ballots.keys())
@@ -172,12 +190,12 @@ async def cast(db, trade: dict, league: dict, user: dict, vote: str, notify: Not
         raise HTTPException(400, "Trade is not open for voting")
     if vote not in ("approve", "veto"):
         raise HTTPException(400, "vote must be 'approve' or 'veto'")
-    key, why = await voter(db, user, league)
+    key, why = await voter(db, user, league, trade)
     if not key:
         raise HTTPException(403, why)
     cfg = settings(league)
     votes = trade.get("votes") or {}
-    choices, ballots = dict(votes.get("choices") or {}), dict(votes.get("ballots") or {})
+    choices, ballots = valid_choices(trade), dict(votes.get("ballots") or {})
     previous = ballots.get(key) or ({"vote": choices[key]} if key in choices else None)
     legacy = choices.get(str(user["_id"]))                     # ballots cast before votes were keyed by team
     if previous is None and legacy:
@@ -197,9 +215,9 @@ async def cast(db, trade: dict, league: dict, user: dict, vote: str, notify: Not
         update["$unset"] = {f"votes.choices.{user['_id']}": ""}
     await db.trades.update_one({"_id": trade["_id"], "status": {"$in": list(OPEN)}}, update)
     fresh = await db.trades.find_one({"_id": trade["_id"]})
-    counts = recount((fresh.get("votes") or {}).get("choices") or {})
+    counts = recount(valid_choices(fresh))
     await db.trades.update_one({"_id": trade["_id"]}, {"$set": {"votes.approve": counts["approve"], "votes.veto": counts["veto"],
-                               "votes.voters": list(((fresh.get("votes") or {}).get("choices") or {}).keys())}})
+                               "votes.voters": list(valid_choices(fresh).keys())}})
     outcome = await _apply_threshold(db, fresh, league, counts, notify, broadcast)
     await broadcast(f"league_{trade['league_id']}", "trade_votes_updated",
                     {"trade_id": str(trade["_id"]), "votes": counts, "status": outcome.get("status") or "pending"})
@@ -243,7 +261,7 @@ async def veto(db, trade: dict, league: dict, *, how: str, counts: Optional[dict
     """Cancel a pending trade as vetoed (how = league_vote | commissioner), stamp the season and post it to the
     league activity feed (the season trade history). False when it was no longer pending (nothing is changed)."""
     now = _now()
-    counts = counts or recount((trade.get("votes") or {}).get("choices") or {})
+    counts = counts or recount(valid_choices(trade))
     season = int(league.get("current_season_year") or now.year)
     done = await db.trades.update_one({"_id": trade["_id"], "status": {"$in": list(OPEN)}}, {"$set": {
         "status": "vetoed", "vetoed_at": now.isoformat(), "processed_at": now.isoformat(), "vetoed_by": by,

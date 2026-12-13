@@ -147,8 +147,9 @@ async def test_trade_vote_supports_toggle_and_recount():
         h = {"Authorization": f"Bearer {token}"}
         me = (await client.get("/api/auth/me", headers=h)).json()
         teams = (await client.get(f"/api/teams?league_id={LID}", headers=h)).json()
-        proposer = next((t for t in teams if t["owner_id"] != me["id"]), teams[0])
-        target = next((t for t in teams if t["id"] != proposer["id"]), teams[1])
+        # Teams in a trade can't vote on it, so keep the voter's own team out of the trade.
+        others = [t for t in teams if t["owner_id"] != me["id"]]
+        proposer, target = others[0], others[1]
 
         trade_doc = {
             "league_id": LID,

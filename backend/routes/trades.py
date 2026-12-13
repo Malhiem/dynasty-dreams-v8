@@ -1271,6 +1271,16 @@ async def _notify_thread_participants(
         _logger().debug(f"thread fanout query failed: {e}")
 
 
+def _schedule_processing(now: datetime, hours) -> str:
+    """Iter 232x — When an accepted trade processes: midnight UTC-8 (Pacific) after the review period elapses, or right
+    away when the review period is 0. Shared by two-team and multi-team trades."""
+    if int(hours) <= 0:
+        return now.isoformat()
+    deadline_pst = (now + timedelta(hours=int(hours))).astimezone(timezone(timedelta(hours=-8)))
+    next_midnight = (deadline_pst + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    return next_midnight.astimezone(timezone.utc).isoformat()
+
+
 @router.post("/trades/{trade_id}/respond")
 async def respond_to_trade_proposal(trade_id: str, request: Request):
     """Iter 231h — Recipient (target team owner / co-owner) accepts or
@@ -1339,20 +1349,7 @@ async def respond_to_trade_proposal(trade_id: str, request: Request):
             league = await db.leagues.find_one({"_id": ObjectId(league_id)})
             hours = _resolve_review_period_hours(league or {})
 
-        # Iter 232x — Schedule processing at midnight UTC-8 (Pacific)
-        # after the review period elapses. If review period is 0, process
-        # immediately (no midnight scheduling).
-        if int(hours) <= 0:
-            processes_at = now.isoformat()
-        else:
-            raw_deadline = now + timedelta(hours=int(hours))
-            utc_minus_8 = timezone(timedelta(hours=-8))
-            deadline_pst = raw_deadline.astimezone(utc_minus_8)
-            # Advance to next midnight PST
-            next_midnight = (deadline_pst + timedelta(days=1)).replace(
-                hour=0, minute=0, second=0, microsecond=0
-            )
-            processes_at = next_midnight.astimezone(timezone.utc).isoformat()
+        processes_at = _schedule_processing(now, hours)
 
         await db.trades.update_one(
             {"_id": trade["_id"]},
@@ -1604,9 +1601,9 @@ async def respond_to_trade_proposal(trade_id: str, request: Request):
 
 @router.post("/trades/{trade_id}/cancel")
 async def cancel_trade_proposal(trade_id: str, request: Request):
-    """Iter 231h — Proposer cancels their own `proposed` (or `pending`
-    if not yet executed) trade. Closes the loop without going through
-    the recipient.
+    """Proposer cancels their own `proposed` trade straight away. Once every team has accepted (`pending`, the league
+    review window) each team in the trade can ask to cancel and the trade is cancelled when all of them have
+    (services/trade_cancel.py).
     """
     db = _db()
     user = await _get_user(request)
@@ -1616,6 +1613,16 @@ async def cancel_trade_proposal(trade_id: str, request: Request):
         trade = None
     if not trade:
         raise HTTPException(status_code=404, detail="Trade not found")
+    if trade.get("status") == "pending":
+        # In the processing window every team in the trade has to ask (services/trade_cancel.py); body {"action": "withdraw"}
+        # takes a team's request back.
+        from services import trade_cancel
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        act = trade_cancel.withdraw if (body or {}).get("action") == "withdraw" else trade_cancel.request
+        return await act(db, trade, user, _create_notification, _broadcast)
     if trade.get("proposer_id") != user["_id"]:
         raise HTTPException(status_code=403, detail="Only the proposer can cancel this trade.")
     if trade.get("status") not in {"proposed", "pending"}:
@@ -2400,7 +2407,8 @@ async def create_multi_party_trade(input: MultiPartyTradeProposalCreate, request
 @router.post("/trades/{trade_id}/party-respond")
 @serialize_finances(_db)
 async def party_respond_to_trade(trade_id: str, input: TradePartyResponse, request: Request):
-    """Accept or reject the trade as the user's party."""
+    """Accept or reject the trade as the user's party. When every team has accepted, the trade moves to `pending`
+    (the league review window) like a two-team trade and processes at `processes_at`."""
     db = _db()
     logger = _logger()
     user = await _get_user(request)
@@ -2451,31 +2459,34 @@ async def party_respond_to_trade(trade_id: str, input: TradePartyResponse, reque
 
     executed = None
     if _all_non_proposer_accepted(refreshed):
-        await db.trades.update_one(
-            {"_id": ObjectId(trade_id)},
-            {"$set": {"status": "accepted", "responded_at": now_iso}},
-        )
+        if refreshed.get("conditions"):
+            # conditional trades are settled by the conditions engine, not the review window
+            await db.trades.update_one(
+                {"_id": ObjectId(trade_id)},
+                {"$set": {"status": "accepted", "responded_at": now_iso}},
+            )
+        else:
+            # Same path as a two-team trade: league review window (veto vote, pre-set roster spots, cancel by all teams),
+            # then the sweep processes it at `processes_at`.
+            hours = refreshed.get("_review_period_hours")
+            league_doc = await db.leagues.find_one({"_id": ObjectId(trade["league_id"])}) or {}
+            if hours is None:
+                hours = _resolve_review_period_hours(league_doc)
+            await db.trades.update_one(
+                {"_id": ObjectId(trade_id)},
+                {"$set": {"status": "pending", "responded_at": now_iso, "response_action": "accept",
+                          "processes_at": _schedule_processing(datetime.now(timezone.utc), hours)}},
+            )
         refreshed = await db.trades.find_one({"_id": ObjectId(trade_id)})
-        if not refreshed.get("conditions"):
-            try:
-                executed = await _execute_trade(refreshed)
-                refreshed = await db.trades.find_one({"_id": ObjectId(trade_id)})
-            except HTTPException:
-                raise
-            except Exception as e:
-                logger.exception("Multi-party trade auto-execute failed: %s", e)
 
         try:
+            from services.trade_veto import blurb as veto_blurb
             party_names = [p["team_name"] for p in parties]
-            is_multi = len(parties) > 2
-            title = (
-                f"{len(parties)}-team trade accepted"
-                if is_multi else "Trade accepted"
-            )
-            body = (
-                f"All {len(parties)} teams accepted: "
-                + " ↔ ".join(party_names)
-            )
+            in_review = refreshed.get("status") == "pending"
+            title = (f"{len(parties)}-team trade accepted" if len(parties) > 2 else "Trade accepted") + (" — in league review" if in_review else "")
+            body = f"All {len(parties)} teams accepted: " + " ↔ ".join(party_names)
+            if in_review:
+                body += f". It processes in the league review window. {veto_blurb(league_doc)}"
             for p in parties:
                 if not p.get("owner_id"):
                     continue
@@ -2485,6 +2496,12 @@ async def party_respond_to_trade(trade_id: str, input: TradePartyResponse, reque
                     title, body,
                     trade["league_id"],
                     "/transactions",
+                )
+            if in_review:
+                await _notify_league_event(
+                    trade["league_id"], EVT_TRADE_ACCEPTED_ANY, "Trade in league review",
+                    " ↔ ".join(party_names) + f" processes soon. {veto_blurb(league_doc)}",
+                    link="/transactions", exclude_user_ids=[p.get("owner_id") for p in parties],
                 )
         except Exception as e:
             logger.warning("trade_accepted notification failed: %s", e)
@@ -2499,6 +2516,7 @@ async def party_respond_to_trade(trade_id: str, input: TradePartyResponse, reque
         "status": refreshed.get("status"),
         "all_accepted": _all_non_proposer_accepted(refreshed),
         "executed": bool(executed and executed.get("executed")),
+        "processes_at": refreshed.get("processes_at"),
     }
 
 

@@ -152,6 +152,7 @@ const Transactions = () => {
       trade_votes_updated: () => setReloadTick((t) => t + 1),
       trade_veto_review: () => setReloadTick((t) => t + 1),
       trade_vetoed: () => setReloadTick((t) => t + 1),
+      trade_cancelled: () => setReloadTick((t) => t + 1),
     },
     user?.id || user?._id,
   );
@@ -164,6 +165,17 @@ const Transactions = () => {
     } catch (e) {
       // slow mode answers 429 with the time of the next allowed change
       toast.error("Couldn't record your vote", { description: e?.response?.data?.detail || e?.message });
+    }
+  };
+
+  // A team in a trade in review asks to cancel it (or takes the request back); it is cancelled once every team asks.
+  const cancelTrade = async (tradeId, withdraw) => {
+    try {
+      const { data } = await api.post(`/trades/${tradeId}/cancel`, withdraw ? { action: "withdraw" } : {});
+      toast.success(data?.message || "Done");
+      setReloadTick((t) => t + 1);
+    } catch (e) {
+      toast.error("Couldn't update the cancel request", { description: e?.response?.data?.detail || e?.message });
     }
   };
 
@@ -181,7 +193,7 @@ const Transactions = () => {
   const teamName = (tid) => (leagueTeams || []).find((t) => t.id === tid)?.name || tid;
 
   const mappedWithIds = useMemo(() => {
-    return (trades || []).map((t) => mapTrade(t, { teamName, leagueTeamsCount, voteState, castVote, decideVeto }));
+    return (trades || []).map((t) => mapTrade(t, { teamName, leagueTeamsCount, voteState, castVote, decideVeto, cancelTrade }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [trades, leagueTeams, leagueTeamsCount, voteState]);
 

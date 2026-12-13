@@ -284,7 +284,14 @@ async def get_league_trade_history(
             "message": t.get("message"),
             "conditional": bool(t.get("conditional")),
         })
-    return {"league_id": league_id, "status": status, "trades": out, "count": len(out)}
+    # seasons that have trades of this kind, for the season filter (a vetoed trade carries its season; an executed one is
+    # dated by when it processed)
+    seasons: set = set()
+    async for t in db.trades.find({"league_id": league_id, "status": status}, {"season_year": 1, "processed_at": 1}):
+        year = t.get("season_year") or str(t.get("processed_at") or "")[:4]
+        if str(year).isdigit():
+            seasons.add(int(year))
+    return {"league_id": league_id, "status": status, "trades": out, "count": len(out), "seasons": sorted(seasons, reverse=True)}
 
 
 

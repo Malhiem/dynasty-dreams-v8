@@ -5,9 +5,9 @@ database; only the 60-second processing sweep from server.py is mirrored by `swe
 Players, picks and salary retention are checked after execution, as are the roster sections (bench / IR / minors) the
 incoming players land in and the edge cases where the pre-set is stale by the time the trade processes.
 
-Tests marked `xfail(strict=True)` describe journeys the product owner expects that the platform does not support yet.
-They fail today on purpose; when the behavior is built the strict marker turns the pass into an error so the marker is
-removed in the same change.
+A journey the platform does not support yet is written as a test marked `xfail(strict=True)`: it fails on purpose, and
+when the behavior is built the strict marker turns the pass into an error so the marker is removed in the same change.
+(There are none at the moment.)
 """
 import logging
 from contextlib import asynccontextmanager
@@ -383,31 +383,52 @@ async def _three_counter_chain(w):
 
 
 @pytest.mark.asyncio
-async def test_journey3_proposer_of_the_final_counter_can_cancel_and_the_other_team_is_told(world):
+async def test_journey3_every_team_must_cancel_before_a_trade_in_processing_is_cancelled(world):
     w = world
     d = await _three_counter_chain(w)
     assert (await w.trade(d))["counter_depth"] == 3
-    await w.call("post", f"/trades/{d}/cancel", U1, expect=403)                  # the accepting team has no cancel today
-    await w.call("post", f"/trades/{d}/cancel", U2)
-    assert (await w.trade(d))["status"] == "cancelled"
-    assert any(n["title"] == "Trade Cancelled" for n in w.notified(U1))
-    await w.due(d)
+    first = await w.call("post", f"/trades/{d}/cancel", U1)                          # Team 1 asks to cancel
+    assert first["status"] == "pending" and first["asked"] == ["T1"] and first["waiting_on"] == ["T2"]
+    assert (await w.trade(d))["status"] == "pending"
+    assert any(n["title"] == "Cancel requested" and "T1 wants to cancel" in n["message"] for n in w.notified(U2))   # the other team is told
+    assert await w.call("post", f"/trades/{d}/cancel", U1)                           # asking twice changes nothing
+    assert (await w.trade(d))["status"] == "pending"
+
+    await w.due(d)                                                                   # one team's request does not stop processing
+    second = await w.call("post", f"/trades/{d}/cancel", U2)                         # Team 2 agrees
+    assert second["status"] == "cancelled"
+    done = await w.trade(d)
+    assert done["status"] == "cancelled" and done["cancelled_by_all"] and set(done["cancel_requests"]) == {w.t["T1"], w.t["T2"]}
+    assert w.notified(U1, "trade_proposed")[-1]["title"] == "Trade cancelled"
     await sweep(w.db)
     assert (await w.trade(d))["status"] == "cancelled"
     assert set((await w.team("T1"))["roster"]) == _ids(w, "star1", "kid1", "ir1")
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="cancel is proposer-only and immediate; no mutual cancel yet")
 @pytest.mark.asyncio
-async def test_journey3_every_team_must_cancel_before_a_trade_in_processing_is_cancelled(world):
-    """Expected: during processing, Team 1 selecting cancel notifies the others and the trade stays pending until
-    Team 2 also cancels. Today `cancel` is proposer-only and immediate."""
+async def test_a_cancel_request_can_be_withdrawn_and_only_the_teams_in_the_trade_can_cancel(world):
     w = world
     d = await _three_counter_chain(w)
-    first = await w.call("post", f"/trades/{d}/cancel", U1)
-    assert (await w.trade(d))["status"] == "pending" and w.notified(U2) and first
-    await w.call("post", f"/trades/{d}/cancel", U2)
-    assert (await w.trade(d))["status"] == "cancelled"
+    await w.call("post", f"/trades/{d}/cancel", U3, expect=403)
+    await w.call("post", f"/trades/{d}/cancel", U1)
+    back = await w.call("post", f"/trades/{d}/cancel", U1, {"action": "withdraw"})
+    assert back["asked"] == [] and not (await w.trade(d)).get("cancel_requests")
+    assert any(n["title"] == "Cancel request withdrawn" for n in w.notified(U2))
+    await w.call("post", f"/trades/{d}/cancel", U2)                                  # alone, Team 2 cannot cancel it
+    assert (await w.trade(d))["status"] == "pending"
+    await w.due(d)
+    await sweep(w.db)
+    assert (await w.trade(d))["status"] == "executed"
+
+
+@pytest.mark.asyncio
+async def test_before_acceptance_only_the_proposer_cancels_and_it_is_immediate(world):
+    w = world
+    await w.propose(U1, "T2", [w.asset("star1")], [w.asset("vet2")])
+    tid = str((await w.db.trades.find_one({}))["_id"])
+    await w.call("post", f"/trades/{tid}/cancel", U2, expect=403)
+    await w.call("post", f"/trades/{tid}/cancel", U1)
+    assert (await w.trade(tid))["status"] == "cancelled"
 
 
 # ── Journey 4: one offer to Team 2, 3 and 4 (four-team trade) ──────────────────────────────────────────────────────
@@ -425,18 +446,22 @@ async def _four_team_offer(w):
 
 
 @pytest.mark.asyncio
-async def test_journey4_four_team_trade_moves_players_picks_and_retention_when_all_accept(world):
+async def test_journey4_four_team_trade_processes_after_the_review_window_with_players_picks_and_retention(world):
     w = world
     tid = await _four_team_offer(w)
     assert (await w.trade(tid))["status"] == "proposed" and (await w.trade(tid))["is_multi_party"]
     for u in (U2, U3):
         r = await w.call("post", f"/trades/{tid}/party-respond", u, {"action": "accept"})
         assert r["all_accepted"] is False and (await w.trade(tid))["status"] == "proposed"
-    assert set((await w.team("T1"))["roster"]) == _ids(w, "star1", "kid1", "ir1")     # nothing moves until everyone accepts
-    await w.call("post", f"/trades/{tid}/party-respond", U4, {"action": "accept"})
-    if (await w.trade(tid))["status"] == "pending":                                  # once a processing window exists
-        await w.due(tid)
-        await sweep(w.db)
+    last = await w.call("post", f"/trades/{tid}/party-respond", U4, {"action": "accept"})
+    assert last["all_accepted"] and last["status"] == "pending" and last["executed"] is False and last["processes_at"]
+    assert set((await w.team("T1"))["roster"]) == _ids(w, "star1", "kid1", "ir1")     # nothing moves during the window
+    assert any("3 of 4 teams" in n["message"] or "teams must vote Veto" in n["message"] for n in w.notified(U1))
+
+    await sweep(w.db)                                                                   # window not over yet
+    assert (await w.trade(tid))["status"] == "pending"
+    await w.due(tid)
+    await sweep(w.db)
     assert (await w.trade(tid))["status"] == "executed"
 
     rosters = {n: set((await w.team(n))["roster"]) for n in ("T1", "T2", "T3", "T4")}
@@ -451,9 +476,43 @@ async def test_journey4_four_team_trade_moves_players_picks_and_retention_when_a
     assert [(r["player_id"], r["retainer_team_id"], round(r["amount"])) for r in rows] == [(w.p["star1"], w.t["T1"], 2_400_000)]
     assert (await payroll(w.db, await w.team("T2")))["players"][w.p["star1"]] == pytest.approx(5_600_000)
     for n in ("T1", "T2", "T3"):
-        lineup = (await w.team(n))["lineup"]
-        assert set(lineup) <= {w.p[k] for k in ("star1", "kid1", "ir1", "vet2", "hurt2", "g3", "d4")} & {
-            x for x in rosters[n]}, "lineup keeps only players still on the roster"
+        assert set((await w.team(n))["lineup"]) <= rosters[n], "lineup keeps only players still on the roster"
+    for uid in (U1, U2, U3, U4):
+        assert w.notified(uid, "trade_processed")
+
+
+@pytest.mark.asyncio
+async def test_journey4_four_team_trade_can_be_vetoed_or_cancelled_by_all_teams_and_incoming_players_pre_set(world):
+    w = world
+    tid = await _four_team_offer(w)
+    for u in (U2, U3, U4):
+        await w.call("post", f"/trades/{tid}/party-respond", u, {"action": "accept"})
+    # every team receiving players can pre-set where they go (T1 receives d4 from T4)
+    saved = await w.call("get", f"/trades/{tid}/incoming-roster", U1)
+    assert [r["name"] for r in saved["incoming"]] == ["d4"]
+    # league vote: only teams outside the trade could vote, and all four teams are in it, so nobody can
+    await w.call("post", f"/trades/{tid}/vote", U3, {"vote": "veto"}, expect=403)
+    # a commissioner can still cancel it
+    assert (await w.call("post", f"/trades/{tid}/veto-decision", COMM, {"decision": "cancel"}))["status"] == "vetoed"
+    await w.due(tid)
+    await sweep(w.db)
+    assert set((await w.team("T1"))["roster"]) == _ids(w, "star1", "kid1", "ir1")
+
+
+@pytest.mark.asyncio
+async def test_journey4_all_four_teams_must_cancel_to_cancel_the_trade(world):
+    w = world
+    tid = await _four_team_offer(w)
+    for u in (U2, U3, U4):
+        await w.call("post", f"/trades/{tid}/party-respond", u, {"action": "accept"})
+    for u in (U1, U2, U3):
+        assert (await w.call("post", f"/trades/{tid}/cancel", u))["status"] == "pending"
+    assert any("wants to cancel" in n["message"] for n in w.notified(U4))
+    assert (await w.call("post", f"/trades/{tid}/cancel", U4))["status"] == "cancelled"
+    await w.due(tid)
+    await sweep(w.db)
+    assert (await w.trade(tid))["status"] == "cancelled"
+    assert set((await w.team("T1"))["roster"]) == _ids(w, "star1", "kid1", "ir1")
 
 
 @pytest.mark.asyncio
@@ -465,20 +524,6 @@ async def test_journey4_one_rejection_ends_the_four_team_trade_without_moving_an
     assert r["status"] == "rejected"
     await w.call("post", f"/trades/{tid}/party-respond", U4, {"action": "accept"}, expect=400)
     assert set((await w.team("T1"))["roster"]) == _ids(w, "star1", "kid1", "ir1")
-
-
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="multi-team trades execute on the last acceptance; no review window yet")
-@pytest.mark.asyncio
-async def test_journey4_four_team_trade_waits_in_the_processing_period_after_everyone_accepts(world):
-    """Expected: like a two-team trade, a multi-team trade is held in the league review window (and can be vetoed or
-    pre-set) after the last acceptance. Today the last acceptance executes it immediately."""
-    w = world
-    tid = await _four_team_offer(w)
-    for u in (U2, U3, U4):
-        await w.call("post", f"/trades/{tid}/party-respond", u, {"action": "accept"})
-    stored = await w.trade(tid)
-    assert stored["status"] == "pending" and stored["processes_at"]
-    assert w.p["star1"] in (await w.team("T1"))["roster"]
 
 
 # ── Journey 5 variants ─────────────────────────────────────────────────────────────────────────────────────────────

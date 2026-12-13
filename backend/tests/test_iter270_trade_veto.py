@@ -211,4 +211,33 @@ async def test_a_vetoed_trade_appears_in_that_seasons_trade_history():
         assert [(x["season_year"], x["veto_resolution"], x["veto_count"]) for x in rows] == [(2026, "league_vote", 2)]
         assert r.json()["count"] == 1
         both = await ctx.client.get(f"/api/leagues/{lid}/trade-history?status=vetoed")
-        assert both.json()["count"] == 2
+        assert both.json()["count"] == 2 and both.json()["seasons"] == [2026, 2025]
+        assert {x["veto_resolution"] for x in both.json()["trades"]} == {"league_vote", "commissioner"}
+
+
+@pytest.mark.asyncio
+async def test_teams_in_the_trade_cannot_vote_on_it_and_their_ballots_do_not_count():
+    async with journey_world(**trades_cfg(veto_threshold_teams=2)) as w:
+        tid = await pending_trade(w)
+        for u in (U1, U2):
+            await w.call("post", f"/trades/{tid}/vote", u, {"vote": "veto"}, expect=403)
+        view = await w.call("get", f"/trades/{tid}/votes", U1)
+        assert view["is_party"] and not view["can_vote"] and "can't vote on it" in view["cannot_vote_reason"]
+        assert view["eligible_teams"] == 2 and view["cancel"]["can_request"]
+        # a ballot recorded for a team in the trade (e.g. before this rule) is ignored
+        await w.db.trades.update_one({"_id": ObjectId(tid)}, {"$set": {f"votes.choices.{w.t['T1']}": "veto", f"votes.ballots.{w.t['T1']}": {"vote": "veto"}}})
+        assert (await w.call("get", f"/trades/{tid}/votes", U3))["votes"] == {"approve": 0, "veto": 0}
+        assert (await w.call("post", f"/trades/{tid}/vote", U3, {"vote": "veto"}))["votes"]["veto"] == 1
+        assert (await w.trade(tid))["status"] == "pending"
+        assert (await w.call("post", f"/trades/{tid}/vote", U4, {"vote": "veto"}))["status"] == "vetoed"
+
+
+@pytest.mark.asyncio
+async def test_a_commissioner_who_owns_a_team_in_the_trade_cannot_vote_but_can_still_decide():
+    async with journey_world(**trades_cfg(voting_system="both")) as w:
+        await w.db.leagues.update_one({"_id": ObjectId(w.lid)}, {"$set": {"co_commissioners": [U1]}})
+        tid = await pending_trade(w)
+        await w.call("post", f"/trades/{tid}/vote", U1, {"vote": "veto"}, expect=403)
+        view = await w.call("get", f"/trades/{tid}/votes", U1)
+        assert view["can_decide"] and not view["can_vote"]
+        assert (await w.call("post", f"/trades/{tid}/veto-decision", U1, {"decision": "cancel"}))["status"] == "vetoed"

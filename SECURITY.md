@@ -256,7 +256,13 @@ member access. The admin account is only created when `ADMIN_PASSWORD` is set; t
   voting system (managers / commissioners / both) decides who may vote; each team has one ballot. Anonymous voting hides
   who voted how from everyone but commissioners. `POST /trades/{id}/veto-decision` (cancel / allow) is for commissioners,
   co-commissioners and platform admins only. A trade that met the veto threshold under "commissioner decides" is held by
-  the trade engine and never processes until a decision is made.
+  the trade engine and never processes until a decision is made. Teams in the trade (and their owners, co-owners and
+  commissioners who own one of those teams) can't vote on it, and ballots they have somehow on file are ignored when the
+  tally is counted. A commissioner who owns a team in the trade can still make the veto decision.
+- **Mutual cancel.** While a trade is in its review window (`pending`), any team in it can ask to cancel through
+  `POST /trades/{id}/cancel` (`{"action": "withdraw"}` takes the request back). Only users who own a team in the trade
+  can do this; the trade is cancelled only once every team has asked. Before acceptance (`proposed`) only the proposer can
+  cancel. Multi-team trades also get a review window after the last team accepts, so the veto vote applies to them.
 
 ## Rating endpoints
 
