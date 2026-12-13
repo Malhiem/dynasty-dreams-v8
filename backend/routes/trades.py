@@ -2576,6 +2576,7 @@ async def vote_on_trade(trade_id: str, input: TradeVote, request: Request):
     trade = await db.trades.find_one({"_id": ObjectId(trade_id)})
     if not trade:
         raise HTTPException(status_code=404, detail="Trade not found")
+    await require_league_member(db, user, trade["league_id"])  # a veto vote counts toward blocking a league's trade
     if trade["status"] not in ["pending", "accepted"]:
         raise HTTPException(status_code=400, detail="Trade is not open for voting")
     if input.vote not in ("approve", "veto"):
