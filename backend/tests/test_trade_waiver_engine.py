@@ -309,6 +309,12 @@ class TestTradeBlockRemove:
         item_ids = [item["_id"] for item in items]
         assert pytest.trade_block_pick_id not in item_ids
 
+        # Take the player this class listed off the block too. Left behind, each run used up one of the ten fixture
+        # players for this user, and once all ten were listed test_add_player_to_trade_block could never pass again.
+        if hasattr(pytest, 'trade_block_item_id'):
+            cleanup = authenticated_client.delete(f"{BASE_URL}/api/trade-block/{pytest.trade_block_item_id}")
+            assert cleanup.status_code == 200, cleanup.text
+
         print("PASS: Removed pick from trade block")
 
 
