@@ -309,3 +309,18 @@ async def decide(db, trade: dict, league: dict, user: dict, decision: str, notif
                    to=set(_parties(trade)))
     await broadcast(f"league_{trade['league_id']}", "trade_votes_updated", {"trade_id": str(trade["_id"]), "status": "pending"})
     return {"trade_id": str(trade["_id"]), "status": "pending", "veto_review": "overruled"}
+
+
+async def record_commissioner_view(db, trade: dict, league: dict, user: dict) -> dict:
+    """A league admin opens the details of a trade they are not in: write it to the league activity feed (audit trail)."""
+    if not (_is_commissioner(user, league) or is_league_manager(user, league)):
+        raise HTTPException(403, "Commissioner or admin required")
+    now = _now()
+    who = user.get("name") or user.get("username") or "Commissioner"
+    name = f"{trade.get('proposer_team_name')} ↔ {trade.get('target_team_name')}"
+    await db.activity_feed.insert_one({
+        "league_id": trade["league_id"], "event_type": "commissioner_viewed_trade", "trade_id": str(trade["_id"]),
+        "user_id": str(user["_id"]), "description": f"{who} (commissioner) viewed trade details: {name}",
+        "message": f"{who} (commissioner) viewed trade details: {name}", "created_at": now})
+    return {"trade_id": str(trade["_id"]), "logged": True}
+

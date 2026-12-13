@@ -780,12 +780,14 @@ const PlayerRoster = ({
   }, []);
 
   // ── Move highlighted player to a section (bench/IR) ──
-  const handleMoveToSection = useCallback((targetSection: RosterSection) => {
+  // `playerId` moves that player (the row's "Move to" menu); without it, the highlighted player moves (open slot click).
+  const handleMoveToSection = useCallback((targetSection: RosterSection, playerId?: string | number) => {
     setHighlightedPlayerId(prev => {
-      if (!prev) return null;
+      const movingId = playerId ?? prev;
+      if (!movingId) return null;
 
       setPlayers(currentPlayers => {
-        const source = currentPlayers.find(p => p.id === prev);
+        const source = currentPlayers.find(p => p.id === movingId);
         if (!source) return currentPlayers;
 
         // Check section capacity

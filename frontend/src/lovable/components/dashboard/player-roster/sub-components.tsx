@@ -210,7 +210,7 @@ export const StatsTable = ({
                     const player = sectionPlayers.find(p => p.rosterSlotId === slot.id);
                     if (player) {
                       return (
-                        <PlayerRow key={player.id} player={player} index={slotIdx} onTrade={onTrade} onDrop={onDrop} onMegaphone={onMegaphone} isOnTradeBlock={tradeBlockPlayerIds.includes(String(player.id))} onToggleProtection={onToggleProtection} isProtected={protectedPlayerIds.includes(String(player.id))} protectionEnabled={protectionEnabled} protectionDraftType={protectionDraftType} newsInfo={newsMap[String(player.id)]} onPlayerClick={onPlayerClick} isOwnTeam={isOwnTeam} commissionerMode={commissionerMode} highlightedPlayerId={highlightedPlayerId} highlightedPositions={highlightedPositions} onToggleHighlight={onToggleHighlight} showPositionEligibility={showPositionEligibility} warnings={lineupWarnings[String(player.id)]}>
+                        <PlayerRow key={player.id} onMoveToSection={onMoveToSection} player={player} index={slotIdx} onTrade={onTrade} onDrop={onDrop} onMegaphone={onMegaphone} isOnTradeBlock={tradeBlockPlayerIds.includes(String(player.id))} onToggleProtection={onToggleProtection} isProtected={protectedPlayerIds.includes(String(player.id))} protectionEnabled={protectionEnabled} protectionDraftType={protectionDraftType} newsInfo={newsMap[String(player.id)]} onPlayerClick={onPlayerClick} isOwnTeam={isOwnTeam} commissionerMode={commissionerMode} highlightedPlayerId={highlightedPlayerId} highlightedPositions={highlightedPositions} onToggleHighlight={onToggleHighlight} showPositionEligibility={showPositionEligibility} warnings={lineupWarnings[String(player.id)]}>
                           {showFpts && <td className="p-2 text-right font-bold text-primary" data-testid={`row-fpts-${player.id}`}>{getPlayerPoints(player)}</td>}
                           {showFpts && <td className="p-2 text-right text-muted-foreground tabular-nums" data-testid={`row-fpg-${player.id}`}>{fpgOf(player)}</td>}
                           {displayCategories.map(cat => (
@@ -246,7 +246,7 @@ export const StatsTable = ({
                 ) : (
                   <>
                     {sectionPlayers.map((player, index) => (
-                      <PlayerRow key={player.id} player={player} index={index} onTrade={onTrade} onDrop={onDrop} onMegaphone={onMegaphone} isOnTradeBlock={tradeBlockPlayerIds.includes(String(player.id))} onToggleProtection={onToggleProtection} isProtected={protectedPlayerIds.includes(String(player.id))} protectionEnabled={protectionEnabled} protectionDraftType={protectionDraftType} newsInfo={newsMap[String(player.id)]} onPlayerClick={onPlayerClick} isOwnTeam={isOwnTeam} commissionerMode={commissionerMode} highlightedPlayerId={highlightedPlayerId} highlightedPositions={highlightedPositions} onToggleHighlight={onToggleHighlight} showPositionEligibility={showPositionEligibility} warnings={lineupWarnings[String(player.id)]}>
+                      <PlayerRow key={player.id} onMoveToSection={onMoveToSection} player={player} index={index} onTrade={onTrade} onDrop={onDrop} onMegaphone={onMegaphone} isOnTradeBlock={tradeBlockPlayerIds.includes(String(player.id))} onToggleProtection={onToggleProtection} isProtected={protectedPlayerIds.includes(String(player.id))} protectionEnabled={protectionEnabled} protectionDraftType={protectionDraftType} newsInfo={newsMap[String(player.id)]} onPlayerClick={onPlayerClick} isOwnTeam={isOwnTeam} commissionerMode={commissionerMode} highlightedPlayerId={highlightedPlayerId} highlightedPositions={highlightedPositions} onToggleHighlight={onToggleHighlight} showPositionEligibility={showPositionEligibility} warnings={lineupWarnings[String(player.id)]}>
                         {showFpts && <td className="p-2 text-right font-bold text-primary" data-testid={`row-fpts-${player.id}`}>{getPlayerPoints(player)}</td>}
                         {showFpts && <td className="p-2 text-right text-muted-foreground tabular-nums" data-testid={`row-fpg-${player.id}`}>{fpgOf(player)}</td>}
                         {displayCategories.map(cat => (
@@ -1105,6 +1105,7 @@ export const PlayerRow = ({
   highlightedPlayerId,
   highlightedPositions,
   onToggleHighlight,
+  onMoveToSection,
   showPositionEligibility = true,
   warnings,
 }: {
@@ -1203,7 +1204,7 @@ export const PlayerRow = ({
             />
           )}
           {canEdit && <DropButton player={player} onDrop={onDrop || onTrade} />}
-          {commissionerMode && (
+          {commissionerMode && onMoveToSection && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-primary hover:bg-primary/10">
@@ -1212,7 +1213,7 @@ export const PlayerRow = ({
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="min-w-[140px]">
                 {otherSections.map(section => (
-                  <DropdownMenuItem key={section} className="text-xs cursor-pointer">
+                  <DropdownMenuItem key={section} className="text-xs cursor-pointer" onSelect={() => onMoveToSection(section, player.id)} data-testid={`move-to-${section}-${player.id}`}>
                     Move to {sectionConfig[section].label}
                   </DropdownMenuItem>
                 ))}

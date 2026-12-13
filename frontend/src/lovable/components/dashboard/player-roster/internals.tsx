@@ -124,7 +124,7 @@ export interface IneligibilityInfo {
 export interface HighlightProps {
   highlightedPositions?: string[];
   highlightedPlayerId?: number | null;
-  onMoveToSection?: (section: RosterSection) => void;
+  onMoveToSection?: (section: RosterSection, playerId?: string | number) => void;
   sectionCounts?: Record<RosterSection, number>;
 }
 
@@ -245,7 +245,7 @@ export const findHighlightedPlayer = (grouped: Record<RosterSection, Player[]>, 
 export const shouldShowOpenSlotForSection = (
   section: RosterSection,
   highlightedPlayerId: number | null,
-  onMoveToSection?: (section: RosterSection) => void,
+  onMoveToSection?: (section: RosterSection, playerId?: string | number) => void,
   sectionCounts?: Record<RosterSection, number>,
   highlightedPlayer?: Player | null,
 ): boolean => {

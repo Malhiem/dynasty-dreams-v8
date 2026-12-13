@@ -2060,7 +2060,7 @@ async def toggle_thread_mute(trade_id: str, request: Request):
 
 
 @router.get("/leagues/{league_id}/pending-trades")
-async def get_pending_trades(league_id: str):
+async def get_pending_trades(league_id: str, request: Request):
     """Trades currently in flight (status in proposed/pending/voting/conditional).
     Powers the league homepage 'Pending Trades' panel.
 
@@ -2068,6 +2068,7 @@ async def get_pending_trades(league_id: str):
     alongside `pending` (in league review window) so both proposer and
     recipient see the trade in their inbox immediately."""
     db = _db()
+    await require_league_member(db, await _get_user(request), league_id)
     trades = await db.trades.find({
         "league_id": league_id,
         "status": {"$in": ["proposed", "pending", "voting", "conditional"]},
@@ -2082,6 +2083,7 @@ async def get_pending_trades(league_id: str):
 @router.get("/leagues/{league_id}/trades")
 async def get_league_trades(
     league_id: str,
+    request: Request,
     status: Optional[str] = None,
     limit: int = 200,
 ):
@@ -2093,6 +2095,7 @@ async def get_league_trades(
     Most recent first.
     """
     db = _db()
+    await require_league_member(db, await _get_user(request), league_id)
     query: dict = {"league_id": league_id}
     if status:
         statuses = [s.strip() for s in status.split(",") if s.strip()]

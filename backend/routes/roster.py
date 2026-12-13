@@ -25,6 +25,7 @@ from typing import Optional
 import logging
 
 from bson import ObjectId
+from services.commissioner_roster import activity_note, player_is_rostered, tell_team_owners
 from fastapi import APIRouter, HTTPException, Request
 from routes.league_guards import require_league_member
 from pydantic import BaseModel
@@ -239,6 +240,8 @@ def _player_badge_fields(
 
 class RosterAction(BaseModel):
     player_id: str
+    # A league manager acting on a team they do not own (drop / add on its behalf). Audited and told to the owners.
+    as_commissioner: bool = False
 
 
 @router.get("/roster/{team_id}")
@@ -768,12 +771,13 @@ async def add_to_roster(team_id: str, input: RosterAction, request: Request):
     team = await db.teams.find_one({"_id": ObjectId(team_id)})
     if not team:
         raise HTTPException(status_code=404, detail="Team not found")
-    if team["owner_id"] != user["_id"]:
-        raise HTTPException(status_code=403, detail="Not your team")
+    from services.commissioner_roster import acting_as_commissioner
+    by_commissioner = await acting_as_commissioner(db, user, team, input.as_commissioner)
 
-    # Iter 232N.15 — Draft-lock guard on the direct-add path too.
+    # Iter 232N.15 — Draft-lock guard on the direct-add path too (a commissioner acting for the team overrides it).
     from utils.draft_lock import assert_pickups_open
-    await assert_pickups_open(db, team["league_id"])
+    if not by_commissioner:
+        await assert_pickups_open(db, team["league_id"])
 
     # Roster-spots gate
     league = await db.leagues.find_one({"_id": ObjectId(team["league_id"])})
@@ -791,13 +795,18 @@ async def add_to_roster(team_id: str, input: RosterAction, request: Request):
 
     if input.player_id in current_roster:
         raise HTTPException(status_code=400, detail="Player already on roster")
+    if by_commissioner:
+        holder = await player_is_rostered(db, team["league_id"], input.player_id)
+        if holder:
+            raise HTTPException(status_code=400, detail=f"{player['name']} is on {holder['name']}'s roster")
 
     # ── Transactions-config gates (iter 117) ────────────────────────
     # Season/week caps, injured/minors filters, lock-at-first-game,
     # non-playoff block, abuse window. Raises 400 with a human reason on
     # the first hit.
     from utils.transactions_enforce import enforce_claim
-    await enforce_claim(db, team_id=team_id, league=league, player=player, tx_kind="fa")
+    if not by_commissioner:
+        await enforce_claim(db, team_id=team_id, league=league, player=player, tx_kind="fa")
 
     # ── Position-limit pre-check (league.enforce_position_maxes) ────
     from utils.roster_rules import check_position_limits
@@ -815,14 +824,14 @@ async def add_to_roster(team_id: str, input: RosterAction, request: Request):
         ).to_list(200) if roster_obj_ids else []
     )
     pos_err = check_position_limits(league, roster_players, player)
-    if pos_err:
+    if pos_err and not by_commissioner:
         raise HTTPException(status_code=400, detail=pos_err)
 
     # ── Illegal-roster pre-check ────────────────────────────────────
     # If the league has an IR-compliance mode that locks adds when the
     # team is non-compliant, block until the violations are resolved.
     ir_mode = (league.get("injury_reserve_compliance_mode") or "none").lower()
-    if ir_mode in ("lock_adds", "lock_adds_trades", "lock_all", "illegal_roster"):
+    if ir_mode in ("lock_adds", "lock_adds_trades", "lock_all", "illegal_roster") and not by_commissioner:
         lineup = team.get("lineup") or {}
         if lineup:
             lookup_obj_ids = []
@@ -901,7 +910,7 @@ async def add_to_roster(team_id: str, input: RosterAction, request: Request):
 
     await log_activity(
         team["league_id"], "roster_add",
-        f"{team['name']} adds {player['name']} ({player['position']})",
+        activity_note(user, team, "added", player["name"]) if by_commissioner else f"{team['name']} adds {player['name']} ({player['position']})",
         user["_id"],
         metadata={
             "team_id": team_id, "team_name": team["name"],
@@ -909,8 +918,12 @@ async def add_to_roster(team_id: str, input: RosterAction, request: Request):
             "position": player.get("position"),
             "season": league.get("season") or "2025-2026",
             "week": int(league.get("current_week") or 1),
+            **({"commissioner_action": True, "acted_by": str(user["_id"])} if by_commissioner else {}),
         },
     )
+    if by_commissioner:
+        await tell_team_owners(_deps.get("create_notification"), team, user, "Commissioner added a player",
+                               f"The commissioner added {player['name']} to {team['name']}.")
     return {"message": f"Added {player['name']} to roster"}
 
 
@@ -925,17 +938,19 @@ async def drop_from_roster(team_id: str, input: RosterAction, request: Request):
     team = await db.teams.find_one({"_id": ObjectId(team_id)})
     if not team:
         raise HTTPException(status_code=404, detail="Team not found")
-    if team["owner_id"] != user["_id"]:
-        raise HTTPException(status_code=403, detail="Not your team")
+    from services.commissioner_roster import acting_as_commissioner
+    by_commissioner = await acting_as_commissioner(db, user, team, input.as_commissioner)
 
     current_roster = team.get("roster", [])
     if input.player_id not in current_roster:
         raise HTTPException(status_code=400, detail="Player not on roster")
 
     # ── Transactions-config gates for drops (iter 117) ─────────────
+    # A commissioner acting for the team is an override: the owner's drop limits and replacement rules don't apply.
     league = await db.leagues.find_one({"_id": ObjectId(team["league_id"])})
     from utils.transactions_enforce import enforce_drop
-    await enforce_drop(db, team_id=team_id, league=league or {})
+    if not by_commissioner:
+        await enforce_drop(db, team_id=team_id, league=league or {})
 
     # Iter 119 — Force-claim-on-drop: when the waiver section's
     # `force_claim_on_drop` toggle is on, drops via this standalone
@@ -943,7 +958,7 @@ async def drop_from_roster(team_id: str, input: RosterAction, request: Request):
     # endpoints that bundle an add with the drop.
     tx_cfg = ((league or {}).get("transactions_config") or {})
     waiver_cfg = (tx_cfg.get("waiver") or {})
-    if waiver_cfg.get("enabled") and waiver_cfg.get("force_claim_on_drop"):
+    if waiver_cfg.get("enabled") and waiver_cfg.get("force_claim_on_drop") and not by_commissioner:
         raise HTTPException(
             status_code=400,
             detail="This league requires you to select a replacement player when dropping. Use a roster move that includes both an add and a drop.",
@@ -970,15 +985,19 @@ async def drop_from_roster(team_id: str, input: RosterAction, request: Request):
     name = player["name"] if player else "Unknown"
     await log_activity(
         team["league_id"], "roster_drop",
-        f"{team['name']} drops {name}",
+        activity_note(user, team, "dropped", name) if by_commissioner else f"{team['name']} drops {name}",
         user["_id"],
         metadata={
             "team_id": team_id, "team_name": team["name"],
             "player_id": input.player_id, "player_name": name,
             "season": (league or {}).get("season") or "2025-2026",
             "week": int((league or {}).get("current_week") or 1),
+            **({"commissioner_action": True, "acted_by": str(user["_id"])} if by_commissioner else {}),
         },
     )
+    if by_commissioner:
+        await tell_team_owners(_deps.get("create_notification"), team, user, "Commissioner dropped a player",
+                               f"The commissioner dropped {name} from {team['name']}.")
 
     # Iter 230 — Fan out `player_dropped` + `player_to_waivers` league-wide.
     # `player_to_waivers` fires when the league uses a waiver system AND the

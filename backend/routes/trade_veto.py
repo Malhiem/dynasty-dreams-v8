@@ -57,3 +57,11 @@ async def decide_trade_veto(trade_id: str, payload: dict, request: Request):
     that reached the veto threshold go on to process."""
     trade, league, user = await _load(trade_id, request)
     return await trade_veto.decide(_deps["db"], trade, league, user, str(payload.get("decision") or ""), _notify, _broadcast)
+
+
+@router.post("/trades/{trade_id}/commissioner-view")
+async def commissioner_view_trade(trade_id: str, request: Request):
+    """Commissioner / admin: record in the league activity feed that they opened this trade's details."""
+    trade, league, user = await _load(trade_id, request)
+    return await trade_veto.record_commissioner_view(_deps["db"], trade, league, user)
+

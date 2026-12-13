@@ -241,3 +241,14 @@ async def test_a_commissioner_who_owns_a_team_in_the_trade_cannot_vote_but_can_s
         view = await w.call("get", f"/trades/{tid}/votes", U1)
         assert view["can_decide"] and not view["can_vote"]
         assert (await w.call("post", f"/trades/{tid}/veto-decision", U1, {"decision": "cancel"}))["status"] == "vetoed"
+
+
+@pytest.mark.asyncio
+async def test_commissioner_opening_trade_details_is_logged_and_others_cannot():
+    async with journey_world(**trades_cfg()) as w:
+        tid = await pending_trade(w)
+        await w.call("post", f"/trades/{tid}/commissioner-view", U3, expect=403)  # a manager, not an admin
+        out = await w.call("post", f"/trades/{tid}/commissioner-view", COMM)
+        assert out["logged"] is True
+        rows = await w.db.activity_feed.find({"event_type": "commissioner_viewed_trade"}).to_list(5)
+        assert len(rows) == 1 and rows[0]["trade_id"] == tid and "commissioner" in rows[0]["message"].lower()

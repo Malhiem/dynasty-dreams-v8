@@ -74,8 +74,8 @@ describe('screens apply the cap rule', () => {
   test('Roster only loads/shows cap data for cap leagues', () => {
     const src = read('screens/RosterScreen.js');
     expect(src).toMatch(/leagueCapEnabled\(league\)/);
-    expect(src).toMatch(/if \(cap\) \{/);
-    expect(src).toMatch(/capEnabled \? \(\s*<View>\s*<TeamCapCard/);
+    expect(src).toMatch(/if \(cap && own\) \{/);   // cap data: cap leagues only, and only your own team's
+    expect(src).toMatch(/capEnabled \? \(\s*<>\s*<TeamCapCard/);
     expect(src).toMatch(/capEnabled && salaries\[/);
     expect(src).toMatch(/capEnabled \? \(\s*<TouchableOpacity testID="goto-salary-cap"/);
   });

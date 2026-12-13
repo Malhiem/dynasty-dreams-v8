@@ -31,6 +31,7 @@ npx expo start
 | AuctionDraft | Auction bidding interface | GET/POST /drafts/{id}/auction/* |
 | TradeBlock | Every team's players and picks on the block; cap leagues add a Salary retention tab | GET /trade-block, GET /leagues/{id}/trade-block/retention |
 | Roster (bullhorns) | Your players and draft picks, toggled on and off the block | POST/DELETE /trade-block |
+| Roster (commissioner mode) | League managers: switch to any team, move players, drop/add on its behalf, cancel or let through its pending trades. The trade block stays read-only | POST /teams/{id}/lineup, POST /roster/{id}/drop\|add (`as_commissioner`), POST /trades/{id}/commissioner-view, POST /trades/{id}/veto-decision |
 | Waivers | FAAB bidding system | GET/POST /waivers/* |
 | Roster | Team roster management | GET/POST /roster/{id}/* |
 | Standings | League standings + matchups | GET /leagues/{id}/standings, /matchups/* |

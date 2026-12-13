@@ -384,7 +384,8 @@ const Team = () => {
 
   // ── Drop player flow: confirmation toast w/ player card → POST /api/roster/{id}/drop
   const handleDropPlayer = useCallback(async (player: any) => {
-    if (!isOwnTeam || !selectedTeamId) return;
+    // A commissioner in commissioner mode drops on the team's behalf (audited; the owners are told).
+    if ((!isOwnTeam && !commissionerMode) || !selectedTeamId) return;
     const playerId = String(player.id);
     const playerName = player.name;
 
@@ -411,8 +412,8 @@ const Team = () => {
             >×</button>
           </div>
           <p className="text-[11px] text-muted-foreground mb-2">
-            Player will be removed from your roster and placed in free agency.
-            If waivers are enabled, other teams must clear waivers before signing.
+            {!isOwnTeam ? `Commissioner action: ${playerName} leaves ${selectedTeam?.name} for free agency. It is logged and the owner is notified.`
+              : "Player will be removed from your roster and placed in free agency. If waivers are enabled, other teams must clear waivers before signing."}
           </p>
           <PlayerCardChip player={player} ownership={ownership} />
           <div className="flex gap-2 mt-3">
@@ -421,7 +422,7 @@ const Team = () => {
               data-testid={`drop-confirm-${playerId}`}
               onClick={async () => {
                 try {
-                  await api.post(`/roster/${selectedTeamId}/drop`, { player_id: playerId });
+                  await api.post(`/roster/${selectedTeamId}/drop`, { player_id: playerId, ...(!isOwnTeam ? { as_commissioner: true } : {}) });
                   setRosterReloadKey((k) => k + 1);
 
                   // If a roster slot is now open, surface a sticky toast with
@@ -548,7 +549,7 @@ const Team = () => {
       ),
       { duration: Infinity, id: toastId },
     );
-  }, [isOwnTeam, selectedTeamId, league]);
+  }, [isOwnTeam, commissionerMode, selectedTeamId, league]);
 
   // ── Trade-block batch flow ──────────────────────────────
   // Bullhorn click adds the player to a pending batch; a single persistent

@@ -5,7 +5,7 @@ import { pickName } from '../lib/tradeBlock';
 
 // Draft picks for the trade block: choose one pick from the dropdown, then toggle its bullhorn.
 // `picks` are rows from pickRows(); `listed` is a Set of pick ids already on the block.
-export default function PickBlockSelector({ picks, listed, busy, onToggle }) {
+export default function PickBlockSelector({ picks, listed, busy, onToggle, readOnly }) {
   const [open, setOpen] = useState(false);
   const [selectedId, setSelectedId] = useState(null);
   const selected = picks.find((p) => p.id === selectedId) || null;
@@ -13,9 +13,9 @@ export default function PickBlockSelector({ picks, listed, busy, onToggle }) {
 
   return (
     <View style={s.card} testID="pick-block-selector">
-      <Text style={s.label}>DRAFT PICKS · TRADE BLOCK</Text>
+      <Text style={s.label}>{readOnly ? 'DRAFT PICKS · TRADE BLOCK (VIEW ONLY)' : 'DRAFT PICKS · TRADE BLOCK'}</Text>
       {picks.length === 0 ? (
-        <Text style={s.empty}>You hold no draft picks.</Text>
+        <Text style={s.empty}>{readOnly ? 'This team holds no draft picks.' : 'You hold no draft picks.'}</Text>
       ) : (
         <>
           <View style={s.row}>
@@ -28,7 +28,7 @@ export default function PickBlockSelector({ picks, listed, busy, onToggle }) {
             <BullhornButton
               testID="pick-bullhorn"
               active={!!selected && isListed(selected)}
-              disabled={!selected}
+              disabled={!selected || !!readOnly}
               busy={!!selected && busy === selected.id}
               label={selected ? pickName(selected) : undefined}
               onPress={() => selected && onToggle(selected)}

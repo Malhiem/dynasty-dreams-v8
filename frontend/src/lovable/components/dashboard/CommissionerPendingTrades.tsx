@@ -25,14 +25,12 @@ import TeamLink from "@/lovable/components/TeamLink";
 import { useActiveLeague } from "@/hooks/use-active-league";
 
 /**
- * CommissionerPendingTrades — fetches REAL pending trades from the backend
- * (`/leagues/{id}/pending-trades`) and filters to those involving `teamId`.
- * Renders null if the team has no open trades, so the commissioner panel
- * collapses cleanly instead of showing fake placeholder data.
- *
- * The "View" and "Accept on behalf of" buttons remain (with audit-log toast)
- * — the audit-log accept-on-behalf is intentionally a confirmation-only UX
- * pending a backend endpoint for the actual commissioner override.
+ * CommissionerPendingTrades — the viewed team's trades that are still open (`/leagues/{id}/pending-trades`).
+ * Opening a trade's details is recorded in the league activity feed (`POST /trades/{id}/commissioner-view`).
+ * A trade in its review window can be cancelled by the commissioner, and one held at the veto threshold can be let
+ * through (`POST /trades/{id}/veto-decision`). A trade still waiting on the other team has no commissioner action:
+ * the commissioner cannot accept for a team.
+ * Renders null if the team has no open trades.
  */
 const CommissionerPendingTrades = ({ teamId, teamName }: { teamId: string; teamName: string }) => {
   const { league } = useActiveLeague();
@@ -42,9 +40,9 @@ const CommissionerPendingTrades = ({ teamId, teamName }: { teamId: string; teamN
   const [isOpen, setIsOpen] = useState(false);
   const [viewConfirmTradeId, setViewConfirmTradeId] = useState<string | null>(null);
   const [viewingTradeId, setViewingTradeId] = useState<string | null>(null);
-  const [acceptConfirmTradeId, setAcceptConfirmTradeId] = useState<string | null>(null);
-  const [acceptedTrades, setAcceptedTrades] = useState<Set<string>>(new Set());
   const [confirmedTrades, setConfirmedTrades] = useState<Set<string>>(new Set());
+  const [decision, setDecision] = useState<{ tradeId: string; decision: "cancel" | "allow" } | null>(null);
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     if (!league?.id) return;
@@ -60,7 +58,7 @@ const CommissionerPendingTrades = ({ teamId, teamName }: { teamId: string; teamN
     return () => {
       cancelled = true;
     };
-  }, [league?.id]);
+  }, [league?.id, reload]);
 
   // Filter to only trades involving THIS team (as proposer, target, or party).
   const teamTrades = allTrades.filter((t) => {
@@ -71,8 +69,7 @@ const CommissionerPendingTrades = ({ teamId, teamName }: { teamId: string; teamN
     }
     return false;
   });
-
-  const activeTrades = teamTrades.filter((t) => !acceptedTrades.has(t._id || t.id));
+  const activeTrades = teamTrades;
 
   const summarize = (t) => {
     const offered = (t.assets_offered || []).slice(0, 2).map((a) => a.player_name).filter(Boolean);
@@ -91,28 +88,33 @@ const CommissionerPendingTrades = ({ teamId, teamName }: { teamId: string; teamN
   };
 
   const handleViewConfirm = (tradeId: string) => setViewConfirmTradeId(tradeId);
-  const handleViewApproved = () => {
-    if (viewConfirmTradeId) {
-      setConfirmedTrades((prev) => new Set([...prev, viewConfirmTradeId]));
-      setViewingTradeId(viewConfirmTradeId);
-      toast.info("Trade view logged in the league audit log.", {
-        description: "Commissioner accessed pending trade details.",
-      });
-    }
+  // Details open only once the server has recorded the view, so the "logged" promise in the dialog is true.
+  const handleViewApproved = async () => {
+    const tradeId = viewConfirmTradeId;
     setViewConfirmTradeId(null);
+    if (!tradeId) return;
+    try {
+      await api.post(`/trades/${tradeId}/commissioner-view`);
+      setConfirmedTrades((prev) => new Set([...prev, tradeId]));
+      setViewingTradeId(tradeId);
+      toast.info("Trade view logged in the league activity feed.");
+    } catch (e) {
+      toast.error("Couldn't open the trade", { description: e?.response?.data?.detail || e?.message });
+    }
   };
 
-  const handleAcceptConfirm = (tradeId: string) => setAcceptConfirmTradeId(tradeId);
-  const handleAcceptApproved = () => {
-    if (acceptConfirmTradeId) {
-      setAcceptedTrades((prev) => new Set([...prev, acceptConfirmTradeId]));
-      const trade = teamTrades.find((t) => (t._id || t.id) === acceptConfirmTradeId);
-      toast.success("Trade accepted on behalf of " + teamName, {
-        description: `${trade ? summarize(trade) : ""} — logged in audit log.`,
-      });
+  const handleDecisionApproved = async () => {
+    const pending = decision;
+    setDecision(null);
+    if (!pending) return;
+    try {
+      await api.post(`/trades/${pending.tradeId}/veto-decision`, { decision: pending.decision });
+      toast.success(pending.decision === "cancel" ? "Trade cancelled" : "Trade allowed to process");
       setViewingTradeId(null);
+      setReload((n) => n + 1);
+    } catch (e) {
+      toast.error("Couldn't update the trade", { description: e?.response?.data?.detail || e?.message });
     }
-    setAcceptConfirmTradeId(null);
   };
 
   // Don't render until we know the answer — and don't render at all when
@@ -172,7 +174,7 @@ const CommissionerPendingTrades = ({ teamId, teamName }: { teamId: string; teamN
                         <>
                           <p className="text-xs text-muted-foreground truncate">{summarize(trade)}</p>
                           <p className="text-[10px] text-muted-foreground mt-0.5">
-                            Proposed: {tradeDate(trade)}
+                            Proposed: {tradeDate(trade)} · {trade.status === "pending" ? "In league review" : "Waiting on the other team — no commissioner action"}
                           </p>
                         </>
                       ) : (
@@ -182,16 +184,30 @@ const CommissionerPendingTrades = ({ teamId, teamName }: { teamId: string; teamN
                       )}
                     </div>
                     <div className="flex items-center gap-2 ml-3 shrink-0">
-                      {confirmedTrades.has(tid) && viewingTradeId === tid ? (
-                        <Button
-                          size="sm"
-                          variant="gold"
-                          className="text-xs h-7 px-3"
-                          onClick={() => handleAcceptConfirm(tid)}
-                        >
-                          <CheckCircle2 className="h-3 w-3 mr-1" />
-                          Accept
-                        </Button>
+                      {trade.status === "pending" && confirmedTrades.has(tid) && viewingTradeId === tid ? (
+                        <>
+                          {trade.veto_review?.status === "awaiting_commissioner" && (
+                            <Button
+                              size="sm"
+                              variant="gold"
+                              className="text-xs h-7 px-3"
+                              data-testid={`commissioner-allow-${tid}`}
+                              onClick={() => setDecision({ tradeId: tid, decision: "allow" })}
+                            >
+                              <CheckCircle2 className="h-3 w-3 mr-1" />
+                              Let it through
+                            </Button>
+                          )}
+                          <Button
+                            size="sm"
+                            variant="destructive"
+                            className="text-xs h-7 px-3"
+                            data-testid={`commissioner-cancel-${tid}`}
+                            onClick={() => setDecision({ tradeId: tid, decision: "cancel" })}
+                          >
+                            Cancel trade
+                          </Button>
+                        </>
                       ) : (
                         <Button
                           size="sm"
@@ -211,7 +227,7 @@ const CommissionerPendingTrades = ({ teamId, teamName }: { teamId: string; teamN
               })}
 
               {/* Expanded trade details */}
-              {viewingTrade && !acceptedTrades.has(viewingTrade._id || viewingTrade.id) && (
+              {viewingTrade && (
                 <div className="mt-2 p-4 rounded-lg bg-card border border-border space-y-3">
                   <div className="flex items-center gap-2 mb-2">
                     <ArrowRightLeft className="h-4 w-4 text-primary" />
@@ -259,7 +275,7 @@ const CommissionerPendingTrades = ({ teamId, teamName }: { teamId: string; teamN
             <AlertDialogDescription className="space-y-2">
               <span className="block">
                 You are about to view a pending trade for <strong>{teamName}</strong>. This action
-                will be <strong>logged in the league audit log</strong>.
+                will be <strong>logged in the league activity feed</strong>.
               </span>
               <span className="block text-muted-foreground">
                 Are you sure you would like to proceed?
@@ -273,27 +289,26 @@ const CommissionerPendingTrades = ({ teamId, teamName }: { teamId: string; teamN
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* Accept Confirmation Dialog */}
-      <AlertDialog open={!!acceptConfirmTradeId} onOpenChange={(open) => !open && setAcceptConfirmTradeId(null)}>
+      {/* Decision Confirmation Dialog */}
+      <AlertDialog open={!!decision} onOpenChange={(open) => !open && setDecision(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle className="flex items-center gap-2">
               <Shield className="h-5 w-5 text-accent" />
-              Commissioner Action — Accept Trade
+              Commissioner Action — {decision?.decision === "allow" ? "Let the trade through" : "Cancel trade"}
             </AlertDialogTitle>
             <AlertDialogDescription className="space-y-2">
               <span className="block">
-                You are about to <strong>accept this trade on behalf of {teamName}</strong>. This
-                action will be <strong>logged in the league audit log</strong> and cannot be undone.
+                {decision?.decision === "allow"
+                  ? "The trade reached the veto threshold. It will go on to process, and the vote can't hold it again."
+                  : "The trade will be vetoed by the commissioner and shown that way in League History. This can't be undone."}
               </span>
-              <span className="block text-muted-foreground">
-                Are you sure you would like to proceed?
-              </span>
+              <span className="block text-muted-foreground">Are you sure you would like to proceed?</span>
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>No</AlertDialogCancel>
-            <AlertDialogAction onClick={handleAcceptApproved}>Yes</AlertDialogAction>
+            <AlertDialogAction onClick={handleDecisionApproved} data-testid="commissioner-decision-confirm">Yes</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

@@ -264,6 +264,16 @@ member access. The admin account is only created when `ADMIN_PASSWORD` is set; t
   must be on that team's roster and a listed pick must be held by it (`services/trade_block.py`). Only the item's owner
   or its team's owner/co-owner can remove it. The league summary, team note and `GET /leagues/{id}/trade-block/retention`
   need league membership; the retention endpoint returns no teams or figures for a league without a salary cap.
+- **Commissioner mode (roster).** `POST /roster/{team_id}/drop` and `/add` accept `as_commissioner: true` only from a league
+  manager (commissioner, co-commissioner, `admin_ids` or platform admin); anyone else who is not the team's owner gets 403.
+  Without the flag, a manager is treated like any other non-owner. The override skips the drop/claim timing rules, the draft
+  lock and position limits, but never the roster-full check, the salary cap, or the rule that a player cannot be on two
+  teams in a league. Each use is written to League History (`commissioner_action`, `acted_by`) and the team's owners are
+  notified (`services/commissioner_roster.py`). Lineup moves use `POST /teams/{id}/lineup`, which already lets managers
+  past the lock and logs them. `GET /leagues/{id}/pending-trades` and `/leagues/{id}/trades` need league membership.
+  Opening a pending trade's details as commissioner goes through `POST /trades/{id}/commissioner-view`, which records it in
+  the activity feed; only managers can call it. A commissioner cannot accept a trade for a team: the only commissioner trade
+  powers are `veto-decision` (cancel, or allow when held at the threshold).
 - **Mutual cancel.** While a trade is in its review window (`pending`), any team in it can ask to cancel through
   `POST /trades/{id}/cancel` (`{"action": "withdraw"}` takes the request back). Only users who own a team in the trade
   can do this; the trade is cancelled only once every team has asked. Before acceptance (`proposed`) only the proposer can

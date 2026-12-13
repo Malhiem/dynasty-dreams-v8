@@ -573,3 +573,12 @@ async def test_traded_picks_show_on_the_new_owners_roster_page_and_put_them_on_t
 
     on_clock = await on_clock_team(w.db, await w.db.drafts.find_one({"_id": draft.inserted_id}))
     assert str(on_clock["_id"]) == w.t["T2"]                                   # round 1 pick 1 was T1's, now T2's
+
+
+@pytest.mark.asyncio
+async def test_trade_lists_are_for_league_members_only(world):
+    w = world
+    for path in (f"/leagues/{w.lid}/pending-trades", f"/leagues/{w.lid}/trades"):
+        await w.call("get", path, U1)
+        await w.call("get", path, COMM)
+        await w.call("get", path, "stranger", expect=403)
