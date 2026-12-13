@@ -3,6 +3,8 @@ import os
 import sys
 from datetime import datetime, timezone
 
+from bson import ObjectId
+
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -35,6 +37,7 @@ async def test_post_trade_block_player_persists_and_broadcasts():
         league_id = await seed_league(ctx.db)
         team_id = await seed_team(ctx.db, league_id=league_id)
         player_id = await seed_player(ctx.db, name="McDavid", position="C")
+        await ctx.db.teams.update_one({"_id": ObjectId(team_id)}, {"$set": {"roster": [player_id]}})
 
         r = await ctx.client.post("/api/trade-block", json={
             "item_type": "player",
@@ -61,6 +64,7 @@ async def test_post_trade_block_duplicate_rejected_with_400():
         league_id = await seed_league(ctx.db)
         team_id = await seed_team(ctx.db, league_id=league_id)
         player_id = await seed_player(ctx.db)
+        await ctx.db.teams.update_one({"_id": ObjectId(team_id)}, {"$set": {"roster": [player_id]}})
         payload = {
             "item_type": "player",
             "league_id": league_id,
@@ -84,6 +88,7 @@ async def test_get_trade_block_joins_player_aav_for_cap_enabled_leagues():
         league_id = await seed_league(ctx.db, salary_cap_enabled=True)
         team_id = await seed_team(ctx.db, league_id=league_id)
         player_id = await seed_player(ctx.db, aav=4_500_000)
+        await ctx.db.teams.update_one({"_id": ObjectId(team_id)}, {"$set": {"roster": [player_id]}})
         # Add via API to exercise the create path.
         await ctx.client.post("/api/trade-block", json={
             "item_type": "player",
@@ -100,9 +105,9 @@ async def test_get_trade_block_joins_player_aav_for_cap_enabled_leagues():
 async def test_delete_trade_block_only_for_owner():
     async with isolated_router_app(trade_block_routes) as ctx:
         league_id = await seed_league(ctx.db)
-        team_id = await seed_team(ctx.db, league_id=league_id)
+        team_id = await seed_team(ctx.db, league_id=league_id, owner_id="someone_else")
         player_id = await seed_player(ctx.db)
-        # Insert as a DIFFERENT user so the test user is not the owner.
+        # Insert as a DIFFERENT user, on a team the test user does not own.
         ins = await ctx.db.trade_block.insert_one({
             "item_type": "player", "owner_id": "someone_else",
             "league_id": league_id, "team_id": team_id, "player_id": player_id,
@@ -118,6 +123,7 @@ async def test_delete_trade_block_owner_succeeds_and_broadcasts():
         league_id = await seed_league(ctx.db)
         team_id = await seed_team(ctx.db, league_id=league_id)
         player_id = await seed_player(ctx.db)
+        await ctx.db.teams.update_one({"_id": ObjectId(team_id)}, {"$set": {"roster": [player_id]}})
         # Insert via API so it's owned by the test user.
         item_id = (await ctx.client.post("/api/trade-block", json={
             "item_type": "player", "league_id": league_id,
@@ -176,6 +182,7 @@ async def test_retention_preference_cascades_to_listings():
         league_id = await seed_league(ctx.db)
         team_id = await seed_team(ctx.db, league_id=league_id)
         player_id = await seed_player(ctx.db)
+        await ctx.db.teams.update_one({"_id": ObjectId(team_id)}, {"$set": {"roster": [player_id]}})
         await ctx.client.post("/api/trade-block", json={
             "item_type": "player", "league_id": league_id,
             "team_id": team_id, "player_id": player_id,
@@ -206,12 +213,13 @@ async def test_retention_preference_rejects_invalid_value():
 @pytest.mark.asyncio
 async def test_trade_block_summary_sorts_by_fantasy_points_desc():
     async with isolated_router_app(trade_block_routes) as ctx:
+        league_id = await seed_league(ctx.db)
         await ctx.db.trade_block.insert_many([
-            {"league_id": "L1", "owner_id": "u1", "fantasy_points": 10.0, "name": "Low"},
-            {"league_id": "L1", "owner_id": "u1", "fantasy_points": 99.0, "name": "High"},
-            {"league_id": "L1", "owner_id": "u1", "fantasy_points": 50.0, "name": "Mid"},
+            {"league_id": league_id, "owner_id": "u1", "fantasy_points": 10.0, "name": "Low"},
+            {"league_id": league_id, "owner_id": "u1", "fantasy_points": 99.0, "name": "High"},
+            {"league_id": league_id, "owner_id": "u1", "fantasy_points": 50.0, "name": "Mid"},
         ])
-        r = await ctx.client.get("/api/leagues/L1/trade-block-summary?limit=2")
+        r = await ctx.client.get(f"/api/leagues/{league_id}/trade-block-summary?limit=2")
         body = r.json()
         names = [it["name"] for it in body["items"]]
         assert names == ["High", "Mid"]

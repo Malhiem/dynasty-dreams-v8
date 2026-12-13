@@ -29,7 +29,8 @@ npx expo start
 | PlayerDetail | Full stat breakdown | GET /players/{id} |
 | DraftRoom | Snake draft with live picks | GET/POST /drafts/{id}/* |
 | AuctionDraft | Auction bidding interface | GET/POST /drafts/{id}/auction/* |
-| TradeBlock | Players available for trade | GET/POST /trade-block |
+| TradeBlock | Every team's players and picks on the block; cap leagues add a Salary retention tab | GET /trade-block, GET /leagues/{id}/trade-block/retention |
+| Roster (bullhorns) | Your players and draft picks, toggled on and off the block | POST/DELETE /trade-block |
 | Waivers | FAAB bidding system | GET/POST /waivers/* |
 | Roster | Team roster management | GET/POST /roster/{id}/* |
 | Standings | League standings + matchups | GET /leagues/{id}/standings, /matchups/* |

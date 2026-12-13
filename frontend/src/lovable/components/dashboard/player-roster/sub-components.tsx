@@ -1192,7 +1192,7 @@ export const PlayerRow = ({
         <div className="flex items-center justify-center gap-0.5">
           <TradeButton player={player} onTrade={onTrade} />
           {canEdit && onMegaphone && (
-            <MegaphoneButton player={player} active={isOnTradeBlock} onMegaphone={onMegaphone} />
+            <MegaphoneButton player={player} active={isOnTradeBlock} onMegaphone={onMegaphone} readOnly={!isOwnTeam} />
           )}
           {canEdit && protectionEnabled && onToggleProtection && (
             <ShieldButton
@@ -1244,9 +1244,11 @@ export const TradeButton = ({ player, onTrade }: { player: Player; onTrade: (p: 
   </TooltipProvider>
 );
 
+// readOnly: the commissioner viewing another team sees whether the player is listed, but commissioner mode
+// never edits another team's trade block.
 export const MegaphoneButton = ({
-  player, active, onMegaphone,
-}: { player: Player; active?: boolean; onMegaphone: (p: Player) => void }) => (
+  player, active, onMegaphone, readOnly = false,
+}: { player: Player; active?: boolean; onMegaphone: (p: Player) => void; readOnly?: boolean }) => (
   <TooltipProvider>
     <Tooltip>
       <TooltipTrigger asChild>
@@ -1255,18 +1257,23 @@ export const MegaphoneButton = ({
           size="icon"
           className={`h-7 w-7 transition-colors ${
             active
-              ? "text-amber-300 bg-amber-400/15 hover:bg-amber-400/25 ring-1 ring-amber-400/40"
-              : "text-muted-foreground hover:text-amber-300 hover:bg-amber-400/10"
-          }`}
-          onClick={() => onMegaphone(player)}
+              ? `text-amber-300 bg-amber-400/15 ring-1 ring-amber-400/40 ${readOnly ? "" : "hover:bg-amber-400/25"}`
+              : `text-muted-foreground ${readOnly ? "" : "hover:text-amber-300 hover:bg-amber-400/10"}`
+          } ${readOnly ? "cursor-default" : ""}`}
+          onClick={readOnly ? undefined : () => onMegaphone(player)}
           data-testid={`roster-megaphone-btn-${player.id}`}
-          aria-label={active ? "Remove from trade block" : "Add to trade block"}
+          aria-disabled={readOnly || undefined}
+          aria-label={readOnly
+            ? (active ? "On the team's trade block" : "Not on the team's trade block")
+            : (active ? "Remove from trade block" : "Add to trade block")}
         >
           <Megaphone className="h-3.5 w-3.5" />
         </Button>
       </TooltipTrigger>
       <TooltipContent>
-        <p>{active ? "On trade block — click to remove" : "Add to trade block"}</p>
+        <p>{readOnly
+          ? (active ? "On this team's trade block" : "Not on this team's trade block")
+          : (active ? "On trade block — click to remove" : "Add to trade block")}</p>
       </TooltipContent>
     </Tooltip>
   </TooltipProvider>

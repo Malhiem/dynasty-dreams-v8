@@ -180,10 +180,11 @@ async def seed_league(db, *, commissioner_id="test_user_0001", co_commissioners=
     return str(res.inserted_id)
 
 
-async def seed_team(db, *, league_id, owner_id="test_user_0001", name="Test Team"):
+async def seed_team(db, *, league_id, owner_id="test_user_0001", name="Test Team", roster=None):
     res = await db.teams.insert_one({
         "league_id": league_id,
         "owner_id": owner_id,
+        "roster": list(roster or []),
         "owner_name": "Test Owner",
         "name": name,
     })

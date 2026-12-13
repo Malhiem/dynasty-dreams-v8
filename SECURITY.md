@@ -259,6 +259,11 @@ member access. The admin account is only created when `ADMIN_PASSWORD` is set; t
   the trade engine and never processes until a decision is made. Teams in the trade (and their owners, co-owners and
   commissioners who own one of those teams) can't vote on it, and ballots they have somehow on file are ignored when the
   tally is counted. A commissioner who owns a team in the trade can still make the veto decision.
+- **Trade block.** `POST /trade-block` lists only for a team the caller owns or co-owns, in a league they belong to; a
+  commissioner or admin has no extra say over another team's block (commissioner mode never edits it). A listed player
+  must be on that team's roster and a listed pick must be held by it (`services/trade_block.py`). Only the item's owner
+  or its team's owner/co-owner can remove it. The league summary, team note and `GET /leagues/{id}/trade-block/retention`
+  need league membership; the retention endpoint returns no teams or figures for a league without a salary cap.
 - **Mutual cancel.** While a trade is in its review window (`pending`), any team in it can ask to cancel through
   `POST /trades/{id}/cancel` (`{"action": "withdraw"}` takes the request back). Only users who own a team in the trade
   can do this; the trade is cancelled only once every team has asked. Before acceptance (`proposed`) only the proposer can

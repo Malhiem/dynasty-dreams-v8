@@ -10,6 +10,11 @@ import TeamCapCard from '../components/TeamCapCard';
 import RetentionPicker from '../components/RetentionPicker';
 import { useAuth } from '../contexts/AuthContext';
 import TeamLogoUploader from '../components/TeamLogoUploader';
+import BullhornButton from '../components/BullhornButton';
+import PickBlockSelector from '../components/PickBlockSelector';
+import { useSocket } from '../hooks/useSocket';
+import { pickRows } from '../lib/tradeMaker';
+import { listingFor, listedIds, listingBody } from '../lib/tradeBlock';
 
 export default function RosterScreen({ navigation }) {
   const { user } = useAuth();
@@ -23,6 +28,10 @@ export default function RosterScreen({ navigation }) {
   const [salaries, setSalaries] = useState({});
   const [retention, setRetention] = useState('no_preference');
   const [savingRetention, setSavingRetention] = useState(false);
+  // Your team's trade block listings and the draft picks you hold (for the bullhorns).
+  const [blockItems, setBlockItems] = useState([]);
+  const [picks, setPicks] = useState([]);
+  const [blockBusy, setBlockBusy] = useState(null);
 
   const fetchRoster = async () => {
     setLoadError(null);
@@ -38,6 +47,7 @@ export default function RosterScreen({ navigation }) {
           setRetention(myTeam.salary_retention_pref || 'no_preference');
           const { data } = await api.get(`/roster/${myTeam.id}`);
           setRoster(data.players || []);
+          loadBlock(myTeam);
           if (cap) {
             try {
               const [comp, detail] = await Promise.all([
@@ -59,7 +69,38 @@ export default function RosterScreen({ navigation }) {
     setLoading(false);
   };
 
-  useEffect(() => { setTeam(null); setRoster([]); setCompliance(null); setSalaries({}); fetchRoster(); }, [leagueId]);
+  useEffect(() => { setTeam(null); setRoster([]); setCompliance(null); setSalaries({}); setBlockItems([]); setPicks([]); fetchRoster(); }, [leagueId]);
+
+  // The bullhorns are your own team's: listings and picks come from the server for this team.
+  const loadBlock = async (t = team) => {
+    if (!t) return;
+    try {
+      const [block, held] = await Promise.all([
+        api.get(`/trade-block?league_id=${leagueId}&team_id=${t.id}`).then((x) => x.data),
+        api.get(`/teams/${t.id}/draft-picks`).then((x) => x.data).catch(() => []),
+      ]);
+      setBlockItems(Array.isArray(block) ? block : (block?.items || []));
+      setPicks(pickRows(held, t.id, t.name));
+    } catch (e) { console.warn('[load trade block]', e?.response?.data || e?.message); }
+  };
+  useSocket(leagueId ? `league_${leagueId}` : null, { trade_block_changed: () => loadBlock() });
+
+  // Bullhorn: list the asset if it is not on the block, take it off if it is.
+  const toggleBlock = async (kind, id, label) => {
+    if (!team || blockBusy) return;
+    setBlockBusy(String(id));
+    try {
+      const existing = listingFor(blockItems, team.id, kind, id);
+      if (existing) await api.delete(`/trade-block/${existing._id}`);
+      else await api.post('/trade-block', listingBody(kind, id, { leagueId, teamId: team.id }));
+      await loadBlock();
+    } catch (e) {
+      showActionError(e, `Could not update the trade block for ${label}`);
+    }
+    setBlockBusy(null);
+  };
+  const listedPlayers = listedIds(blockItems, team?.id, 'player');
+  const listedPicks = listedIds(blockItems, team?.id, 'pick');
 
   const updateRetention = async (next) => {
     if (!team || savingRetention) return;
@@ -137,6 +178,14 @@ export default function RosterScreen({ navigation }) {
               <Text style={s.name}>{item.name}</Text>
               <Text style={s.meta}>{item.nhl_team} · {item.games_played}GP {item.goals}G {item.assists}A</Text>
             </View>
+            <BullhornButton
+              testID={`roster-bullhorn-${item.player_id}`}
+              active={listedPlayers.has(String(item.player_id))}
+              busy={blockBusy === String(item.player_id)}
+              disabled={!!blockBusy}
+              label={item.name}
+              onPress={() => toggleBlock('player', item.player_id, item.name)}
+            />
             {capEnabled && salaries[String(item.player_id)] != null ? (
               <View style={s.salaryCol} testID="roster-salary">
                 <Text style={s.salaryVal}>{formatMillions(salaries[String(item.player_id)])}</Text>
@@ -149,6 +198,14 @@ export default function RosterScreen({ navigation }) {
             </View>
           </View>
         )}
+        ListFooterComponent={team ? (
+          <PickBlockSelector
+            picks={picks}
+            listed={listedPicks}
+            busy={blockBusy}
+            onToggle={(p) => toggleBlock('pick', p.id, `${p.year} round ${p.round}`)}
+          />
+        ) : null}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={fetchRoster} tintColor="#00D2FF" />}
         ListEmptyComponent={<View style={s.empty}><Text style={s.emptyText}>{loading ? 'Loading...' : loadError ? '' : 'Empty roster'}</Text></View>}
         contentContainerStyle={s.list}
