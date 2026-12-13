@@ -3,9 +3,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import api from "@/lib/api";
-import { AlertTriangle, ArrowLeftRight, RotateCcw } from "lucide-react";
+import { AlertTriangle, ArrowLeftRight, RotateCcw, Scale } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { TradeAppraisalDialog } from "./TradeAppraisalDialog";
 
 /* ─── Iter 201b — Trade Review panel ───────────────────────────────── */
 export function TradesPanel() {
@@ -13,6 +15,8 @@ export function TradesPanel() {
   const [loading, setLoading] = useState(true);
   const [sort, setSort] = useState("fairness_asc");
   const [onlyAlerts, setOnlyAlerts] = useState(false);
+  const [appraising, setAppraising] = useState(null);
+  const [lookup, setLookup] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -56,6 +60,16 @@ export function TradesPanel() {
           </Select>
         </div>
       </div>
+      <form
+        className="flex items-center gap-2"
+        onSubmit={(e) => { e.preventDefault(); if (lookup.trim()) setAppraising(lookup.trim()); }}
+      >
+        <Input value={lookup} onChange={(e) => setLookup(e.target.value)} placeholder="Trade ID from a dispute (any status)" className="h-8 max-w-sm text-xs" data-testid="appraise-trade-id-input" />
+        <Button type="submit" size="sm" variant="outline" className="h-8 text-xs" disabled={!lookup.trim()} data-testid="appraise-trade-id-btn">
+          <Scale className="h-3 w-3 mr-1" /> Appraise
+        </Button>
+      </form>
+      <TradeAppraisalDialog tradeId={appraising} onClose={() => setAppraising(null)} />
       <div className="rounded-lg border border-border overflow-hidden">
         <table className="w-full text-sm">
           <thead className="bg-secondary/50 text-xs uppercase tracking-wider text-muted-foreground">
@@ -98,7 +112,10 @@ export function TradesPanel() {
                 <td className="px-3 py-2 text-xs capitalize text-muted-foreground">{e.fairness.favored_side}</td>
                 <td className="px-3 py-2 text-xs tabular-nums">{e.fairness.age_differential ?? "—"}</td>
                 <td className="px-3 py-2 text-xs text-muted-foreground">{e.asset_counts.offered}↔{e.asset_counts.requested}</td>
-                <td className="px-3 py-2 text-right">
+                <td className="px-3 py-2 text-right whitespace-nowrap">
+                  <Button size="sm" variant="ghost" className="text-xs h-7" onClick={() => setAppraising(e.id)} data-testid={`trade-appraise-btn-${e.id}`}>
+                    <Scale className="h-3 w-3 mr-1" /> Appraise
+                  </Button>
                   {e.status === "reverted" ? (
                     <span className="text-[10px] uppercase tracking-wider font-semibold text-rose-300" data-testid={`trade-reverted-pill-${e.id}`}>
                       Reverted

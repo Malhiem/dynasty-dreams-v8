@@ -248,6 +248,9 @@ member access. The admin account is only created when `ADMIN_PASSWORD` is set; t
   Every endpoint in `routes/admin.py` follows the tiers: reads (health, stats status, archived drafts, draft audit,
   player checks) need admin; everything else (seeding, season jobs, player imports, draft purge/restore) needs
   senior_admin. No admin tool depends on a specific email address.
+- **Trade appraiser.** It is an internal tool for trade disputes, not a member feature. Everything under
+  `/trade-analyzer` (appraise a real trade by id, appraise a hypothetical one, value a player or pick) needs admin, is
+  refused in a read-only view-as session, and reads trades across leagues. `/players/{id}/projections` stays a member endpoint.
 
 ## Rating endpoints
 

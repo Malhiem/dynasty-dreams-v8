@@ -187,7 +187,6 @@ async def feature_adoption(request: Request, days: int = Query(30, ge=1, le=180)
     db = _db()
     since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
     features = [
-        {"key": "trade_analyzer", "path_regex": "^/trade-analyzer", "event": "trade_analyzer_run"},
         {"key": "league_history", "path_regex": "^/leagues/.*/history|^/league-history", "event": "league_history_view"},
         {"key": "live_scoring", "path_regex": "^/live-scoring", "event": "live_scoring_view"},
         {"key": "trade_block", "path_regex": "^/trade-block", "event": "trade_block_post"},

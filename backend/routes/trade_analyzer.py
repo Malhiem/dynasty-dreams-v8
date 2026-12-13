@@ -1,14 +1,16 @@
-"""Trade Value Analyzer + Player Projections (Pro paywall).
+"""Trade appraisal (internal admin tool for trade disputes) + player projections.
 
-Free tier: **1 full trade analysis per calendar year**. Pro = unlimited.
-Player projections + single-asset valuations are unmetered (cheap, encourages exploration);
-only the full multi-asset `analyze_trade` call burns the yearly quota.
+Everything under `/trade-analyzer` needs the admin tier: it values trades across leagues and is not offered to members.
+`GET /trade-analyzer/trades/{trade_id}` appraises a real trade; `POST /trade-analyzer/analyze` appraises a hypothetical one.
+`/players/{id}/projections` stays a member endpoint.
 
 Value model (deterministic — no LLM):
   - Player value = projected ROS fantasy points × positional scarcity multiplier
   - Pick value = round-based curve × year-discount (0.85 ** offset)
   - FAAB value = $ × 0.4 (rough peg: $50 FAAB ≈ 1 R5 pick)
   - Salary retention = retained $ pro-rated against player's value
+
+Values are as of now (today's projections and ratings), not as of the day the trade was made, and age is not part of the model.
 """
 from datetime import datetime, timezone
 from typing import Optional
@@ -16,10 +18,10 @@ from typing import Optional
 from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Request
 
+from services.trade_value import _sides as trade_sides
+
 router = APIRouter()
 _deps: dict = {}
-
-FREE_ANALYSES_PER_YEAR = 1
 
 # Round-based pick value curve (R1 = 100, decreases). Tuned for redraft + dynasty.
 PICK_ROUND_VALUE = {
@@ -51,46 +53,15 @@ async def _get_user(request):
     return await _deps["get_current_user"](request)
 
 
-def _year_key(now: datetime) -> str:
-    return now.strftime("%Y")
-
-
-async def _ensure_analyzer_quota(db, user: dict) -> dict:
-    """Reset yearly analyzer counter on Jan 1. Return current quota state."""
-    now = datetime.now(timezone.utc)
-    period_key = _year_key(now)
-    is_pro = bool(user.get("is_pro"))
-    used = int(user.get("analyses_used_this_year") or 0)
-    user_period_key = user.get("analyses_period_key")
-    user_oid = ObjectId(user["_id"]) if isinstance(user["_id"], str) else user["_id"]
-    if user_period_key != period_key:
-        used = 0
-        await db.users.update_one(
-            {"_id": user_oid},
-            {"$set": {
-                "analyses_used_this_year": 0,
-                "analyses_period_key": period_key,
-            }},
-        )
-    return {
-        "is_pro": is_pro,
-        "used": used,
-        "remaining": max(0, FREE_ANALYSES_PER_YEAR - used),
-        "user_oid": user_oid,
-    }
-
-
-@router.get("/users/me/analyzer-status")
-async def get_analyzer_status(request: Request):
-    db = _db()
+async def _require_admin(request: Request) -> dict:
+    """The signed-in user, who must hold the admin tier. A read-only view-as session can never use admin tools."""
+    from services.admin_access import has_tier
     user = await _get_user(request)
-    q = await _ensure_analyzer_quota(db, user)
-    return {
-        "is_pro": q["is_pro"],
-        "free_analyses_per_year": FREE_ANALYSES_PER_YEAR,
-        "analyses_used_this_year": q["used"],
-        "analyses_remaining": (None if q["is_pro"] else q["remaining"]),
-    }
+    if user.get("_impersonation_mode") == "read_only":
+        raise HTTPException(status_code=403, detail="Exit view-as mode to use admin tools")
+    if not has_tier(user, "admin"):
+        raise HTTPException(status_code=403, detail="Requires admin access")
+    return user
 
 
 # -----------------------------------------------------------------------------
@@ -251,9 +222,9 @@ def _value_pick(pick: dict) -> dict:
 
 @router.post("/trade-analyzer/value-player")
 async def value_player_endpoint(payload: dict, request: Request):
-    """Cheap (unmetered) — value a single player against a league's scoring."""
+    """Admin tier: value a single player against a league's scoring."""
     db = _db()
-    await _get_user(request)
+    await _require_admin(request)
     pid = payload.get("player_id")
     league_id = payload.get("league_id")
     if not pid:
@@ -276,8 +247,8 @@ async def value_player_endpoint(payload: dict, request: Request):
 
 @router.post("/trade-analyzer/value-pick")
 async def value_pick_endpoint(payload: dict, request: Request):
-    """Cheap (unmetered) — value a single draft pick."""
-    await _get_user(request)
+    """Admin tier: value a single draft pick."""
+    await _require_admin(request)
     if "round" not in payload:
         raise HTTPException(status_code=400, detail="round required")
     return _value_pick(payload)
@@ -393,32 +364,9 @@ async def _value_side(
     }
 
 
-@router.post("/trade-analyzer/analyze")
-async def analyze_trade(payload: dict, request: Request):
-    """Full trade analysis. Quota: 1 free analysis / calendar year (Pro = unlimited).
-
-    Body shape:
-    {
-      "league_id": "...",
-      "side_a": {team_id, players[], picks[], faab, salary_retentions[]},
-      "side_b": {team_id, players[], picks[], faab, salary_retentions[]}
-    }
-    """
-    db = _db()
-    user = await _get_user(request)
-
-    q = await _ensure_analyzer_quota(db, user)
-    # Paywall removed — all users have unlimited trade analyses. Quota
-    # counter kept for telemetry/future re-enable.
-
-    league_id = payload.get("league_id")
-    side_a = payload.get("side_a") or {}
-    side_b = payload.get("side_b") or {}
-    if not (side_a.get("players") or side_a.get("picks") or side_a.get("faab")):
-        raise HTTPException(status_code=400, detail="side_a is empty")
-    if not (side_b.get("players") or side_b.get("picks") or side_b.get("faab")):
-        raise HTTPException(status_code=400, detail="side_b is empty")
-
+async def _appraise(db, league_id: Optional[str], side_a: dict, side_b: dict) -> dict:
+    """Value two bundles. Each side is what that side SENDS, so a side comes out ahead when the other side's bundle
+    is worth more: delta > 0 means side A comes out ahead by delta, and `winner` names the side that does."""
     scoring_cfg = await db.scoring_configs.find_one({"league_id": league_id}) if league_id else None
     league = None
     if league_id:
@@ -426,48 +374,115 @@ async def analyze_trade(payload: dict, request: Request):
             league = await db.leagues.find_one({"_id": ObjectId(league_id)})
         except Exception:
             league = None
-
     a_eval = await _value_side(db, side_a, scoring_cfg, league)
     b_eval = await _value_side(db, side_b, scoring_cfg, league)
-
-    a_total = a_eval["total_value"]
-    b_total = b_eval["total_value"]
-    delta = round(a_total - b_total, 1)
+    a_total, b_total = a_eval["total_value"], b_eval["total_value"]
+    delta = round(b_total - a_total, 1)
     bigger = max(abs(a_total), abs(b_total), 1.0)
     fairness_pct = round(100.0 * (1.0 - abs(delta) / bigger), 1)
-    if delta > 0:
-        winner = "a"
-    elif delta < 0:
-        winner = "b"
-    else:
-        winner = "tie"
+    verdict = ("Fair Trade" if fairness_pct >= 90 else "Slightly Lopsided" if fairness_pct >= 75
+               else "Lopsided" if fairness_pct >= 60 else "Heavily Lopsided")
+    return {"league_id": league_id, "side_a": a_eval, "side_b": b_eval, "delta": delta,
+            "winner": "a" if delta > 0 else "b" if delta < 0 else "tie", "fairness_pct": fairness_pct, "verdict": verdict}
 
-    # Verdict bands
-    if fairness_pct >= 90:
-        verdict = "Fair Trade"
-    elif fairness_pct >= 75:
-        verdict = "Slightly Lopsided"
-    elif fairness_pct >= 60:
-        verdict = "Lopsided"
-    else:
-        verdict = "Heavily Lopsided"
 
-    # Burn quota AFTER successful build
-    if not q["is_pro"]:
-        await db.users.update_one(
-            {"_id": q["user_oid"]},
-            {"$inc": {"analyses_used_this_year": 1}},
-        )
+@router.post("/trade-analyzer/analyze")
+async def analyze_trade(payload: dict, request: Request):
+    """Admin tier: appraise a hypothetical trade.
 
+    Body shape (each side is what that side sends):
+    {
+      "league_id": "...",
+      "side_a": {team_id, players[], picks[], faab, salary_retentions[]},
+      "side_b": {team_id, players[], picks[], faab, salary_retentions[]}
+    }
+    """
+    await _require_admin(request)
+    side_a = payload.get("side_a") or {}
+    side_b = payload.get("side_b") or {}
+    if not (side_a.get("players") or side_a.get("picks") or side_a.get("faab")):
+        raise HTTPException(status_code=400, detail="side_a is empty")
+    if not (side_b.get("players") or side_b.get("picks") or side_b.get("faab")):
+        raise HTTPException(status_code=400, detail="side_b is empty")
+    return await _appraise(_db(), payload.get("league_id"), side_a, side_b)
+
+
+async def _bundle(db, assets: list) -> tuple[dict, list, list]:
+    """A trade's assets in the analyzer's shape, the salary retained on them, and the assets that could not be valued."""
+    side, retained, unvalued = {"players": [], "picks": []}, [], []
+    for a in assets:
+        if a.get("kind") == "player" and a.get("player_id"):
+            side["players"].append(str(a["player_id"]))
+            if float(a.get("salary_retained_pct") or 0):
+                retained.append({"player_id": str(a["player_id"]), "pct": float(a["salary_retained_pct"])})
+        elif a.get("kind") == "pick":
+            row = None
+            if a.get("pick_id"):
+                try:
+                    row = await db.draft_picks.find_one({"_id": ObjectId(str(a["pick_id"]))})
+                except Exception:
+                    row = None
+            rnd, year = (row or {}).get("round") or a.get("pick_round"), (row or {}).get("year") or a.get("pick_year")
+            try:
+                side["picks"].append({"round": int(rnd), "year": int(year) if year else None})
+            except (TypeError, ValueError):
+                unvalued.append({"kind": "pick", "pick_id": a.get("pick_id")})
+        else:
+            unvalued.append({"kind": a.get("kind"), "player_id": a.get("player_id"), "pick_id": a.get("pick_id")})
+    return side, retained, unvalued
+
+
+async def _team_name(db, trade: dict, team_id: str, *keys: str) -> Optional[str]:
+    for k in keys:
+        if trade.get(k):
+            return trade[k]
+    try:
+        team = await db.teams.find_one({"_id": ObjectId(team_id)}, {"name": 1})
+    except Exception:
+        team = None
+    return (team or {}).get("name")
+
+
+@router.get("/trade-analyzer/trades/{trade_id}")
+async def appraise_trade(trade_id: str, request: Request):
+    """Admin tier: appraise a real trade, whatever its status, for a dispute. Each team's `net` is what it receives
+    minus what it sends, so the favoured team is the one with the positive net."""
+    await _require_admin(request)
+    db = _db()
+    try:
+        trade = await db.trades.find_one({"_id": ObjectId(trade_id)})
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid trade id")
+    if not trade:
+        raise HTTPException(status_code=404, detail="Trade not found")
+    sides = trade_sides(trade)
+    if not sides:
+        raise HTTPException(status_code=422, detail="This trade has no two-team asset lists to appraise")
+    p_team, p_assets, t_team, t_assets = sides
+    (p_side, p_ret, p_unvalued), (t_side, t_ret, t_unvalued) = await _bundle(db, p_assets), await _bundle(db, t_assets)
+    out = await _appraise(db, trade.get("league_id"), p_side, t_side)
+    valued = {x["player_id"] for ev in (out["side_a"], out["side_b"]) for x in ev["players"]}
+    missing = [pid for pid in p_side["players"] + t_side["players"] if pid not in valued]
+    league = None
+    try:
+        league = await db.leagues.find_one({"_id": ObjectId(trade.get("league_id"))}, {"name": 1})
+    except Exception:
+        pass
+    p_total, t_total = out["side_a"]["total_value"], out["side_b"]["total_value"]
+    teams = [
+        {"role": "proposer", "team_id": p_team, "team_name": await _team_name(db, trade, p_team, "proposer_team_name"),
+         "sends": out["side_a"], "sends_value": p_total, "receives_value": t_total, "net": round(t_total - p_total, 1), "retained": p_ret},
+        {"role": "target", "team_id": t_team, "team_name": await _team_name(db, trade, t_team, "target_team_name", "receiver_team_name"),
+         "sends": out["side_b"], "sends_value": t_total, "receives_value": p_total, "net": round(p_total - t_total, 1), "retained": t_ret},
+    ]
     return {
-        "league_id": league_id,
-        "side_a": a_eval,
-        "side_b": b_eval,
-        "delta": delta,                      # +N => A's side gains more
-        "winner": winner,
-        "fairness_pct": fairness_pct,
-        "verdict": verdict,
-        "is_pro": q["is_pro"],
-        "analyses_remaining": (None if q["is_pro"]
-                               else max(0, FREE_ANALYSES_PER_YEAR - q["used"] - 1)),
+        "trade": {"id": trade_id, "league_id": trade.get("league_id"), "league_name": (league or {}).get("name"), "status": trade.get("status"),
+                  "submitted_at": trade.get("submitted_at") or trade.get("created_at"), "processed_at": trade.get("processed_at") or trade.get("executed_at")},
+        "teams": teams,
+        "favored_team_id": None if out["winner"] == "tie" else p_team if out["winner"] == "a" else t_team,
+        "fairness_pct": out["fairness_pct"], "verdict": out["verdict"],
+        "values_as_of": datetime.now(timezone.utc).isoformat(),
+        "unvalued_assets": p_unvalued + t_unvalued + [{"kind": "player", "player_id": pid} for pid in missing],
+        "notes": ["Values use today's projections and ratings, not those from the day of the trade; age is not part of this model.",
+                  "Salary retention is listed but not valued."],
     }

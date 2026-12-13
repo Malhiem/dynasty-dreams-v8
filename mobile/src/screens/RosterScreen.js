@@ -97,13 +97,6 @@ export default function RosterScreen({ navigation }) {
 
       <View style={s.proStrip}>
         <TouchableOpacity
-          testID="goto-trade-analyzer"
-          style={[s.proBtn, { borderColor: '#00D2FF' }]}
-          onPress={() => navigation.navigate('TradeAnalyzer', { leagueId: team?.league_id })}
-        >
-          <Text style={[s.proBtnText, { color: '#00D2FF' }]}>⚖ Trade Analyzer</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
           testID="goto-projections"
           style={[s.proBtn, { borderColor: '#FFB020' }]}
           onPress={() => navigation.navigate('Projections', { leagueId: team?.league_id })}
