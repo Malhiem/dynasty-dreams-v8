@@ -166,6 +166,8 @@ const TeamDraftPicks = ({ onTradePick, isOwnTeam = true, currentTeamContext = "m
     {
       draft_edited: () => setReloadTick((t) => t + 1),
       draft_picks_seeded: () => setReloadTick((t) => t + 1),
+      // A processed trade moves picks between teams; refetch so this card never shows a stale owner.
+      trade_processed: () => setReloadTick((t) => t + 1),
       trade_block_changed: () => refreshBlocked(),
     },
     user?.id || user?._id,

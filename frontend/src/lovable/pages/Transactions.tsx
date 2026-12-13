@@ -16,6 +16,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Clock, Activity, Zap, Filter, X } from "lucide-react";
 import { toast } from "sonner";
+import { useAuth } from "@/contexts/AuthContext";
+import { useSocket } from "@/hooks/use-socket";
 
 import { TradeCard } from "./transactions/TradeCard";
 import { ConditionalTradeCard } from "./transactions/ConditionalTradeCard";
@@ -25,6 +27,7 @@ import { mapAssetRow, mapTrade } from "./transactions/mapTrade";
 
 const Transactions = () => {
   const { league, leagueTeams, myTeam } = useActiveLeague();
+  const { user } = useAuth();
   const leagueTeamsCount = leagueTeams?.length || 0;
 
   const [tab, setTab] = useState("pending");
@@ -124,48 +127,61 @@ const Transactions = () => {
     }
   };
 
-  // Pull live vote details once we know which pending trades exist.
-  useEffect(() => {
-    if (!Array.isArray(trades) || trades.length === 0) return;
-    const pendingIds = trades
-      .filter((t) => (t.status || "pending") === "pending")
-      .map((t) => t._id || t.id);
-    let cancelled = false;
-    Promise.all(pendingIds.map((id) =>
+  // Pull live vote details (tally, threshold, your vote, slow-mode wait, review hold) for trades in review.
+  const refreshVotes = (ids) =>
+    Promise.all(ids.map((id) =>
       api.get(`/trades/${id}/votes`).then((r) => [id, r.data]).catch(() => [id, null]),
     )).then((rows) => {
-      if (cancelled) return;
-      const map = {};
-      for (const [id, data] of rows) if (data) map[id] = data;
-      setVoteState(map);
+      setVoteState((prev) => {
+        const next = { ...prev };
+        for (const [id, data] of rows) if (data) next[id] = data;
+        return next;
+      });
     });
-    return () => { cancelled = true; };
+
+  useEffect(() => {
+    if (!Array.isArray(trades) || trades.length === 0) return;
+    refreshVotes(trades.filter((t) => (t.status || "pending") === "pending").map((t) => t._id || t.id));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [trades]);
+
+  // Live tally: someone voted, the threshold was met, or a commissioner decided.
+  useSocket(
+    league?.id ? `league_${league.id}` : null,
+    {
+      trade_votes_updated: () => setReloadTick((t) => t + 1),
+      trade_veto_review: () => setReloadTick((t) => t + 1),
+      trade_vetoed: () => setReloadTick((t) => t + 1),
+    },
+    user?.id || user?._id,
+  );
 
   const castVote = async (tradeId, vote) => {
     try {
       const { data } = await api.post(`/trades/${tradeId}/vote`, { vote });
-      setVoteState((prev) => ({
-        ...prev,
-        [tradeId]: {
-          ...(prev[tradeId] || {}),
-          your_vote: data.your_vote ?? vote,
-          votes: data.votes,
-          veto_threshold: data.veto_threshold,
-        },
-      }));
+      await refreshVotes([tradeId]);
       if (data.status === "vetoed") setReloadTick((t) => t + 1);
     } catch (e) {
-      // surface via console; existing toast infra hooks up at a higher level
-      // eslint-disable-next-line no-console
-      console.warn("vote failed", e?.response?.data?.detail || e?.message);
+      // slow mode answers 429 with the time of the next allowed change
+      toast.error("Couldn't record your vote", { description: e?.response?.data?.detail || e?.message });
+    }
+  };
+
+  // Commissioner: cancel a trade in review, or let one that hit the veto threshold go through.
+  const decideVeto = async (tradeId, decision) => {
+    try {
+      await api.post(`/trades/${tradeId}/veto-decision`, { decision });
+      toast.success(decision === "cancel" ? "Trade cancelled" : "Trade allowed to process");
+      setReloadTick((t) => t + 1);
+    } catch (e) {
+      toast.error("Couldn't update the trade", { description: e?.response?.data?.detail || e?.message });
     }
   };
 
   const teamName = (tid) => (leagueTeams || []).find((t) => t.id === tid)?.name || tid;
 
   const mappedWithIds = useMemo(() => {
-    return (trades || []).map((t) => mapTrade(t, { teamName, leagueTeamsCount, voteState, castVote }));
+    return (trades || []).map((t) => mapTrade(t, { teamName, leagueTeamsCount, voteState, castVote, decideVeto }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [trades, leagueTeams, leagueTeamsCount, voteState]);
 

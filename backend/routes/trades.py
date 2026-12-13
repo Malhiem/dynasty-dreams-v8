@@ -18,7 +18,6 @@ from pydantic import BaseModel
 
 from trade_waiver_engine import (
     TradeProposalCreate,
-    TradeVote,
     MultiPartyTradeProposalCreate,
     TradePartyResponse,
 )
@@ -315,7 +314,6 @@ from routes.notification_events import (
     EVT_TRADE_ACCEPTED_MINE as NT_TRADE_ACCEPTED,
     EVT_TRADE_ACCEPTED_ANY,
     EVT_TRADE_DECLINED_OR_VETOED_MINE,
-    EVT_TRADE_VETOED_ANY,
     EVT_TRADE_PROCESSED,
     EVT_TRADE_BLOCK_UPDATED,
 )
@@ -1374,15 +1372,25 @@ async def respond_to_trade_proposal(trade_id: str, request: Request):
             "processes_at": processes_at,
         })
 
-        # Notify proposer — the trade is now in the league review window.
+        # Notify proposer — the trade is now in the league review window — and tell the league how it can be vetoed.
+        from services.trade_veto import blurb as veto_blurb
+        league_doc = await db.leagues.find_one({"_id": ObjectId(league_id)}) or {}
         await _create_notification(
             trade.get("proposer_id"),
             NT_TRADE_PROPOSED,
             "Trade Accepted — Pending Review",
-            f"{trade.get('target_team_name')} accepted your trade. It's now in league review for {hours}h.",
+            f"{trade.get('target_team_name')} accepted your trade. It's now in league review for {hours}h. {veto_blurb(league_doc)}",
             league_id,
             trade_link,
         )
+        try:
+            await _notify_league_event(
+                league_id, EVT_TRADE_ACCEPTED_ANY, "Trade in league review",
+                f"{trade.get('proposer_team_name')} ↔ {trade.get('target_team_name')} processes in {hours}h. {veto_blurb(league_doc)}",
+                link="/transactions", exclude_user_ids=[trade.get("proposer_id"), trade.get("target_owner_id")],
+            )
+        except Exception as e:
+            _logger().debug(f"trade review fanout skipped: {e}")
         # Iter 232M.3 — Thread-wide fanout: keep earlier negotiators looped
         # in when a later counter in the chain gets accepted.
         await _notify_thread_participants(
@@ -2554,163 +2562,6 @@ async def evaluate_trade_conditions_endpoint(trade_id: str, request: Request):
         raise HTTPException(status_code=404, detail="Trade not found")
     await require_league_member(db, user, trade["league_id"])
     return await _evaluate_conditions(trade)
-
-
-@router.post("/trades/{trade_id}/vote")
-async def vote_on_trade(trade_id: str, input: TradeVote, request: Request):
-    """Cast or change a vote on a pending trade.
-
-    Behaviour (iter 82 update):
-    * Each voter is tracked by user_id with their current choice in
-      `votes.choices` ({user_id: "approve"|"veto"}). Counts in
-      `votes.approve` / `votes.veto` are derived from this map so they stay
-      consistent if a voter changes their mind.
-    * A user may **change** their vote at any time while the trade is still
-      open. Submitting the same vote twice is a no-op (idempotent).
-    * The trade is auto-vetoed once **strict majority** of the league's
-      `trade_veto_threshold_pct` is met. The threshold is presented in the
-      UI both as a % and as an absolute team count.
-    """
-    db = _db()
-    user = await _get_user(request)
-    trade = await db.trades.find_one({"_id": ObjectId(trade_id)})
-    if not trade:
-        raise HTTPException(status_code=404, detail="Trade not found")
-    await require_league_member(db, user, trade["league_id"])  # a veto vote counts toward blocking a league's trade
-    if trade["status"] not in ["pending", "accepted"]:
-        raise HTTPException(status_code=400, detail="Trade is not open for voting")
-    if input.vote not in ("approve", "veto"):
-        raise HTTPException(status_code=400, detail="vote must be 'approve' or 'veto'")
-
-    voter_id = user["_id"]
-    choices = (trade.get("votes") or {}).get("choices") or {}
-    prev_choice = choices.get(str(voter_id))
-    # Idempotent: same vote → just echo current counts.
-    if prev_choice == input.vote:
-        return {
-            "message": "Vote unchanged",
-            "votes": _recount_votes(choices),
-            "your_vote": prev_choice,
-        }
-    choices[str(voter_id)] = input.vote
-    counts = _recount_votes(choices)
-    await db.trades.update_one(
-        {"_id": ObjectId(trade_id)},
-        {"$set": {
-            "votes.choices": choices,
-            "votes.approve": counts["approve"],
-            "votes.veto": counts["veto"],
-            "votes.voters": list(choices.keys()),  # legacy field — kept in sync
-        }},
-    )
-
-    league = await db.leagues.find_one({"_id": ObjectId(trade["league_id"])})
-    threshold_info = _veto_threshold(league)
-    if threshold_info["enabled"] and counts["veto"] >= threshold_info["teams_required"]:
-        await db.trades.update_one(
-            {"_id": ObjectId(trade_id)},
-            {"$set": {
-                "status": "vetoed",
-                "processed_at": datetime.now(timezone.utc).isoformat(),
-            }},
-        )
-        await _broadcast(
-            f"league_{trade['league_id']}",
-            "trade_vetoed",
-            {"trade_id": trade_id, "veto_count": counts["veto"]},
-        )
-        # Iter 230 — Notify the trade's parties (declined_or_vetoed_mine) AND
-        # the rest of the league (trade_vetoed_any).
-        try:
-            party_ids = list(filter(None, [trade.get("proposer_id"), trade.get("target_owner_id")]))
-            for uid in set(party_ids):
-                await _create_notification(
-                    uid,
-                    EVT_TRADE_DECLINED_OR_VETOED_MINE,
-                    "Trade vetoed by league",
-                    f"Your trade between {trade.get('proposer_team_name')} and {trade.get('target_team_name')} was vetoed by league vote.",
-                    trade["league_id"],
-                    "/transactions",
-                )
-            await _notify_league_event(
-                trade["league_id"],
-                EVT_TRADE_VETOED_ANY,
-                "Trade vetoed in league",
-                f"{trade.get('proposer_team_name')} ↔ {trade.get('target_team_name')} — vetoed by league vote",
-                link="/transactions",
-                exclude_user_ids=party_ids,
-            )
-        except Exception as e:
-            _logger().debug(f"trade_vetoed notify skipped: {e}")
-        return {
-            "message": "Trade vetoed by league vote",
-            "status": "vetoed",
-            "votes": counts,
-            "veto_threshold": threshold_info,
-            "your_vote": input.vote,
-        }
-
-    return {
-        "message": f"Vote {'changed' if prev_choice else 'recorded'}: {input.vote}",
-        "votes": counts,
-        "veto_threshold": threshold_info,
-        "your_vote": input.vote,
-    }
-
-
-def _recount_votes(choices: dict) -> dict:
-    """Derive {approve, veto} counts from the per-voter `choices` map."""
-    return {
-        "approve": sum(1 for v in choices.values() if v == "approve"),
-        "veto": sum(1 for v in choices.values() if v == "veto"),
-    }
-
-
-def _veto_threshold(league: dict) -> dict:
-    """Return {enabled, pct, total_teams, teams_required} for the league's
-    veto policy. `teams_required` is the absolute number of vetoes needed to
-    auto-veto a trade (uses ceil so 50% of 12 = 6, not 5)."""
-    import math
-    total = int(league.get("current_teams") or 0)
-    pct = league.get("trade_veto_threshold_pct")
-    if pct is None:
-        pct = 50
-    pct = int(pct)
-    enabled = pct > 0 and total > 0
-    if not enabled:
-        return {"enabled": False, "pct": pct, "total_teams": total, "teams_required": 0}
-    teams_required = max(1, math.ceil(total * pct / 100))
-    return {
-        "enabled": True,
-        "pct": pct,
-        "total_teams": total,
-        "teams_required": teams_required,
-    }
-
-
-@router.get("/trades/{trade_id}/votes")
-async def get_trade_votes(trade_id: str, request: Request):
-    """Return current vote tally + threshold + the calling user's own choice.
-    Frontend uses this to render the live count alongside the approve/veto
-    buttons and to know whether the user has already voted (so the buttons
-    can highlight their current choice and allow toggling)."""
-    db = _db()
-    user = await _get_user(request)
-    trade = await db.trades.find_one({"_id": ObjectId(trade_id)})
-    if not trade:
-        raise HTTPException(status_code=404, detail="Trade not found")
-    await require_league_member(db, user, trade["league_id"])
-    choices = (trade.get("votes") or {}).get("choices") or {}
-    counts = _recount_votes(choices)
-    league = await db.leagues.find_one({"_id": ObjectId(trade["league_id"])})
-    return {
-        "trade_id": trade_id,
-        "votes": counts,
-        "veto_threshold": _veto_threshold(league),
-        "your_vote": choices.get(str(user["_id"])),
-        "status": trade["status"],
-    }
-
 
 
 # Iter 231j — Dashboard banner backing endpoint.

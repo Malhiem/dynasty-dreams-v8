@@ -829,6 +829,11 @@ async def _execute_trade_impl(trade: dict) -> dict:
         trade["force_execute"] = True
     if trade.get("status") == "executed":
         return {"already_executed": True}
+    # A trade that reached the veto threshold waits for a commissioner (services/trade_veto.py) and never processes
+    # on its own; only an explicit force_execute (a commissioner's own override) skips the hold.
+    if (trade.get("veto_review") or {}).get("status") == "awaiting_commissioner" and not trade.get("force_execute"):
+        return {"executed": False, "held": True, "reason": "veto_review",
+                "message": "Held: the veto threshold was met and a commissioner has to decide."}
 
     # ── Iter 232M — Defer during a live matchup lock ─────────────
     # If the league's lineup lock is currently active, do NOT swap

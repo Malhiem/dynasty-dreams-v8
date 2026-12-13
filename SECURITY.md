@@ -251,8 +251,12 @@ member access. The admin account is only created when `ADMIN_PASSWORD` is set; t
 - **Trade appraiser.** It is an internal tool for trade disputes, not a member feature. Everything under
   `/trade-analyzer` (appraise a real trade by id, appraise a hypothetical one, value a player or pick) needs admin, is
   refused in a read-only view-as session, and reads trades across leagues. `/players/{id}/projections` stays a member endpoint.
-- **Trade votes.** Casting or changing a veto/approve vote on a trade (`POST /trades/{id}/vote`) requires membership of the
-  trade's league, like reading the tally. Votes from outsiders would otherwise count toward the veto threshold.
+- **Trade votes and vetoes.** Voting is in `routes/trade_veto.py` (rules in `services/trade_veto.py`). Reading the tally
+  and casting or changing a vote (`/trades/{id}/vote`, `/votes`) need membership of the trade's league, and the league's
+  voting system (managers / commissioners / both) decides who may vote; each team has one ballot. Anonymous voting hides
+  who voted how from everyone but commissioners. `POST /trades/{id}/veto-decision` (cancel / allow) is for commissioners,
+  co-commissioners and platform admins only. A trade that met the veto threshold under "commissioner decides" is held by
+  the trade engine and never processes until a decision is made.
 
 ## Rating endpoints
 

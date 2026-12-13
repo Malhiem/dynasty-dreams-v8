@@ -27,6 +27,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Separator } from "@/components/ui/separator";
 import InfoHint from "@/components/ui/info-hint";
+import TradeVetoSettings from "./TradeVetoSettings";
 
 const DAY_LABELS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
@@ -87,6 +88,8 @@ const DEFAULT_CFG = {
     max_trades_per_team: null,
     voting_system: "managers",
     anonymous_voting: true,
+    veto_action: "auto_cancel",
+    veto_slow_mode_hours: 0,
     lock_at_first_game: false,
     allow_before_draft: true,
     allow_during_draft: false,
@@ -1428,21 +1431,7 @@ export function TradesConfigCard({ cfg, setCfg, totalTeams }) {
           </RadioGroup>
         </div>
 
-        <div className="flex items-center gap-3">
-          <Switch
-            checked={t.anonymous_voting}
-            onCheckedChange={set("anonymous_voting")}
-            id="trade-anon-voting"
-            data-testid="trade-anonymous-voting-switch"
-          />
-          <Label htmlFor="trade-anon-voting" className="cursor-pointer text-sm">
-            Anonymous voting
-            <InfoHint
-              testId="info-trade-anonymous"
-              text="When on, individual ballots aren't publicly attributed — only the running vote count is shown. Commissioners always see who voted."
-            />
-          </Label>
-        </div>
+        <TradeVetoSettings trades={t} set={set} />
 
         <Separator />
 

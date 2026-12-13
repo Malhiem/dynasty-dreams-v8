@@ -189,6 +189,12 @@ class TradesConfig(BaseModel):
     # If true, vote counts (per side) are shown but individual ballots
     # are not attributed publicly. Commissioners always see the roster.
     anonymous_voting: bool = True
+    # What happens when the veto threshold is met: "auto_cancel" cancels the trade at once; "commissioner_decides"
+    # holds it (it will not process) until a league admin cancels it or lets it through. See services/trade_veto.py.
+    veto_action: Literal["auto_cancel", "commissioner_decides"] = "auto_cancel"
+    # Slow mode: a team may change an existing vote at most once every this many hours (0 = off). The first vote is
+    # never delayed.
+    veto_slow_mode_hours: Literal[0, 1, 2, 4, 6, 12] = 0
     # Lock trades at the moment the first NHL game of the day starts
     # (mirrors waiver lock behaviour).
     lock_at_first_game: bool = False

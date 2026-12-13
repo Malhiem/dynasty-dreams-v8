@@ -209,6 +209,7 @@ async def get_league_trade_history(
     status: Optional[str] = "executed",
     team_id: Optional[str] = None,
     position: Optional[str] = None,
+    season: Optional[int] = None,
     limit: int = 50,
 ):
     """Returns trade rows for the League History Trades view.
@@ -218,14 +219,19 @@ async def get_league_trade_history(
       - `team_id`:  rows where the team is proposer OR target.
       - `position`: matches any asset.player.position on either side
                     (C / W / D / G; W matches LW + RW).
+      - `season`:   a vetoed trade is stamped with the league's season year when it is vetoed; executed rows (which
+                    carry no season stamp) are matched by the year they were processed.
       - `limit`:    1..500, default 50.
     """
     db = _deps["db"]
     if status not in ("executed", "vetoed"):
         status = "executed"
     query: dict = {"league_id": league_id, "status": status}
+    if season:
+        query["$and"] = [{"$or": [{"season_year": int(season)},
+                                  {"season_year": {"$exists": False}, "processed_at": {"$regex": f"^{int(season)}"}}]}]
     if team_id:
-        query["$or"] = [{"proposer_team_id": team_id}, {"target_team_id": team_id}]
+        query.setdefault("$and", []).append({"$or": [{"proposer_team_id": team_id}, {"target_team_id": team_id}]})
 
     rows = (
         await db.trades.find(query)
@@ -269,6 +275,8 @@ async def get_league_trade_history(
                 (a.get("position") or "").upper() for a in requested if (a or {}).get("position")
             ],
             "veto_count": int(votes.get("veto") or 0),
+            "veto_resolution": t.get("veto_resolution"),
+            "season_year": t.get("season_year"),
             "approve_count": int(votes.get("approve") or 0),
             "voters_total": len(votes.get("choices") or {}),
             "submitted_at": t.get("submitted_at"),

@@ -10,13 +10,17 @@ They fail today on purpose; when the behavior is built the strict marker turns t
 removed in the same change.
 """
 import logging
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 
 import pytest
 from bson import ObjectId
 
 from router_test_utils import isolated_router_app
+from routes import draft_team_picks as team_pick_routes
 from routes import trade_presets as preset_routes
+from routes import trade_veto as veto_routes
+from routes.draft_roster import on_clock_team
 from routes import trades as trade_routes
 from services import trade_engine
 from services.salary_policy import payroll
@@ -121,19 +125,27 @@ async def build_world(ctx, notes, **league_fields):
     return w
 
 
-@pytest.fixture
-async def world():
+@asynccontextmanager
+async def journey_world(**league_fields):
+    """A fresh isolated 4-team world; `league_fields` override the league (e.g. transactions_config)."""
     notes = []
 
     async def notify(user, notif_type, title, message, league_id=None, link=None):
         notes.append({"user": user, "type": notif_type, "title": title, "message": message})
 
-    async with isolated_router_app([trade_routes, preset_routes]) as ctx:
+    async with isolated_router_app([trade_routes, preset_routes, team_pick_routes, veto_routes]) as ctx:
         extra = {"create_notification": notify, "logger": logging.getLogger("journey"),
                  "_execute_trade": trade_engine._execute_trade, "_evaluate_conditions": trade_engine._evaluate_conditions}
         trade_routes.setup(extra)
+        veto_routes.setup(extra)
         trade_engine.setup(dict(trade_routes._deps))
-        yield await build_world(ctx, notes)
+        yield await build_world(ctx, notes, **league_fields)
+
+
+@pytest.fixture
+async def world():
+    async with journey_world() as w:
+        yield w
 
 
 def _ids(w, *keys):
@@ -333,16 +345,20 @@ async def test_journey2_two_counters_then_accepted_is_pending_with_a_thread(worl
     assert (await w.trade(c))["processes_at"]
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="no commissioner veto for regular trades yet (only in-draft pick trades)")
 @pytest.mark.asyncio
-async def test_journey2_commissioner_can_veto_a_pending_trade(world):
-    """Expected: the league manager can veto a regular trade during its processing period (today this exists only for
-    in-draft pick trades, via /drafts/{league}/pick-trade/{id}/resolve)."""
+async def test_journey2_commissioner_vetoes_a_pending_trade(world):
     w = world
     a, b, c = await _two_counter_chain(w)
     await w.respond(U2, c, "accept")
-    r = await w.call("post", f"/drafts/{w.lid}/pick-trade/{c}/resolve", COMM, {"decision": "veto"}, expect=200)
-    assert r["status"] == "vetoed" and (await w.trade(c))["status"] == "vetoed"
+    await w.call("post", f"/trades/{c}/veto-decision", U3, {"decision": "cancel"}, expect=403)   # a manager cannot
+    r = await w.call("post", f"/trades/{c}/veto-decision", COMM, {"decision": "cancel"})
+    assert r["status"] == "vetoed"
+    done = await w.trade(c)
+    assert done["status"] == "vetoed" and done["veto_resolution"] == "commissioner" and done["vetoed_by"] == COMM
+    await w.due(c)
+    await sweep(w.db)
+    assert (await w.trade(c))["status"] == "vetoed"
+    assert set((await w.team("T1"))["roster"]) == _ids(w, "star1", "kid1", "ir1")
 
 
 @pytest.mark.asyncio
@@ -484,3 +500,31 @@ async def test_journey5_reject_ends_the_trade_and_the_proposer_is_told(world):
     assert (await w.trade(tid))["status"] == "rejected"
     await w.call("post", f"/trades/{tid}/respond", U2, {"action": "accept"}, expect=400)
     assert w.notified(U1)
+
+
+@pytest.mark.asyncio
+async def test_traded_picks_show_on_the_new_owners_roster_page_and_put_them_on_the_clock(world):
+    """After execution the picks leave the old owner's roster-page list, appear (with provenance) on the new owner's,
+    and the draft's on-the-clock lookup hands the slot to the new owner."""
+    w = world
+    draft = await w.db.drafts.insert_one({"league_id": w.lid, "name": "2027 Entry Draft", "status": "active", "snake_draft": False,
+        "team_abbrs": ["T1", "T2", "T3", "T4"], "team_map": {n: {"id": w.t[n]} for n in w.t}, "current_pick": 1})
+    did = str(draft.inserted_id)
+    await w.db.draft_picks.update_many({"league_id": w.lid}, {"$set": {"draft_id": did}})
+    await w.propose(U1, "T2", [w.asset("T1-2027R1")], [w.asset("T2-2027R2")])
+    tid = str((await w.db.trades.find_one({}))["_id"])
+    await w.respond(U2, tid, "accept")
+    await w.due(tid)
+    await sweep(w.db)
+    assert (await w.trade(tid))["status"] == "executed"
+
+    mine = await w.call("get", f"/teams/{w.t['T2']}/draft-picks", U2)
+    theirs = await w.call("get", f"/teams/{w.t['T1']}/draft-picks", U1)
+    got = {(p["year"], p["round"], p["original_team_id"]) for p in mine["picks"]}
+    assert (YEAR, 1, w.t["T1"]) in got and (YEAR, 2, w.t["T2"]) not in got
+    assert {(p["round"], p["original_team_id"]) for p in theirs["picks"]} == {(2, w.t["T1"]), (2, w.t["T2"])}
+    traded = next(p for p in mine["picks"] if p["round"] == 1 and p["original_team_id"] == w.t["T1"])
+    assert traded["trade_history"][-1]["from_team_name"] == "T1" and traded["draft_name"] == "2027 Entry Draft"
+
+    on_clock = await on_clock_team(w.db, await w.db.drafts.find_one({"_id": draft.inserted_id}))
+    assert str(on_clock["_id"]) == w.t["T2"]                                   # round 1 pick 1 was T1's, now T2's
