@@ -209,6 +209,8 @@ The security invariants are guarded by:
 
 * `backend/tests/test_iter230L_security_fixes.py` — SEC-001 + SEC-002
 * `backend/tests/test_iter230m_p3_hardening.py` — P3 hardening pass
+* `backend/tests/test_iter300_generated_access_matrix.py` and `test_iter301_off_path_league_access.py` — every
+  route refuses a signed-out caller and a stranger unless `backend/tests/access_policy.py` says otherwise
 
 Both files are part of the standard pytest suite. **CI must run them
 on every PR.** If any test in those files fails, treat it as a release
@@ -232,6 +234,22 @@ ownership and lineup history) requires a signed-in member of that league
 (`routes/league_guards.require_league_member`); lists with no league filter are limited to the caller's own
 leagues (`member_league_ids`). `backend/tests/test_iter258_read_authorization.py` checks anonymous, outsider and
 member access. The admin account is only created when `ADMIN_PASSWORD` is set; there is no default password.
+
+### Routes that take the league in the query or body
+
+The generated access matrix (`backend/tests/test_iter300_generated_access_matrix.py`) calls every route as a
+signed-out caller and as a signed-in stranger to a private league. The rule is default-deny: a route that answers
+either caller must be listed in `backend/tests/access_policy.py` with the reason, so a new open route is a reviewed
+decision. `test_iter301_off_path_league_access.py` covers routes the matrix cannot build a body for. The matrix found
+and these changes closed:
+
+- `GET /api/trades/conditional`, `GET /api/matchup-stars` and `GET /api/players/{id}/usage` need a league member.
+  The first two answered anyone, signed out included.
+- `POST /api/teams` refuses a private league unless the caller manages it. A team makes its owner a member, so any
+  signed-in user could join any private league that was not full. Joining is `join-by-invite` or `join-public`.
+- `POST /api/matchups/{id}/score-adjustment` signs the caller in before it looks the matchup up.
+- `POST /api/auth/forgot-password` and `POST /api/auth/reset-password` answer 422 to a missing or malformed body,
+  where they used to fail with a 500.
 
 ### Ownership percentages and their change
 

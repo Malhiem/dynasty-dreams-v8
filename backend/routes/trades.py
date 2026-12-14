@@ -1696,6 +1696,9 @@ async def get_conditional_trades(league_id: str, request: Request = None):
         }
     """
     db = _db()
+    # League members only: the response carries every executed conditional
+    # trade (assets, parties, pick lifecycle) for the league.
+    await require_league_member(db, await _get_user(request), league_id)
     # A "conditional trade" in our model is exclusively
     # (condition on player/team metric) → (draft-pick modification). Whole-
     # trade execution gates (`conditions` array with no pick outcome) are

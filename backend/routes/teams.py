@@ -19,6 +19,7 @@ from bson import ObjectId
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 from pydantic import BaseModel, Field, field_validator
 
+from routes.league_guards import is_league_manager
 from services.financial_lock import serialize_finances
 
 logger = logging.getLogger(__name__)
@@ -193,6 +194,11 @@ async def create_team(input: TeamCreate, request: Request):
     league = await db.leagues.find_one({"_id": ObjectId(input.league_id)})
     if not league:
         raise HTTPException(status_code=404, detail="League not found")
+
+    # A team makes its owner a member, so a private league is open only to its managers here;
+    # everyone else joins through an invite (join-by-invite) or a public league (join-public).
+    if league.get("is_private") and not is_league_manager(user, league):
+        raise HTTPException(status_code=403, detail="This league is private — invite only")
 
     if league["current_teams"] >= league["max_teams"]:
         raise HTTPException(status_code=400, detail="League is full")

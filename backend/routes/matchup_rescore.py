@@ -69,6 +69,7 @@ async def adjust_matchup_score(matchup_id: str, input: ScoreAdjustmentRequest, r
     re-scored at once, and the adjustment is kept through later NHL corrections."""
     from services.matchup_rescore import rescore_matchup
     db = _deps["db"]
+    await _deps["get_current_user"](request)  # sign-in first: a signed-out caller learns nothing about matchup ids
     if not ObjectId.is_valid(matchup_id):
         raise HTTPException(status_code=400, detail="Invalid matchup id")
     m = await db.matchups.find_one({"_id": ObjectId(matchup_id)})

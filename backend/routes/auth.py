@@ -409,11 +409,18 @@ async def refresh_token_endpoint(request: Request, response: Response):
         raise HTTPException(status_code=401, detail="Invalid refresh token")
 
 
+async def _body_as(request: Request, model):
+    """Parse the JSON body into `model`; a missing, malformed or wrongly shaped body is a 422, not a crash."""
+    try:
+        return model(**(await request.json()))
+    except (ValueError, TypeError):  # bad JSON, not an object, or pydantic ValidationError (a ValueError)
+        raise HTTPException(status_code=422, detail="Invalid request body")
+
+
 @router.post("/auth/forgot-password")
 async def forgot_password(request: Request):
     M = _models()
-    body = await request.json()
-    input = M["ForgotPassword"](**body)
+    input = await _body_as(request, M["ForgotPassword"])
     db = _db()
     logger = _logger()
     email = input.email.lower()
@@ -474,8 +481,7 @@ async def forgot_password(request: Request):
 @router.post("/auth/reset-password")
 async def reset_password(request: Request, response: Response):
     M = _models()
-    body = await request.json()
-    input = M["ResetPassword"](**body)
+    input = await _body_as(request, M["ResetPassword"])
     db = _db()
     hash_password = _deps["hash_password"]
     token_doc = await db.password_reset_tokens.find_one({"token": input.token, "used": False})

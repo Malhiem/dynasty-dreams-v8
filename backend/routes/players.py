@@ -1228,6 +1228,8 @@ async def get_player_usage(player_id: str, league_id: str, request: Request):
     """
     db = _db()
     user = await _get_user(request)
+    # League members only: reveals which team rostered the player each week.
+    await require_league_member(db, user, league_id)
 
     # Find the team in this league that rostered this player at any point
     teams = await db.teams.find(
