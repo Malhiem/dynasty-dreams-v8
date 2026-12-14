@@ -23,7 +23,7 @@ def test_notify_owners_endpoint_exists():
     assert '@router.post("/leagues/{league_id}/ops-violations/notify")' in src
     # Uses the existing notification helper
     assert 'create_notification = _deps["create_notification"]' in src
-    assert 'kind="roster_violation"' in src
+    assert 'notif_type="roster_violation"' in src
     # Returns the count of notifications fired
     assert '"notified": notified' in src
 
