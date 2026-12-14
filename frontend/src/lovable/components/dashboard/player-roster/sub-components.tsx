@@ -25,6 +25,7 @@
  *     cycles work because component references aren't dereferenced
  *     at module init time.
  */
+import { OwnershipChange } from "@/components/player/OwnershipChange";
 import { useLeagueCapEnabled } from "@/hooks/use-league-cap-enabled";
 import { useState, useMemo, useEffect, useRef } from "react";
 import { TrendingUp, TrendingDown, Minus, ArrowUpDown, ChevronLeft, ChevronRight, MinusCircle, MoveVertical, AlertTriangle, Megaphone, Shield } from "lucide-react";
@@ -188,7 +189,7 @@ export const StatsTable = ({
                 <TooltipProvider>
                   <Tooltip>
                     <TooltipTrigger><span>OWN%</span></TooltipTrigger>
-                    <TooltipContent><p>% of league teams that own this player</p></TooltipContent>
+                    <TooltipContent><p>% of league teams that own this player, and the change across DS (pick the window in the settings cog)</p></TooltipContent>
                   </Tooltip>
                 </TooltipProvider>
               </th>
@@ -1353,12 +1354,13 @@ export const OwnershipCell = ({ player, ownership }: { player: Player; ownership
             <div>{pct}% owned in league</div>
             {ownership.global_pct != null && (
               <div className="text-muted-foreground">
-                {ownership.global_pct}% across DD
+                {ownership.global_pct}% across DS
               </div>
             )}
           </TooltipContent>
         </Tooltip>
       </TooltipProvider>
+      <div><OwnershipChange ownership={ownership} playerId={player.id} /></div>
     </td>
   );
 };

@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
+import { OwnershipChange } from "@/components/player/OwnershipChange";
+import { getOwnershipWindow, useOwnershipWindow, windowShort } from "@/lib/ownership-window";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import api from "@/lib/api";
 import { AppLayout } from "@/components/layout/AppLayout";
@@ -105,6 +107,7 @@ function buildQueryFromView(view, leagueId, position, search, nhlTeam, fantasyTe
   if (timeframe) p.append("timeframe", timeframe);
   if (sortBy) p.append("sort_by", sortBy);
   if (sortDir) p.append("sort_dir", sortDir);
+  p.append("ownership_window", getOwnershipWindow());   // the window chosen in the settings cog, for "% Chg"
   if (undraftedOnly) p.append("undrafted_only", "true");
   // Iter 232N.5 — "Show my players" toggle bypasses the exclude_team_id
   // guard so the free-agent list also includes the user's own roster.
@@ -299,27 +302,6 @@ function PctCell({ pct }) {
   );
 }
 
-function ChangeCell({ delta }) {
-  if (delta == null) return <span className="text-muted-foreground text-xs">—</span>;
-  const tone = delta > 0 ? "text-emerald-300" : delta < 0 ? "text-rose-400" : "text-muted-foreground";
-  const Arrow = delta > 0 ? ArrowUp : delta < 0 ? ArrowDown : null;
-  return (
-    <TooltipProvider>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <span className={`text-xs font-semibold inline-flex items-center gap-0.5 cursor-help ${tone}`}>
-            {Arrow && <Arrow className="h-3 w-3" />}
-            {delta > 0 ? "+" : ""}{delta}%
-          </span>
-        </TooltipTrigger>
-        <TooltipContent side="top" className="text-[11px]">
-          7-day ownership change across DD
-        </TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
-  );
-}
-
 function StartPctCell({ pct }) {
   if (pct == null) return <span className="text-muted-foreground text-xs">—</span>;
   return (
@@ -398,6 +380,8 @@ export default function PlayersPage() {
   const [pages, setPages] = useState(1);
   const [loading, setLoading] = useState(false);
   const [timeframeSupported, setTimeframeSupported] = useState(true);
+  const [ownershipWindow] = useOwnershipWindow();
+  const [ownershipMeta, setOwnershipMeta] = useState(null);
 
   useEffect(() => { setPage(1); }, [view, position, nhlTeam, fantasyTeamId, search, timeframe, undraftedOnly, showMyPlayers, waiversFirst]);
 
@@ -412,6 +396,7 @@ export default function PlayersPage() {
         let totalCount = data.total ?? list.length;
         let totalPages = data.pages ?? 1;
         setTimeframeSupported(!!data.timeframe_supported);
+        setOwnershipMeta(data.ownership_change || null);
         if (view === "available_or_own" && ownTeamId) {
           list = list.filter((p) => !p.owned_by_team_id || p.owned_by_team_id === ownTeamId);
           totalCount = list.length;
@@ -424,7 +409,7 @@ export default function PlayersPage() {
       .catch(() => { if (!cancelled) { setPlayers([]); setTotal(0); setPages(1); } })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [view, leagueId, position, nhlTeam, fantasyTeamId, search, page, ownTeamId, timeframe, sortBy, sortDir, undraftedOnly, showMyPlayers, waiversFirst, reloadNonce]);
+  }, [view, leagueId, position, nhlTeam, fantasyTeamId, search, page, ownTeamId, timeframe, sortBy, sortDir, undraftedOnly, showMyPlayers, waiversFirst, reloadNonce, ownershipWindow]);
 
   const toggleWatchlist = async (player) => {
     try {
@@ -649,7 +634,7 @@ export default function PlayersPage() {
                 <th className="p-2 text-center text-xs uppercase tracking-wider text-muted-foreground">Owned</th>
                 <th className="p-2 text-center text-xs uppercase tracking-wider text-muted-foreground" data-testid="players-status-header">Status</th>
                 <SortHeader label="OWN%"     sortKey="league_pct" currentSort={sortBy} currentDir={sortDir} onSort={handleSort} />
-                <SortHeader label="% Chg 7d" sortKey="pct_change" currentSort={sortBy} currentDir={sortDir} onSort={handleSort} />
+                <SortHeader label={`% Chg ${windowShort(ownershipWindow)}`} sortKey="pct_change" currentSort={sortBy} currentDir={sortDir} onSort={handleSort} />
                 <SortHeader label="% Start"  sortKey="start_pct"  currentSort={sortBy} currentDir={sortDir} onSort={handleSort} />
                 {STAT_COLS.map((c) => (
                   <SortHeader key={c.key} label={c.label} sortKey={c.sort} currentSort={sortBy} currentDir={sortDir} onSort={handleSort} />
@@ -699,7 +684,7 @@ export default function PlayersPage() {
                     <td className="p-2 text-center"><OwnedCell player={p} /></td>
                     <td className="p-2 text-center"><StatusCell player={p} /></td>
                     <td className="p-2 text-center"><PctCell pct={p.league_pct} /></td>
-                    <td className="p-2 text-center"><ChangeCell delta={p.pct_change_7d} /></td>
+                    <td className="p-2 text-center"><OwnershipChange ownership={{ global_pct: p.global_pct, global_change: p.pct_change }} meta={ownershipMeta} playerId={p._id} /></td>
                     <td className="p-2 text-center"><StartPctCell pct={p.start_pct} /></td>
                     {STAT_COLS.map((c) => (
                       <td key={c.key} className={`p-2 text-center text-xs ${c.key === "PTS" ? "text-cyan-300 font-bold" : ""}`}>

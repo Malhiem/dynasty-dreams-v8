@@ -14,6 +14,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { PickUpgradeEditor } from "./PickUpgradeEditor";
 import { useTradeBuilder } from "@/lovable/state/TradeBuilderContext";
 import { useActiveLeague } from "@/hooks/use-active-league";
+import { PlayerCardOwnership } from "@/components/player/PlayerCardOwnership";
 
 /**
  * GlobalTradeBuilder
@@ -89,6 +90,7 @@ function PartnerSection({ partner, isProposer, ownAssets, ownPicks, partners, on
                     <X className="h-3 w-3" />
                   </Button>
                 </div>
+                <PlayerCardOwnership playerId={a.player.id} />
                 {/* Recipient routing: only when 3+ parties and there are 2+ choices */}
                 {others.length > 1 && (
                   <div className="flex items-center gap-1.5">

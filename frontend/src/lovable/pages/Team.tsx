@@ -45,6 +45,7 @@ import {
 import type { TradePlayer, TradeDraftPick } from "@/lovable/components/trade/TradeBuilder";
 import { useTradeBuilder } from "@/lovable/state/TradeBuilderContext";
 import { toast } from "sonner";
+import { fetchOwnershipEntry } from "@/hooks/use-ownership";
 import { openRosterSpots } from "@/lovable/components/team/openRosterSpots";
 import { useTradeBlockBatch } from "@/lovable/components/team/useTradeBlockBatch";
 
@@ -384,14 +385,7 @@ const Team = () => {
     const playerName = player.name;
 
     // Fetch % owned for the toast card (best effort — toast still works without it)
-    let ownership: any = undefined;
-    try {
-      const { data } = await api.post(`/players/ownership-bulk`, {
-        player_ids: [playerId],
-        league_id: league?.id,
-      });
-      ownership = data?.ownership?.[playerId];
-    } catch {}
+    const ownership: any = await fetchOwnershipEntry(playerId, league?.id);
 
     const toastId = `drop-${playerId}`;
     toast.custom(
@@ -648,13 +642,7 @@ const Team = () => {
 
     // Removal stays single-confirm (no batching for removals).
     if (alreadyOnBlock) {
-      let ownership: any = undefined;
-      try {
-        const { data } = await api.post(`/players/ownership-bulk`, {
-          player_ids: [playerId], league_id: league.id,
-        });
-        ownership = data?.ownership?.[playerId];
-      } catch {}
+      const ownership: any = await fetchOwnershipEntry(playerId, league.id);
       const toastId = `tb-remove-${playerId}`;
       toast.custom(
         (t) => (
@@ -700,14 +688,8 @@ const Team = () => {
     if (!tradeBlockBatchRef.current.has(playerId)) {
       tradeBlockBatchRef.current.set(playerId, player);
       // Best-effort ownership fetch (non-blocking refresh of toast)
-      try {
-        const { data } = await api.post(`/players/ownership-bulk`, {
-          player_ids: [playerId], league_id: league.id,
-        });
-        if (data?.ownership?.[playerId]) {
-          tradeBlockOwnershipRef.current[playerId] = data.ownership[playerId];
-        }
-      } catch {}
+      const entry = await fetchOwnershipEntry(playerId, league.id);
+      if (entry) tradeBlockOwnershipRef.current[playerId] = entry;
       renderTradeBlockToast();
     }
   }, [isOwnTeam, selectedTeamId, league, tradeBlockPlayerIds, renderTradeBlockToast]);

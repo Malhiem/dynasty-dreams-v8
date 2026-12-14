@@ -7,6 +7,8 @@ export type ItemType = "player" | "prospect" | "pick";
 
 export interface TradeBlockItem {
   id: number | string;
+  /** The player's id (not the listing's), used to look up ownership. */
+  playerId?: string;
   name: string;
   position: string;
   team: string;

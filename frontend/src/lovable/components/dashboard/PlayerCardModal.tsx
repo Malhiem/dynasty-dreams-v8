@@ -52,6 +52,7 @@ import {
 } from "recharts";
 import { getPlayerAccolades, awardWinnersData, type PlayerAccolade } from "@/lovable/data/playerAwardsData";
 import api from "@/lib/api";
+import { PlayerCardOwnership } from "@/components/player/PlayerCardOwnership";
 import { useDailyScoring } from "@/hooks/use-daily-scoring";
 import { PlayerDailyAccordion } from "@/components/daily-scoring";
 
@@ -355,6 +356,7 @@ const PlayerCardModal = ({ open, onOpenChange, player, defaultTab = "overview", 
                     </a>
                   )}
                 </div>
+                <PlayerCardOwnership playerId={(player as any).id} leagueId={leagueId} />
                 <div className="flex items-center gap-2 mt-1 flex-wrap">
                   <Badge variant="outline" className="text-xs">
                     {player.position}

@@ -24,8 +24,9 @@ import {
 import TeamLink from "@/lovable/components/TeamLink";
 import TeamLogo from "@/lovable/components/TeamLogo";
 import ReportUserButton from "@/components/ReportUserButton";
+import { OwnershipLine } from "@/components/player/OwnershipChange";
 
-const TradeBlockCard = ({ item, onProposeTrade, onHide, streakChipData }) => {
+const TradeBlockCard = ({ item, ownership, onProposeTrade, onHide, streakChipData }) => {
   const getTypeLabel = () => {
     if (item.type === "prospect") return "Prospect";
     if (item.type === "pick") return "Draft Pick";
@@ -184,6 +185,9 @@ const TradeBlockCard = ({ item, onProposeTrade, onHide, streakChipData }) => {
             )}
           </div>
         )}
+
+        {/* % owned (league and across DynaStats) and its change over the window chosen in the settings cog */}
+        {item.type === "player" && <div data-testid={`trade-block-ownership-${item.playerId}`}><OwnershipLine ownership={ownership} playerId={item.playerId} /></div>}
 
         {/* Looking for chips */}
         <div className="flex flex-wrap items-center gap-1.5">

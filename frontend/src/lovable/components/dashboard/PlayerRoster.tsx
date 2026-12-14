@@ -6,6 +6,7 @@ import { NewsSignalIcon } from "@/lovable/components/NewsSignalIcon";
 import { MinorEligibleBadge } from "@/lovable/components/MinorEligibleBadge";
 import { toast } from "sonner";
 import api from "@/lib/api";
+import { useOwnership } from "@/hooks/use-ownership";
 import { useActiveLeague } from "@/hooks/use-active-league";
 import { useLeagueCapEnabled } from "@/hooks/use-league-cap-enabled";
 import { Button } from "@/components/ui/button";
@@ -330,22 +331,9 @@ const PlayerRoster = ({
     return () => { cancelled = true; };
   }, [teamId, isRealTeamId, refreshKey]);
 
-  // ── Ownership map: { player_id: {league_pct, league_owned, ...} } ──
-  // Fetched once we know every roster player; bumps with refreshKey so adds
-  // and drops re-pull fresh ownership numbers.
-  const [ownershipMap, setOwnershipMap] = useState<Record<string, any>>({});
-  useEffect(() => {
-    if (!livePlayers || livePlayers.length === 0) { setOwnershipMap({}); return; }
-    const ids = Array.from(new Set(livePlayers.map((p: any) => String(p.id))));
-    let cancelled = false;
-    api.post("/players/ownership-bulk", { player_ids: ids, league_id: leagueId })
-      .then(({ data }) => {
-        if (cancelled) return;
-        setOwnershipMap(data?.ownership || {});
-      })
-      .catch(() => { if (!cancelled) setOwnershipMap({}); });
-    return () => { cancelled = true; };
-  }, [livePlayers, leagueId, refreshKey]);
+  // ── Ownership map: { player_id: {league_pct, global_pct, global_change, ...} } ──
+  // Re-pulled when the roster changes (adds and drops bump refreshKey) or the ownership-change window is changed.
+  const { ownership: ownershipMap } = useOwnership((livePlayers || []).map((p: any) => p.id), leagueId, refreshKey);
 
   // ── Scoring config (per-category fantasy point weights) ──
   // Used by the "Fantasy Points" filter to break down each player's FPTS

@@ -16,6 +16,7 @@ import { Slider } from "@/components/ui/slider";
 import { useTheme } from "@/hooks/use-theme";
 import { useActiveLeague } from "@/hooks/use-active-league";
 import { useHapticPreference } from "@/hooks/use-haptic-preference";
+import { OWNERSHIP_WINDOWS, useOwnershipWindow } from "@/lib/ownership-window";
 import {
   areDraftSoundsEnabled, setDraftSoundsEnabled,
   getDraftSoundsVolume, setDraftSoundsVolume,
@@ -39,6 +40,7 @@ import TeamSettingsModal from "@/lovable/components/TeamSettingsModal";
 export default function AppPreferencesMenu({ onPageSettingsClick }) {
   const { theme, setTheme } = useTheme();
   const { myTeam, league } = useActiveLeague();
+  const [ownershipWindow, setOwnershipWindow] = useOwnershipWindow();
   const [teamSettingsOpen, setTeamSettingsOpen] = useState(false);
   // Iter 232e — Haptic buzz preference (used for the "someone came
   // online" pulse in the mobile bottom nav, and reusable for any
@@ -158,6 +160,24 @@ export default function AppPreferencesMenu({ onPageSettingsClick }) {
               </span>
             )}
           </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          {/* Ownership change: how far back the "% change" in player ownership looks, on every screen that shows it. */}
+          <DropdownMenuLabel className="text-xs uppercase tracking-wider text-muted-foreground">
+            Ownership change
+          </DropdownMenuLabel>
+          {OWNERSHIP_WINDOWS.map((w) => (
+            <DropdownMenuItem
+              key={w.value}
+              onClick={() => setOwnershipWindow(w.value)}
+              data-testid={`ownership-window-${w.value}`}
+              className={ownershipWindow === w.value ? "bg-secondary" : ""}
+            >
+              <span>{w.label}</span>
+              {ownershipWindow === w.value && (
+                <span className="ml-auto text-[10px] text-primary" data-testid={`ownership-window-active-${w.value}`}>ACTIVE</span>
+              )}
+            </DropdownMenuItem>
+          ))}
           <DropdownMenuSeparator />
           {/* Iter 232e — Haptic buzz toggle. Only surfaces when the
               device actually supports `navigator.vibrate` — otherwise
