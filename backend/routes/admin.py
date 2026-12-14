@@ -944,58 +944,6 @@ async def admin_verify_players(
     }
 
 
-class AdminCreatePlayerRequest(BaseModel):
-    name: str
-    position: str
-    team: Optional[str] = None
-    jersey_number: Optional[int] = None
-    league_status: str = "NHL"  # NHL/AHL/Europe/Junior/Draft Eligible/Retired
-    player_type: str = "skater"
-    date_of_birth: Optional[str] = None
-    notes: Optional[str] = None
-
-
-@router.post("/admin/players")
-async def admin_create_player(req: AdminCreatePlayerRequest, request: Request):
-    """Admin shortcut to add a new player record (e.g. a European/AHL/Junior
-    prospect missing from the NHL feed). Generates a synthetic nhl_id in the
-    9-digit reserved range so the upstream sync never collides."""
-    user = await _require_tier(request, "senior_admin")
-
-    from datetime import datetime as _dt, timezone as _tz
-    import secrets
-
-    if not req.name.strip():
-        raise HTTPException(status_code=400, detail="name is required")
-    try:
-        identity = identity_fields(req.date_of_birth)       # a player needs a date of birth (and so a draft class)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
-
-    # Synthetic nhl_id in 9xx,xxx,xxx range (reserved for admin-created)
-    synth_id = 900_000_000 + secrets.randbelow(99_999_999)
-
-    doc = {
-        "name": req.name.strip(),
-        "position": req.position.upper(),
-        "primary_position": req.position.upper(),
-        "team": (req.team or "").upper(),
-        "jersey_number": req.jersey_number,
-        "league_status": req.league_status,
-        "player_type": req.player_type,
-        "nhl_id": synth_id,
-        **identity,
-        "notes": req.notes,
-        "source": "admin_manual",
-        "created_at": _dt.now(_tz.utc).isoformat(),
-        "created_by": user.get("_id"),
-    }
-    res = await _db().players.insert_one(doc)
-    doc["id"] = str(res.inserted_id)
-    del doc["_id"]
-    return doc
-
-
 # ─── Iter 228g — NHL draft-class sync ─────────────────────────
 
 
