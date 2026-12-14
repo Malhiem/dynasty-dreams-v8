@@ -1544,6 +1544,17 @@ async def admin_revert_trade(trade_id: str, request: Request):
         },
         "created_at": now,
     })
+    # Tell both team owners. Written straight to the notifications collection, in the same shape
+    # create_notification stores, because this router is not wired with that helper.
+    for team in (proposer, target):
+        if team.get("owner_id"):
+            await db.notifications.insert_one({
+                "user_id": str(team["owner_id"]), "type": "trade_reverted",
+                "title": "A trade was reverted by an administrator",
+                "message": f"The trade between {proposer.get('name')} and {target.get('name')} was reverted; both rosters are back to how they were.",
+                "league_id": trade["league_id"], "link": "/trades", "reason": {"source": "admin_trade_revert", "trade_id": trade_id},
+                "read": False, "created_at": now,
+            })
     return {"ok": True, "trade_id": trade_id, "reverted_at": now, "reverted_by": user.get("email")}
 
 

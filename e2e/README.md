@@ -89,6 +89,11 @@ non-zero when total coverage is below `backend/coverage-floor.txt`. When a chang
 the floor in the same pull request; it must never go down. `backend/.coveragerc` decides what counts (tests, `scripts/` and
 `seed_*.py` do not). GitHub Actions does all of this for the backend job and shows the numbers on the run summary.
 
+On pull requests the backend job also prints how much of the code the pull request adds or changes was run by the tests
+(`diff-cover`, compared with the base branch). It is a report only and never fails the build. To see it locally, run
+`python3 -m diff_cover.diff_cover_tool test-results/coverage/coverage.xml --compare-branch=origin/main --src-roots backend`
+after `pip install diff-cover`.
+
 ## Test results on GitHub
 
 `.github/workflows/tests.yml` runs the backend pytest suite, the web app's jest tests and lint, and these Playwright

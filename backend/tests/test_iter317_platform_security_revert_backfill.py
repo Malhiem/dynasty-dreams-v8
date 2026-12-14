@@ -98,6 +98,10 @@ def test_reverting_an_executed_trade_returns_players_and_picks_and_records_it(pr
         trade = security_db.trades.find_one({"_id": ctx["trade"]})
         assert trade["status"] == "reverted" and trade["reverted_by_email"] and trade["reverted_at"]
         assert security_db.activity_feed.find_one({"league_id": league_id, "event_type": "platform_admin_trade_revert"})
+        # the team owner is told (the other team has no owner in this fixture)
+        notice = security_db.notifications.find_one({"user_id": private_team["owner"]["id"], "type": "trade_reverted"})
+        assert notice and notice["league_id"] == league_id and "reverted" in notice["message"]
+        assert security_db.notifications.count_documents({"type": "trade_reverted", "reason.trade_id": str(ctx["trade"])}) == 1
         # a second revert is refused and changes nothing
         again = _call("post", f"/trades/{ctx['trade']}/revert", admin)
         assert again.status_code == 400 and "terminal state" in again.text
@@ -106,6 +110,7 @@ def test_reverting_an_executed_trade_returns_players_and_picks_and_records_it(pr
         security_db.teams.delete_one({"_id": ctx["target"]})
         security_db.draft_picks.delete_many({"league_id": league_id})
         security_db.activity_feed.delete_many({"league_id": league_id, "event_type": "platform_admin_trade_revert"})
+        security_db.notifications.delete_many({"type": "trade_reverted", "league_id": league_id})
 
 
 def test_only_executed_trades_with_both_teams_present_can_be_reverted(private_team, security_db):

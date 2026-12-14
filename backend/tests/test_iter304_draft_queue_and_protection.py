@@ -130,6 +130,20 @@ def test_an_unknown_team_is_a_404_and_a_bad_draft_type_a_400(league):
     assert _toggle(league, league["their_team"], {"player_id": "p", "draft_type": "fantasy"}, league["manager"]).status_code == 400
 
 
+def test_a_team_from_another_league_cannot_be_edited_through_this_leagues_path(league):
+    db = league["db"]
+    other_league = str(ObjectId())
+    manager_id = db.teams.find_one({"_id": ObjectId(league["their_team"])})["owner_id"]
+    elsewhere = str(db.teams.insert_one({"league_id": other_league, "name": "Elsewhere", "owner_id": manager_id}).inserted_id)
+    try:
+        for who in ("manager", "commissioner"):
+            response = _toggle(league, elsewhere, {"player_id": "p1", "draft_type": "keeper"}, league[who])
+            assert response.status_code == 404, (who, response.text)
+        assert db.protection_lists.count_documents({"team_id": elsewhere}) == 0
+    finally:
+        db.teams.delete_one({"_id": ObjectId(elsewhere)})
+
+
 def test_the_draft_type_defaults_to_what_the_league_has_chosen(league):
     db, team = league["db"], league["their_team"]
     lid = ObjectId(league["id"])

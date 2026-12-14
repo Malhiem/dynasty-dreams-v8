@@ -386,6 +386,8 @@ async def toggle_protection_player(
         league = team = None
     if not league or not team:
         raise HTTPException(status_code=404, detail="League or team not found")
+    if team.get("league_id") != league_id:
+        raise HTTPException(status_code=404, detail="League or team not found")
     # Owner or commissioner
     is_commish = (
         league.get("commissioner_id") == user["_id"]

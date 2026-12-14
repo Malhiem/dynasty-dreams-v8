@@ -34,6 +34,9 @@ jobs:
       COMPOSE_FILE: docker-compose.e2e.yml:docker-compose.coverage.yml
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The coverage-of-changed-lines report compares against the base branch.
+          fetch-depth: 0
       - name: Start the API and database
         run: |
           mkdir -p test-results/coverage && chmod -R 777 test-results
@@ -47,6 +50,17 @@ jobs:
           docker compose -p ci-backend stop --timeout 30 backend
           python3 -m pip install --quiet coverage==7.18.0
           python3 .github/scripts/coverage_report.py test-results/coverage
+      - name: Coverage of changed lines (report only)
+        # Shows how much of the code this pull request adds or changes was run by the tests. It never fails the
+        # build; the 80 percent rule becomes a gate only after the team decides to enforce it.
+        if: always() && github.event_name == 'pull_request'
+        continue-on-error: true
+        run: |
+          python3 -m pip install --quiet diff-cover==12.0.0
+          python3 -m diff_cover.diff_cover_tool test-results/coverage/coverage.xml \
+            --compare-branch="origin/${{ github.base_ref }}" --src-roots backend \
+            --markdown-report test-results/coverage/diff-coverage.md --fail-under 0
+          { echo "### Coverage of changed lines"; echo; cat test-results/coverage/diff-coverage.md; } >> "$GITHUB_STEP_SUMMARY"
       - name: Summarize results
         if: always()
         run: python3 .github/scripts/summarize_tests.py "Backend (pytest)" test-results/junit.xml

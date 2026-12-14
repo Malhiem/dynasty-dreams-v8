@@ -13,6 +13,8 @@ RUN if [ "$E2E_MODE" = "true" ]; then \
     fi
 
 COPY backend/ ./
+# The admin Security tab reads this file from the parent of the app directory (routes/admin_platform.py).
+COPY SECURITY.md /SECURITY.md
 RUN mkdir -p /app/memory
 
 EXPOSE 8000

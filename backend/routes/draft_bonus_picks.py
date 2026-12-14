@@ -154,9 +154,8 @@ def _shift_bonus_and_picks(existing_bonus: list[dict], insert_at: int) -> list[d
 
 @router.get("/drafts/{draft_id}/bonus-picks")
 async def list_bonus_picks(draft_id: str, request: Request):
-    """Anyone with an auth token can read the bonus-picks list — same
-    visibility policy as the draft board itself. We surface a sanitised
-    view with `team_name` and `team_abbr` populated for the UI."""
+    """Commissioners and co-commissioners only, like the rest of bonus-pick
+    management. The list carries `team_name` and `team_abbr` for the UI."""
     draft, _ = await _load_draft_and_authorise(draft_id, request)
     return {"bonus_picks": draft.get("bonus_picks") or []}
 
