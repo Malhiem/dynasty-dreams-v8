@@ -272,7 +272,8 @@ and these changes closed:
 - **The first admin.** `ADMIN_EMAIL` / `ADMIN_PASSWORD` is a one-time bootstrap: the account is created only while
   no senior admin exists, and an existing account's password is never overwritten (the disposable E2E stack, with
   `E2E_MODE`, is the one exception). After that, senior admins promote named people from the dashboard and the
-  bootstrap account can be demoted.
+  bootstrap account can be demoted. Start-up never writes the password to disk (it used to leave a plain-text copy
+  in `/app/memory/test_credentials.md`; that file is no longer written).
   Every endpoint in `routes/admin.py` follows the tiers: reads (health, stats status, archived drafts, draft audit,
   player checks) need admin; everything else (seeding, season jobs, player imports, draft purge/restore) needs
   senior_admin. No admin tool depends on a specific email address.

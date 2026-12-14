@@ -1544,24 +1544,6 @@ async def startup():
     except Exception as e:
         logger.error(f"player_trends_aggregator failed to start: {e}")
     
-    # Write test credentials
-    import os as os_module
-    os_module.makedirs("/app/memory", exist_ok=True)
-    with open("/app/memory/test_credentials.md", "w") as f:
-        f.write("# Test Credentials\n\n")
-        f.write("## Admin User\n")
-        f.write(f"- Email: {admin_email}\n")
-        f.write(f"- Password: {admin_password}\n")
-        f.write("- Role: admin\n\n")
-        f.write("## Auth Endpoints\n")
-        f.write("- POST /api/auth/register\n")
-        f.write("- POST /api/auth/login\n")
-        f.write("- POST /api/auth/logout\n")
-        f.write("- GET /api/auth/me\n")
-        f.write("- POST /api/auth/refresh\n")
-        f.write("- POST /api/auth/forgot-password\n")
-        f.write("- POST /api/auth/reset-password\n")
-
     # Kick off background live-scoring worker (nhlpy polling).
     try:
         from live_scoring_worker import live_scoring_loop
