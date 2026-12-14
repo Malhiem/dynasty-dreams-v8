@@ -241,15 +241,16 @@ async def onboarding_funnel(request: Request, days: int = Query(60, ge=1, le=365
     db = _db()
     since = datetime.now(timezone.utc) - timedelta(days=days)
     since_iso = since.isoformat()
-    total = await db.users.count_documents({"role": {"$ne": "admin"}, "created_at": {"$gte": since_iso}})
+    # Registration stores `created_at` as a datetime; older or imported accounts may hold an ISO string.
+    # Mongo compares only values of the same type, so ask for both.
+    new_users = {"role": {"$ne": "admin"},
+                 "$or": [{"created_at": {"$gte": since}}, {"created_at": {"$gte": since_iso}}]}
+    total = await db.users.count_documents(new_users)
 
-    email_verified = await db.users.count_documents({
-        "role": {"$ne": "admin"}, "created_at": {"$gte": since_iso}, "email_verified": True,
-    })
+    email_verified = await db.users.count_documents({**new_users, "email_verified": True})
     profile_set = await db.users.count_documents({
-        "role": {"$ne": "admin"}, "created_at": {"$gte": since_iso},
-        "$or": [{"avatar_url": {"$exists": True, "$ne": None}},
-                {"favourite_team": {"$exists": True, "$ne": None}}],
+        "$and": [new_users, {"$or": [{"avatar_url": {"$exists": True, "$ne": None}},
+                                     {"favourite_team": {"$exists": True, "$ne": None}}]}],
     })
     # Joined / created a league = has a team
     user_ids_with_team = set()
@@ -257,9 +258,7 @@ async def onboarding_funnel(request: Request, days: int = Query(60, ge=1, le=365
         if t.get("owner_id"):
             user_ids_with_team.add(t["owner_id"])
     new_user_ids = set()
-    async for u in db.users.find(
-        {"role": {"$ne": "admin"}, "created_at": {"$gte": since_iso}}, {"_id": 1},
-    ):
+    async for u in db.users.find(new_users, {"_id": 1}):
         new_user_ids.add(str(u["_id"]))
     joined_league = len(new_user_ids & user_ids_with_team)
     # First lineup set
