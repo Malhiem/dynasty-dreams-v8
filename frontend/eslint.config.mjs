@@ -61,7 +61,7 @@ const LEGACY_TSX_CEILINGS = {
   "src/lovable/pages/commissioner/OpsConsole.tsx": 743,
   "src/lovable/pages/commissioner/PlayoffsScheduleCards.tsx": 1128,
   "src/lovable/pages/commissioner/RostersTab.tsx": 867,
-  "src/lovable/pages/commissioner/TransactionsConfigCards.tsx": 1274,
+  "src/lovable/pages/commissioner/TransactionsConfigCards.tsx": 895,
   "src/lovable/pages/commissioner/data/commissionerData.tsx": 905,
   "src/lovable/pages/commissioner/tabs/DraftTab.tsx": 1208,
   "src/lovable/pages/draftroom/DraftChatPanel.tsx": 518,
