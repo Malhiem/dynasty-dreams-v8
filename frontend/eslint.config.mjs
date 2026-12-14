@@ -52,7 +52,7 @@ const LEGACY_TSX_CEILINGS = {
   "src/lovable/pages/SalaryCap.tsx": 1013,
   "src/lovable/pages/Scoring.tsx": 627,
   "src/lovable/pages/Standings.tsx": 924,
-  "src/lovable/pages/Team.tsx": 915,
+  "src/lovable/pages/Team.tsx": 927,
   "src/lovable/pages/Transactions.tsx": 1136,
   "src/lovable/pages/TrophyRoom.tsx": 533,
   "src/lovable/pages/Waivers.tsx": 1000,

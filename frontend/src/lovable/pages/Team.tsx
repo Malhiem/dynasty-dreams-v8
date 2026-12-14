@@ -374,14 +374,6 @@ const Team = () => {
     }
   }, [ensureTradeOpen, tradeBuilder, myTeam, selectedTeamId, selectedTeam]);
 
-  const handleTradeFromOtherTeam = useCallback((player: TradePlayer) => {
-    handleAddPlayerToTrade(player);
-  }, [handleAddPlayerToTrade]);
-
-  const handleTradePickFromOtherTeam = useCallback((pick: TradeDraftPick) => {
-    handleAddPickToTrade(pick);
-  }, [handleAddPickToTrade]);
-
   // ── Drop player flow: confirmation toast w/ player card → POST /api/roster/{id}/drop
   const handleDropPlayer = useCallback(async (player: any) => {
     // A commissioner in commissioner mode drops on the team's behalf (audited; the owners are told).
@@ -429,7 +421,9 @@ const Team = () => {
                   // a smart "Pick up {best FA}" CTA + fallback "Add Player".
                   // Toast persists (duration: Infinity) until dismissed.
                   const maxRoster = Number((league as any)?.roster_spots ?? 25);
-                  const newRosterCount = Math.max(0, (selectedTeam?.roster_count ?? 1) - 1);
+                  // Count from the server: the team list in context is not refreshed by a drop, so its count goes stale.
+                  let newRosterCount = Math.max(0, (selectedTeam?.roster_count ?? 1) - 1);
+                  try { newRosterCount = ((await api.get(`/roster/${selectedTeamId}`)).data?.players || []).length; } catch {}
                   const openSlots = Math.max(0, maxRoster - newRosterCount);
 
                   if (openSlots > 0) {
@@ -549,7 +543,7 @@ const Team = () => {
       ),
       { duration: Infinity, id: toastId },
     );
-  }, [isOwnTeam, commissionerMode, selectedTeamId, league]);
+  }, [isOwnTeam, commissionerMode, selectedTeamId, selectedTeam, league, navigate]);
 
   // ── Trade-block batch flow ──────────────────────────────
   // Bullhorn click adds the player to a pending batch; a single persistent
@@ -558,6 +552,8 @@ const Team = () => {
   const tradeBlockBatchRef = useRef<Map<string, any>>(new Map());
   const tradeBlockOwnershipRef = useRef<Record<string, any>>({});
   const tradeBlockToastId = "trade-block-batch";
+  // The queued batch belongs to one team in one league; drop it if either changes so it is never submitted for another.
+  useEffect(() => { tradeBlockBatchRef.current.clear(); toast.dismiss(tradeBlockToastId); }, [league?.id, selectedTeamId]);
 
   const renderTradeBlockToast = useCallback(() => {
     const players = Array.from(tradeBlockBatchRef.current.values());
@@ -720,7 +716,7 @@ const Team = () => {
     }
   }, [isOwnTeam, selectedTeamId, league, tradeBlockPlayerIds, renderTradeBlockToast]);
 
-  const onTradePlayer = isOwnTeam ? handleAddPlayerToTrade : handleTradeFromOtherTeam;
+  const onTradePlayer = handleAddPlayerToTrade;
 
   if (!allTeams.length || !selectedTeam) {
     return (
@@ -900,7 +896,7 @@ const Team = () => {
 
             <TeamSalaryCap teamId={selectedTeamId || undefined} refreshKey={rosterReloadKey} />
             <TeamDraftPicks
-              onTradePick={isOwnTeam ? handleAddPickToTrade : handleTradePickFromOtherTeam}
+              onTradePick={handleAddPickToTrade}
               isOwnTeam={!!isOwnTeam}
               currentTeamContext={isOwnTeam ? "mine" : selectedTeam.name}
               teamId={selectedTeamId as string}
