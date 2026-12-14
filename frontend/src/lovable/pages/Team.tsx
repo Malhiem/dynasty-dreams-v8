@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { useState, useCallback, useEffect, useMemo, useRef } from "react";
+import { useState, useCallback, useEffect, useMemo } from "react";
 import { useSearchParams, useNavigate, Link } from "react-router-dom";
 import { AppLayout } from "@/components/layout/AppLayout";
 import api from "@/lib/api";
@@ -45,6 +45,8 @@ import {
 import type { TradePlayer, TradeDraftPick } from "@/lovable/components/trade/TradeBuilder";
 import { useTradeBuilder } from "@/lovable/state/TradeBuilderContext";
 import { toast } from "sonner";
+import { openRosterSpots } from "@/lovable/components/team/openRosterSpots";
+import { useTradeBlockBatch } from "@/lovable/components/team/useTradeBlockBatch";
 
 interface TradeAssetState {
   player: TradePlayer;
@@ -421,10 +423,7 @@ const Team = () => {
                   // a smart "Pick up {best FA}" CTA + fallback "Add Player".
                   // Toast persists (duration: Infinity) until dismissed.
                   const maxRoster = Number((league as any)?.roster_spots ?? 25);
-                  // Count from the server: the team list in context is not refreshed by a drop, so its count goes stale.
-                  let newRosterCount = Math.max(0, (selectedTeam?.roster_count ?? 1) - 1);
-                  try { newRosterCount = ((await api.get(`/roster/${selectedTeamId}`)).data?.players || []).length; } catch {}
-                  const openSlots = Math.max(0, maxRoster - newRosterCount);
+                  const openSlots = await openRosterSpots(api, selectedTeamId, maxRoster, Math.max(0, (selectedTeam?.roster_count ?? 1) - 1));
 
                   if (openSlots > 0) {
                     // Fetch top free agent at the dropped player's position.
@@ -549,11 +548,8 @@ const Team = () => {
   // Bullhorn click adds the player to a pending batch; a single persistent
   // toast shows every queued player. Submit POSTs all in parallel; Cancel
   // discards the batch.
-  const tradeBlockBatchRef = useRef<Map<string, any>>(new Map());
-  const tradeBlockOwnershipRef = useRef<Record<string, any>>({});
-  const tradeBlockToastId = "trade-block-batch";
-  // The queued batch belongs to one team in one league; drop it if either changes so it is never submitted for another.
-  useEffect(() => { tradeBlockBatchRef.current.clear(); toast.dismiss(tradeBlockToastId); }, [league?.id, selectedTeamId]);
+  const { batchRef: tradeBlockBatchRef, ownershipRef: tradeBlockOwnershipRef, toastId: tradeBlockToastId } =
+    useTradeBlockBatch(league?.id, selectedTeamId);
 
   const renderTradeBlockToast = useCallback(() => {
     const players = Array.from(tradeBlockBatchRef.current.values());
