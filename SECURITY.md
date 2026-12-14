@@ -1,4 +1,4 @@
-# Dynastats Fantasy Sports — Security Threat Model & Conventions
+# DynaStats Fantasy Sports — Security Threat Model & Conventions
 
 > **Audience**: backend + frontend contributors. Read this before adding any
 > new HTTP endpoint, Socket.IO room, or admin action. Last updated
@@ -232,6 +232,16 @@ ownership and lineup history) requires a signed-in member of that league
 (`routes/league_guards.require_league_member`); lists with no league filter are limited to the caller's own
 leagues (`member_league_ids`). `backend/tests/test_iter258_read_authorization.py` checks anonymous, outsider and
 member access. The admin account is only created when `ADMIN_PASSWORD` is set; there is no default password.
+
+### Ownership percentages and their change
+
+- `POST /api/players/ownership-bulk` needs a signed-in user, and a league member when a `league_id` is given. It used
+  to answer anyone, including anonymous callers, with a league's ownership figures.
+- The "across DynaStats" figure and its change over 7, 14, 30, 60 days or the season are aggregates over every league,
+  private ones included. Only the daily percentage per player is stored (`ownership_snapshots`); no snapshot names a
+  league, team or owner, so these numbers don't reveal anything about a private league.
+- Open: `GET /api/players?league_id=…` is still public, so it returns each player's owning team in any league and the
+  league's ownership share to anyone who knows the id. Closing it needs a decision on the join and browse flows.
 
 ## Admin access
 
