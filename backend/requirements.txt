@@ -141,3 +141,9 @@ zipp==3.23.0
 
 # PDF text verification used by the security export regression tests.
 pypdf>=5,<7
+
+# Test tooling. Coverage measures both the pytest process and the API process
+# (see backend/.coveragerc and .github/scripts/coverage_report.py).
+coverage==7.18.0
+freezegun==1.5.5
+hypothesis==6.173.3

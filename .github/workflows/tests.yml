@@ -29,14 +29,24 @@ jobs:
     name: Backend (pytest)
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      # The coverage file adds `coverage run` to the API container.
+      COMPOSE_FILE: docker-compose.e2e.yml:docker-compose.coverage.yml
     steps:
       - uses: actions/checkout@v4
       - name: Start the API and database
         run: |
-          mkdir -p test-results && chmod 777 test-results
+          mkdir -p test-results/coverage && chmod -R 777 test-results
           docker compose -p ci-backend --profile backend-tests up --detach --build --wait mongo backend api-proxy
       - name: Run pytest
-        run: docker compose -p ci-backend --profile backend-tests run --rm pytest
+        run: docker compose -p ci-backend --profile backend-tests run --rm -e COVERAGE_RUN=1 pytest
+      - name: Coverage report and floor
+        if: always()
+        run: |
+          # Stopping the API lets it write its coverage data.
+          docker compose -p ci-backend stop --timeout 30 backend
+          python3 -m pip install --quiet coverage==7.18.0
+          python3 .github/scripts/coverage_report.py test-results/coverage
       - name: Summarize results
         if: always()
         run: python3 .github/scripts/summarize_tests.py "Backend (pytest)" test-results/junit.xml

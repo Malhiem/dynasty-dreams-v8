@@ -1,0 +1,25 @@
+# Adds coverage measurement to the backend test stack. Use it together with
+# docker-compose.e2e.yml (see "Backend coverage" in e2e/README.md):
+#
+#   docker compose -f docker-compose.e2e.yml -f docker-compose.coverage.yml ...
+#
+# The API runs under `coverage run` and writes its data to ./test-results/coverage
+# when the container stops, so stop `backend` (not kill it) before combining.
+# Test stack only: never point this at a shared database.
+services:
+  backend:
+    command:
+    - coverage
+    - run
+    - --rcfile=/app/.coveragerc
+    - -m
+    - uvicorn
+    - server:app
+    - --host
+    - 0.0.0.0
+    - --port
+    - '8000'
+    environment:
+      COVERAGE_FILE: /coverage/.coverage
+    volumes:
+    - ./test-results/coverage:/coverage

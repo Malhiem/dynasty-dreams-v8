@@ -1,0 +1,37 @@
+# Coverage for the backend, measured in two processes: the API server and the
+# pytest run that calls it. Each writes its own data file (parallel = True) and
+# .github/scripts/coverage_report.py combines them.
+#
+# Seed scripts, scripts/ and the tests themselves are not application code.
+[run]
+parallel = True
+branch = False
+source = .
+omit =
+    */tests/*
+    */scripts/*
+    */test_*.py
+    */seed_*.py
+    seed_*.py
+    backend/seed_*.py
+
+[paths]
+# The API image keeps the backend in /app; the pytest container copies the repo
+# to /app, so the same file is /app/backend/... there. Both map to the checkout.
+source =
+    backend/
+    /app/backend/
+    /app/
+
+[report]
+skip_empty = True
+omit =
+    */tests/*
+    */scripts/*
+    */test_*.py
+    */seed_*.py
+    seed_*.py
+    backend/seed_*.py
+exclude_also =
+    if __name__ == .__main__.:
+    raise NotImplementedError

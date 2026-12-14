@@ -70,6 +70,25 @@ $C down --volumes --remove-orphans
 - `test_draft_salary_feasibility.py` writes to its own `draft_disposable_salary_tests` database on the same Mongo (it insists on a name containing "draft" and "disposable").
 - `BACKEND_TESTS_API_ONLY=1` makes tests that need the React app (e.g. `test_frontend_loads`) skip; the Playwright suite covers those.
 
+## Backend coverage
+
+Two processes run backend code during the suite: the API container and the pytest process (tests that `import server` or mount a router in-process), so both are measured. Add the coverage override and ask the pytest service to measure itself:
+
+```sh
+mkdir -p test-results/coverage && chmod -R 777 test-results
+C="docker compose -p $P -f docker-compose.e2e.yml -f docker-compose.coverage.yml --profile backend-tests"
+$C up --detach --build mongo backend api-proxy
+$C run --rm -e COVERAGE_RUN=1 pytest
+$C stop --timeout 30 backend                # lets the API write its coverage data
+python3 -m pip install coverage==7.18.0
+python3 .github/scripts/coverage_report.py test-results/coverage
+```
+
+The report prints totals per folder, writes `coverage.xml`, `coverage.json` and `htmlcov/` next to the data, and exits
+non-zero when total coverage is below `backend/coverage-floor.txt`. When a change raises coverage by a point or more, raise
+the floor in the same pull request; it must never go down. `backend/.coveragerc` decides what counts (tests, `scripts/` and
+`seed_*.py` do not). GitHub Actions does all of this for the backend job and shows the numbers on the run summary.
+
 ## Test results on GitHub
 
 `.github/workflows/tests.yml` runs the backend pytest suite, the web app's jest tests and lint, and these Playwright
@@ -77,7 +96,7 @@ tests on every pull request and push to `main`, using the same Compose stack as 
 Actions tab: the summary page lists passed, failed and skipped counts and the names of failed tests, and the
 **Artifacts** section has the full results for 14 days:
 
-- `backend-results`: `junit.xml` and, when something failed, the API log.
+- `backend-results`: `junit.xml`, the coverage report (`coverage/`: `summary.md`, `coverage.xml`, `htmlcov/`) and, when something failed, the API log.
 - `e2e-results`: the Playwright HTML report (`playwright-report/`, open `index.html`), traces and screenshots of
   failures (`test-results/`), `results.xml` and the API log.
 - `frontend-results`: the jest results as JSON.

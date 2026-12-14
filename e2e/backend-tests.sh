@@ -73,5 +73,14 @@ cd "$APP_DIR/backend"
 mkdir -p "$RESULTS_DIR" 2>/dev/null || true
 junit=""
 [ -w "$RESULTS_DIR" ] && junit="--junitxml=$RESULTS_DIR/junit.xml"
+# COVERAGE_RUN=1 measures this process too; the API container writes its own data
+# next to it (docker-compose.coverage.yml) and .github/scripts/coverage_report.py
+# combines both.
+if [ "${COVERAGE_RUN:-}" = "1" ]; then
+  mkdir -p "$RESULTS_DIR/coverage" 2>/dev/null || true
+  export COVERAGE_FILE="$RESULTS_DIR/coverage/.coverage"
+  # shellcheck disable=SC2086
+  exec python -m coverage run --rcfile="$APP_DIR/backend/.coveragerc" -m pytest -p no:cacheprovider -ra $junit "$@"
+fi
 # shellcheck disable=SC2086
 exec python -m pytest -p no:cacheprovider -ra $junit "$@"
