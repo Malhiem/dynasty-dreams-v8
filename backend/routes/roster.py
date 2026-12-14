@@ -795,10 +795,10 @@ async def add_to_roster(team_id: str, input: RosterAction, request: Request):
 
     if input.player_id in current_roster:
         raise HTTPException(status_code=400, detail="Player already on roster")
-    if by_commissioner:
-        holder = await player_is_rostered(db, team["league_id"], input.player_id)
-        if holder:
-            raise HTTPException(status_code=400, detail=f"{player['name']} is on {holder['name']}'s roster")
+    # Owners and commissioners alike: a player can be on only one team in a league.
+    holder = await player_is_rostered(db, team["league_id"], input.player_id)
+    if holder:
+        raise HTTPException(status_code=400, detail=f"{player['name']} is on {holder['name']}'s roster")
 
     # ── Transactions-config gates (iter 117) ────────────────────────
     # Season/week caps, injured/minors filters, lock-at-first-game,

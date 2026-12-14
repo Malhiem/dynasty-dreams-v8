@@ -107,3 +107,17 @@ async def test_a_full_roster_still_blocks_a_commissioner_add():
         assert r.status_code == 400 and "Roster full" in r.json()["detail"]
         _as(ctx, "rival")
         assert (await ctx.client.post(f"/api/roster/{w['team']}/add", json={"player_id": w["free"], "as_commissioner": True})).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_an_owner_cannot_add_a_player_another_team_holds():
+    async with isolated_router_app(roster_routes) as ctx:
+        w = await _world(ctx)
+        _as(ctx, "owner")
+        url = f"/api/roster/{w['team']}/add"
+        taken = await ctx.client.post(url, json={"player_id": w["taken"]})
+        assert taken.status_code == 400 and "Rival FC" in taken.json()["detail"]
+        assert w["taken"] not in (await ctx.db.teams.find_one({"_id": ObjectId(w["team"])}))["roster"]
+        assert w["taken"] in (await ctx.db.teams.find_one({"_id": ObjectId(w["other"])}))["roster"]   # still with the rival
+        ok = await ctx.client.post(url, json={"player_id": w["free"]})
+        assert ok.status_code == 200, ok.text

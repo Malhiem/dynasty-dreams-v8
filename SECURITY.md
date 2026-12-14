@@ -264,6 +264,8 @@ member access. The admin account is only created when `ADMIN_PASSWORD` is set; t
   must be on that team's roster and a listed pick must be held by it (`services/trade_block.py`). Only the item's owner
   or its team's owner/co-owner can remove it. The league summary, team note and `GET /leagues/{id}/trade-block/retention`
   need league membership; the retention endpoint returns no teams or figures for a league without a salary cap.
+- **One team per player.** `POST /roster/{team_id}/add` rejects a player already on any roster in the league, for owners and
+  commissioners alike (before this, only a commissioner add was checked).
 - **Commissioner mode (roster).** `POST /roster/{team_id}/drop` and `/add` accept `as_commissioner: true` only from a league
   manager (commissioner, co-commissioner, `admin_ids` or platform admin); anyone else who is not the team's owner gets 403.
   Without the flag, a manager is treated like any other non-owner. The override skips the drop/claim timing rules, the draft

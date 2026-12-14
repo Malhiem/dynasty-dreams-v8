@@ -27,6 +27,12 @@ def db():
     return client[DB_NAME]
 
 
+def _free_agent(db, league_id):
+    """A player no team in the league holds (an add of anyone else's player is rejected)."""
+    held = [ObjectId(pid) for t in db.teams.find({"league_id": league_id}, {"roster": 1}) for pid in (t.get("roster") or [])]
+    return db.players.find_one({"_id": {"$nin": held}})
+
+
 @pytest.fixture(scope="module")
 def admin_session():
     s = requests.Session()
@@ -172,8 +178,7 @@ class TestActivityCommaFilter:
 class TestRosterAddDropMetadata:
     def test_roster_add_writes_metadata(self, chris_session, ice_kings_id, chris_team, db):
         # Find a player NOT on the roster
-        roster_ids = set(chris_team.get("roster") or [])
-        player = db.players.find_one({"_id": {"$nin": [ObjectId(x) for x in roster_ids]}})
+        player = _free_agent(db, ice_kings_id)
         assert player, "No spare player found"
         team_id = str(chris_team["_id"])
         pid = str(player["_id"])
@@ -216,8 +221,7 @@ class TestRosterAddDropMetadata:
 
     def test_roster_drop_writes_metadata(self, chris_session, ice_kings_id, chris_team, db):
         # Add a temp player, then drop it and check metadata
-        roster_ids = set(chris_team.get("roster") or [])
-        player = db.players.find_one({"_id": {"$nin": [ObjectId(x) for x in roster_ids]}})
+        player = _free_agent(db, ice_kings_id)
         assert player
         team_id = str(chris_team["_id"])
         pid = str(player["_id"])
@@ -261,8 +265,7 @@ class TestWaiverWonProcessing:
         (a) team roster contains the player, (b) waiver_won activity row exists with metadata."""
         team_id = str(chris_team["_id"])
         # Find a player NOT on any roster of admin team
-        roster_ids = set(chris_team.get("roster") or [])
-        player = db.players.find_one({"_id": {"$nin": [ObjectId(x) for x in roster_ids]}})
+        player = _free_agent(db, ice_kings_id)
         assert player
         pid = str(player["_id"])
 

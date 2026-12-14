@@ -343,7 +343,8 @@ class TestRosterLimits:
     def test_add_duplicate_player_fails(self, auth_session, test_team_id):
         """Adding same player twice should fail"""
         # Get a player
-        response = auth_session.get(f"{BASE_URL}/api/players?limit=1")
+        # A free agent in the league: a player another team holds is rejected for a different reason.
+        response = auth_session.get(f"{BASE_URL}/api/players?league_id={TEST_LEAGUE_ID}&availability=free_agent&limit=1")
         if response.status_code != 200 or not response.json().get("players"):
             pytest.skip("No players available")
         player_id = response.json()["players"][0]["_id"]
