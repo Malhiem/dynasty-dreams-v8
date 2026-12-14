@@ -96,9 +96,10 @@ def test_dynamic_stat_columns_from_scoring_config():
     bsrc = read_source(BACKEND / "routes/teams.py", encoding="utf-8")
     assert '"scoring":' in bsrc
     assert '"skater":' in bsrc and '"goalie":' in bsrc
-    # And bucketed stats per player
-    assert "_bucket_stat" in bsrc
-    assert '"stats": cats' in bsrc
+    # And bucketed stats per player (the bucketing lives in services/player_lines.py)
+    lines_src = read_source(BACKEND / "services/player_lines.py", encoding="utf-8")
+    assert "_bucket_stat" in lines_src
+    assert '"stats": cats' in lines_src
 
 
 def test_fp_and_fppg_grid_alignment():

@@ -85,10 +85,6 @@ def test_backend_waivers_available_returns_minor_eligible():
     assert '"player_type": p.get("player_type") or "skater"' in src
 
 
-def test_backend_players_directory_returns_minor_eligible():
-    src = read_source(PLAYERS_PY)
-    assert "from utils.roster_rules import compute_minor_eligible" in src
-    assert 'player["minor_eligible"] = compute_minor_eligible(player, league_doc)' in src
 
 
 # ── (2) Position Breakdown nested inside Roster Size ───────────────

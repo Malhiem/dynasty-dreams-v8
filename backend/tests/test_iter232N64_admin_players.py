@@ -104,7 +104,7 @@ async def test_create_player_auto_nhl_id_and_audits():
             CreatePlayerRequest(
                 name="N64 Missing Minor", position="LW",
                 league="AHL", age=21, is_prospect=True,
-                cap_hit=750_000,
+                cap_hit=750_000, birth_date="2004-03-09",
             ),
             _StubReq(),
         )

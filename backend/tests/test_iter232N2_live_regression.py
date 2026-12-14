@@ -2,6 +2,7 @@ from tests.http_test_auth import test_admin_headers
 """Live regression for iter232N.2 shared status_flags + undrafted_only filter."""
 from tests.legacy_draft_fixture import legacy_draft_inputs
 import os, requests
+from security_http_fixtures import private_team, security_db, security_users  # noqa: F401
 
 BASE = os.environ.get("REACT_APP_BACKEND_URL", "https://dynasty-preview.preview.emergentagent.com").rstrip("/")
 LEAGUE = "69e46af167999bfb85c39629"  # TFHL
@@ -27,9 +28,12 @@ def test_players_undrafted_only_shrinks_and_stamps():
         assert row["status_flags"]["undrafted"] is True
 
 
-def test_waivers_undrafted_only_excludes_drafted():
-    all_w = _ok(requests.get(f"{BASE}/api/waivers/available", params={"league_id": LEAGUE}))
-    und_w = _ok(requests.get(f"{BASE}/api/waivers/available", params={"league_id": LEAGUE, "undrafted_only": "true"}))
+def test_waivers_undrafted_only_excludes_drafted(private_team):
+    """Run as a member of a league of its own: the waiver list is members-only."""
+    league, headers = private_team["league_id"], private_team["owner"]["headers"]
+    all_w = _ok(requests.get(f"{BASE}/api/waivers/available", params={"league_id": league}, headers=headers))
+    und_w = _ok(requests.get(f"{BASE}/api/waivers/available",
+                             params={"league_id": league, "undrafted_only": "true"}, headers=headers))
     a_list = all_w if isinstance(all_w, list) else all_w.get("players", all_w.get("data", []))
     u_list = und_w if isinstance(und_w, list) else und_w.get("players", und_w.get("data", []))
     print(f"waivers all={len(a_list)} undrafted={len(u_list)}")
