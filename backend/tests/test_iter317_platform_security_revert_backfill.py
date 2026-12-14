@@ -23,6 +23,17 @@ def test_the_security_pages_are_admin_only(security_users):
         assert _call(method, path, user).status_code == 403, path
 
 
+def test_the_api_image_puts_the_security_doc_where_the_route_reads_it():
+    """The route reads <parent of the app dir>/SECURITY.md; the image must copy the document there (the Security tab 404'd otherwise)."""
+    import re
+    dockerfile = (Path(__file__).resolve().parents[2] / "backend" / "Dockerfile").read_text()
+    workdir = re.search(r"^WORKDIR\s+(\S+)", dockerfile, re.M).group(1)
+    route_file = Path(workdir) / "routes" / "admin_platform.py"  # backend/ is copied into WORKDIR
+    expected = route_file.parents[2] / "SECURITY.md"
+    copies = re.findall(r"^COPY\s+SECURITY\.md\s+(\S+)", dockerfile, re.M)
+    assert copies == [str(expected)], f"Dockerfile copies SECURITY.md to {copies}, route reads {expected}"
+
+
 def test_the_security_doc_is_served_with_the_last_export_summary(security_db):
     admin = admin_headers()
     security_db.security_exports.insert_one({"sha256": "ab" * 32, "bytes": 123, "generated_at": "2099-01-01T00:00:00+00:00",
