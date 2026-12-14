@@ -129,7 +129,7 @@ def test_render_security_pdf_emits_full_compliance_artifact():
     text = "\n".join(p.extract_text() or "" for p in reader.pages)
 
     # ── Cover page ─────────────────────────────────────────────────
-    assert "Dynastats Fantasy Sports" in text
+    assert "DynaStats Fantasy Sports" in text
     assert "Security Audit Bundle" in text
     assert "Document version" in text
     assert "Document owner" in text
@@ -153,7 +153,7 @@ def test_render_security_pdf_emits_full_compliance_artifact():
     assert "Threat Model" in text
     # ── Footer ─────────────────────────────────────────────────────
     assert "Page 1 of" in text
-    assert "Dynastats Fantasy Sports Platform" in text  # footer banner
+    assert "DynaStats Fantasy Sports Platform" in text  # footer banner
 
 
 def test_render_security_pdf_handles_empty_audits_and_no_prev_export():

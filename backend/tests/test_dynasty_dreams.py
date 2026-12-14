@@ -51,7 +51,7 @@ class TestHealthEndpoints:
         assert response.status_code == 200
         data = response.json()
         assert "message" in data
-        assert "Dynastats Fantasy Sports" in data["message"]
+        assert "DynaStats Fantasy Sports" in data["message"]
 
     def test_health_endpoint(self, api_client):
         """Test GET /api/health returns healthy status"""

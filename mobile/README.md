@@ -1,4 +1,4 @@
-# Dynastats Fantasy Sports Mobile App
+# DynaStats Fantasy Sports Mobile App
 
 ## Setup
 

@@ -37,8 +37,8 @@ COMMISSIONER = SRC / "lovable" / "pages" / "CommissionerSettings.tsx"
 
 def test_manifest_declares_standalone_pwa():
     data = json.loads(read_source(MANIFEST))
-    assert data["name"] == "Dynastats Fantasy Sports"
-    assert data["short_name"] == "Dynastats"
+    assert data["name"] == "DynaStats Fantasy Sports"
+    assert data["short_name"] == "DynaStats"
     # `standalone` strips the browser chrome so the app feels native.
     assert data["display"] == "standalone"
     # Theme + background match the Dynastats dark surface so

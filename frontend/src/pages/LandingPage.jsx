@@ -150,7 +150,7 @@ export default function LandingPage() {
               <Trophy size={24} weight="duotone" className="text-[#00D2FF]" />
               <span className="font-heading font-bold text-white">DYNASTATS FANTASY SPORTS</span>
             </div>
-            <p className="text-[#A1A1AA] text-sm">© 2026 Dynastats Fantasy Sports. All rights reserved.</p>
+            <p className="text-[#A1A1AA] text-sm">© 2026 DynaStats Fantasy Sports. All rights reserved.</p>
           </div>
         </div>
       </footer>

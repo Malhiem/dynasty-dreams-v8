@@ -2,7 +2,7 @@
 
 Why?
     - The Players page has a "% Change" column that compares current
-      cross-DD ownership to a 7-day-ago snapshot. We need at least one
+      cross-DS ownership to a 7-day-ago snapshot. We need at least one
       row in `ownership_snapshots` dated >= 7 days ago for the column to
       render meaningful values.
     - The Players page also shows a news signal-strength icon based on
@@ -94,7 +94,7 @@ async def main():
             "player_id": pid,
             "headline": headlines[i % len(headlines)].format(name=pl.get("name", "Player")),
             "url": f"https://nhl.example/news/{pid}",
-            "source": "Dynastats Fantasy Sports Newswire",
+            "source": "DynaStats Fantasy Sports Newswire",
             "published_at": published_at,
         })
         news_inserted += 1

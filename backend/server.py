@@ -279,7 +279,7 @@ LEAGUE_PREMIUM_FEATURES = [
 ]
 
 # Create FastAPI app
-fastapi_app = FastAPI(title="Dynastats Fantasy Sports API", version="1.0.0")
+fastapi_app = FastAPI(title="DynaStats Fantasy Sports API", version="1.0.0")
 
 # Create API router. Every league/team/draft-scoped route is member-only by
 # default (routes/scope_guard.py); stricter per-route rules sit on top.
@@ -831,7 +831,7 @@ LEAGUE_PREMIUM_FEATURES = payments_routes.LEAGUE_PREMIUM_FEATURES
 # Health check
 @api_router.get("/")
 async def root():
-    return {"message": "Dynastats Fantasy Sports API", "version": "1.0.0"}
+    return {"message": "DynaStats Fantasy Sports API", "version": "1.0.0"}
 
 @api_router.get("/health")
 async def health():
@@ -1110,7 +1110,7 @@ fastapi_app.add_middleware(
 # Startup events
 @fastapi_app.on_event("startup")
 async def startup():
-    logger.info("Starting Dynastats Fantasy Sports API...")
+    logger.info("Starting DynaStats Fantasy Sports API...")
     
     # Create indexes
     await db.users.create_index("email", unique=True)
