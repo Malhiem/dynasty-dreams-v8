@@ -90,7 +90,7 @@ the floor in the same pull request; it must never go down. `backend/.coveragerc`
 `seed_*.py` do not). GitHub Actions does all of this for the backend job and shows the numbers on the run summary.
 
 On pull requests the backend job also prints how much of the code the pull request adds or changes was run by the tests
-(`diff-cover`, compared with the base branch). It is a report only and never fails the build. To see it locally, run
+(`diff-cover`, compared with the base branch) and fails the build when less than 80 percent of those lines were run. To see it locally, run
 `python3 -m diff_cover.diff_cover_tool test-results/coverage/coverage.xml --compare-branch=origin/main --src-roots backend`
 after `pip install diff-cover`.
 

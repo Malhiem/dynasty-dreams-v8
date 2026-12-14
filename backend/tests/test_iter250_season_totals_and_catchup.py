@@ -48,10 +48,16 @@ def players(security_db, ids):
         {"nhl_id": ids[3], "name": "T250 Goalie2", "position": "G", "player_type": "goalie", "team": "TOR",
          "season": "2026-2027", "games_played": 0, "wins": 0},
     ]
+    # A refresh also touches players that are not in the fake report (it moves them to the new season and resets their
+    # totals), so remember every existing player and put back any that changed: other test files rely on them.
+    existing = {p["_id"]: p for p in security_db.players.find({})}
     security_db.players.insert_many(docs)
     try:
         yield {d["nhl_id"]: d for d in docs}
     finally:
+        for current in security_db.players.find({"_id": {"$in": list(existing)}}):
+            if current != existing[current["_id"]]:
+                security_db.players.replace_one({"_id": current["_id"]}, existing[current["_id"]])
         found = [p["_id"] for p in security_db.players.find({"nhl_id": {"$in": ids}}, {"_id": 1})]
         security_db.player_season_stats.delete_many({"player_id": {"$in": [str(i) for i in found]}})
         security_db.players.delete_many({"nhl_id": {"$in": ids}})

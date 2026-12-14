@@ -50,17 +50,18 @@ jobs:
           docker compose -p ci-backend stop --timeout 30 backend
           python3 -m pip install --quiet coverage==7.18.0
           python3 .github/scripts/coverage_report.py test-results/coverage
-      - name: Coverage of changed lines (report only)
-        # Shows how much of the code this pull request adds or changes was run by the tests. It never fails the
-        # build; the 80 percent rule becomes a gate only after the team decides to enforce it.
+      - name: Coverage of changed lines (at least 80 percent)
+        # Shows how much of the code this pull request adds or changes was run by the tests, and fails the build
+        # when less than 80 percent of those lines were. Only pull requests are checked.
         if: always() && github.event_name == 'pull_request'
-        continue-on-error: true
         run: |
           python3 -m pip install --quiet diff-cover==12.0.0
+          status=0
           python3 -m diff_cover.diff_cover_tool test-results/coverage/coverage.xml \
             --compare-branch="origin/${{ github.base_ref }}" --src-roots backend \
-            --markdown-report test-results/coverage/diff-coverage.md --fail-under 0
-          { echo "### Coverage of changed lines"; echo; cat test-results/coverage/diff-coverage.md; } >> "$GITHUB_STEP_SUMMARY"
+            --markdown-report test-results/coverage/diff-coverage.md --fail-under 80 || status=$?
+          { echo "### Coverage of changed lines (needs 80%)"; echo; cat test-results/coverage/diff-coverage.md; } >> "$GITHUB_STEP_SUMMARY"
+          exit $status
       - name: Summarize results
         if: always()
         run: python3 .github/scripts/summarize_tests.py "Backend (pytest)" test-results/junit.xml
