@@ -70,6 +70,21 @@ $C down --volumes --remove-orphans
 - `test_draft_salary_feasibility.py` writes to its own `draft_disposable_salary_tests` database on the same Mongo (it insists on a name containing "draft" and "disposable").
 - `BACKEND_TESTS_API_ONLY=1` makes tests that need the React app (e.g. `test_frontend_loads`) skip; the Playwright suite covers those.
 
+## Test results on GitHub
+
+`.github/workflows/tests.yml` runs the backend pytest suite, the web app's jest tests and lint, and these Playwright
+tests on every pull request and push to `main`, using the same Compose stack as above. Open the run on the repository's
+Actions tab: the summary page lists passed, failed and skipped counts and the names of failed tests, and the
+**Artifacts** section has the full results for 14 days:
+
+- `backend-results`: `junit.xml` and, when something failed, the API log.
+- `e2e-results`: the Playwright HTML report (`playwright-report/`, open `index.html`), traces and screenshots of
+  failures (`test-results/`), `results.xml` and the API log.
+- `frontend-results`: the jest results as JSON.
+
+Lint is informational because some files were already over their size ceilings when it was added.
+With `CI=true` the Playwright config retries a failing test twice and also writes the HTML and JUnit reports.
+
 ## League Setup / Rotisserie acceptance coverage
 
 `tests/league-scoring.spec.ts` exercises all five League Setup scoring buttons,

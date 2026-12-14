@@ -1,0 +1,131 @@
+# Runs the test suites on every pull request and push to main, and keeps the results.
+#
+# Where to look: open the run on the Actions tab. The summary page lists pass/fail counts and failed
+# tests for each suite; the files under "Artifacts" hold the full results (HTML report, traces and
+# screenshots for the browser tests, JUnit files for the rest). Artifacts are kept for 14 days.
+#
+# The backend and browser suites use the disposable Compose stack in docker-compose.e2e.yml (see
+# e2e/README.md). Never point them at a shared database.
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  COMPOSE_FILE: docker-compose.e2e.yml
+
+jobs:
+  backend:
+    name: Backend (pytest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the API and database
+        run: |
+          mkdir -p test-results && chmod 777 test-results
+          docker compose -p ci-backend --profile backend-tests up --detach --build --wait mongo backend api-proxy
+      - name: Run pytest
+        run: docker compose -p ci-backend --profile backend-tests run --rm pytest
+      - name: Summarize results
+        if: always()
+        run: python3 .github/scripts/summarize_tests.py "Backend (pytest)" test-results/junit.xml
+      - name: Keep the API log when something failed
+        if: failure()
+        run: docker compose -p ci-backend logs --no-color backend > test-results/backend.log 2>&1 || true
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-results
+          path: test-results/
+          retention-days: 14
+      - name: Remove the stack
+        if: always()
+        run: docker compose -p ci-backend --profile backend-tests down --volumes --remove-orphans
+
+  frontend:
+    name: Web app (jest, lint)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # No lockfile is committed; the Docker image installs the same way.
+      - run: corepack enable && yarn install --no-lockfile
+      - name: Jest
+        run: CI=true yarn test --watchAll=false --json --outputFile=jest-results.json
+      - name: Summarize jest
+        if: always()
+        working-directory: .
+        run: python3 .github/scripts/summarize_tests.py "Web app (jest)" frontend/jest-results.json
+      # Informational: 13 files were already over their size ceilings when this was added, so a failing
+      # lint does not fail the run. New offenders show up as extra lines in this step's output.
+      - name: ESLint
+        continue-on-error: true
+        run: yarn lint
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-results
+          path: frontend/jest-results.json
+          retention-days: 14
+
+  e2e:
+    name: Browser tests (Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Typecheck the suite
+        working-directory: e2e
+        run: npm install --no-package-lock && npm run typecheck
+      - name: Start the app, API and database
+        run: docker compose -p ci-e2e up --detach --build --wait mongo backend web
+      - name: Run Playwright
+        run: |
+          docker compose -p ci-e2e build e2e
+          docker compose -p ci-e2e run --name ci-e2e-runner \
+            -e CI=true \
+            -e PLAYWRIGHT_HTML_REPORT=/work/playwright-report \
+            -e PLAYWRIGHT_JUNIT_OUTPUT_FILE=/work/results.xml \
+            e2e
+      - name: Collect results
+        if: always()
+        run: |
+          mkdir -p results
+          docker cp ci-e2e-runner:/work/playwright-report results/playwright-report || true
+          docker cp ci-e2e-runner:/work/results.xml results/results.xml || true
+          docker cp ci-e2e-runner:/work/e2e/test-results results/test-results || true
+          docker compose -p ci-e2e logs --no-color backend > results/backend.log 2>&1 || true
+      - name: Summarize results
+        if: always()
+        run: python3 .github/scripts/summarize_tests.py "Browser tests (Playwright)" results/results.xml
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-results
+          path: results/
+          retention-days: 14
+      - name: Remove the stack
+        if: always()
+        run: |
+          docker rm -f ci-e2e-runner || true
+          docker compose -p ci-e2e down --volumes --remove-orphans
