@@ -208,6 +208,8 @@ async def _evaluate_conditions(trade: dict) -> dict:
             # Resolves the pick from cond.pick_id (or auto-falls back to a pick
             # found in this side's assets if not specified).
             pick_id = cond.get("pick_id")
+            if metric == "pick_slot":
+                actual = 999.0  # no pick to measure counts as "not drawn", so a top-N condition stays unmet
             if not pick_id:
                 for a in side_assets:
                     if a.get("asset_type") == "pick" and a.get("pick_id"):
