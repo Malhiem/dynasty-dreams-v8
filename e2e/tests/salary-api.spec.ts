@@ -159,7 +159,10 @@ test('R07 three-party retained trade applies full monetary obligations',async({}
  const trade=await result(await a.manager.api.post('/api/trades/multi',{data:{league_id:l.id,parties:[{team_id:l.teams[0].id,sends:[asset],receives:[other]},{team_id:l.teams[1].id,sends:[],receives:[asset]},{team_id:l.teams[2].id,sends:[other],receives:[]}]}}),info,'multi-proposal');
  const id=trade._id||trade.id;expect(id).toBeTruthy();
  await result(await a.manager2.api.post(`/api/trades/${id}/party-respond`,{data:{action:'accept'}}),info);
- await result(await a.commissioner.api.post(`/api/trades/${id}/party-respond`,{data:{action:'accept'}}),info);
+ const accepted=await result(await a.commissioner.api.post(`/api/trades/${id}/party-respond`,{data:{action:'accept'}}),info,'last-acceptance');
+ // Every party's acceptance puts a multi-team trade into the league review window; the commissioner may push it through early.
+ expect(accepted.status).toBe('pending');
+ await result(await a.commissioner.api.post(`/api/trades/${id}/execute`),info,'execute');
  const record=await database(db=>db.collection('trades').findOne({_id:new ObjectId(id)}));expect(record!.status).toBe('executed');
  await assertPayroll(a,l,[94000000,96000000],info);const state=await financial(l);expect.soft(state.retained[0]?.amount).toBe(4000000);
  const charges=state.teams.find((t:any)=>t._id===l.teams[0].id).dead_cap_schedule;expect.soft(charges).toHaveLength(1);for(const row of charges)expect.soft(row.amount).toBe(4000000);

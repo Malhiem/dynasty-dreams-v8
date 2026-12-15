@@ -142,3 +142,23 @@ export async function allocation(a: Actors,l: League,format:string,info:TestInfo
   await evidence(info,label+'-goals',totals);
   return totals.slice(0,3);
 }
+
+/** Moves a fixture league's whole history into the past so that week 1 has ended and can be closed.
+ *  The ownership changes keep their order: start, the earlier game, any trade, the later game. */
+export async function endWeekOne(l: League) {
+  const day=86400000, now=Date.now(), recent=new Date(now-3600000);
+  const early=new Date(now-39*day), traded=new Date(now-15*day), g=games(l);
+  const time={before:new Date(now-20*day).toISOString(),after:new Date(now-10*day).toISOString()};
+  await database(async db=>{
+    await db.collection('leagues').updateOne({_id:new ObjectId(l.id)},{$set:{season_start_date:new Date(now-40*day).toISOString().slice(0,10)}});
+    for(const [collection,fields] of [['player_ownership_periods',['acquired_at','released_at']],['lineup_status_periods',['started_at','ended_at']]] as const)
+      for(const field of fields) {
+        await db.collection(collection).updateMany({league_id:l.id,[field]:{$lt:recent}},{$set:{[field]:early}});
+        await db.collection(collection).updateMany({league_id:l.id,[field]:{$gte:recent}},{$set:{[field]:traded}});
+      }
+    for(const key of ['before','after'] as const) {
+      await db.collection('games').updateOne({nhl_game_id:g[key]},{$set:{date:time[key].slice(0,10),start_time:time[key],puck_drop:time[key]}});
+      await db.collection('players').updateOne({_id:new ObjectId(l.teams[0].players[0])},{$set:{[`live_stats.${g[key]}.updated_at`]:time[key]}});
+    }
+  });
+}

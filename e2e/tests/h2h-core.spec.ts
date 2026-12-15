@@ -19,7 +19,8 @@ for(const format of formats) {
   const d=await daily(api,l,t,1,info);expect.soft(d.period_start).toBe("2026-10-07");expect.soft(d.period_end).toBe("2026-10-13");
   expect.soft(d.period_total_fpts,"Only 2 active goals at configured 3.5; bench and outside-period stats excluded").toBe(7);
   const rows=await matches(api,l,1,info), m=rows.find((m:any)=>[m.home_team_id,m.away_team_id].includes(t.id));
-  expect(m.home_team_id===t.id?m.home_score:m.away_score,"Live matchup total reflects active dated stats").toBe(7);
+  // Category leagues record stat points 1:1 (2 goals = 2); points leagues use the configured weights (2 goals = 7).
+  expect(m.home_team_id===t.id?m.home_score:m.away_score,"Live matchup total reflects active dated stats").toBe(format==="h2h-categories"?2:7);
  });
  test(`H2H-05 ${format} bench IR minors exclusion`,async({api},info)=>{
   const l=await fixture(api,format);const t=l.teams[0];await setStats(l,t,{...zero,goals:2});
@@ -36,7 +37,7 @@ for(const format of formats) {
   const a=await daily(api,l,t,1,info),b=await daily(api,l,t,1,info);expect.soft(b).toEqual(a);
   expect.soft(a.period_total_fpts,"3 goals at configured 3.5").toBe(10.5);
   const rows=await matches(api,l,1,info),m=rows.find((m:any)=>[m.home_team_id,m.away_team_id].includes(t.id));
-  expect.soft(m.home_team_id===t.id?m.home_score:m.away_score).toBe(10.5);
+  expect.soft(m.home_team_id===t.id?m.home_score:m.away_score).toBe(format==="h2h-categories"?3:10.5);
   for(const row of await standings(api,l,info))expect(row.wins+row.losses+row.ties).toBe(0);
  });
  test(`H2H-16 ${format} open scoring leaves finalized records untouched`,async({api},info)=>{
