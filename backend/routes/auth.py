@@ -156,6 +156,8 @@ async def login(request: Request, response: Response):
         raise HTTPException(status_code=403, detail="Account banned. Submit an appeal to /api/appeals.")
     if user_status == "suspended":
         expires = user.get("ban_expires_at")
+        if not expires:
+            raise HTTPException(status_code=403, detail="Account suspended. Submit an appeal to /api/appeals.")
         if expires:
             try:
                 exp_dt = datetime.fromisoformat(str(expires).replace("Z", "+00:00"))
