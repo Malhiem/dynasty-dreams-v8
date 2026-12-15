@@ -81,7 +81,7 @@ services:
     healthcheck:
       test:
       - CMD-SHELL
-      - wget -q -O - http://localhost/health >/dev/null
+      - wget -q -O - http://127.0.0.1/health >/dev/null
       interval: 5s
       timeout: 3s
       retries: 20
@@ -117,7 +117,7 @@ services:
     healthcheck:
       test:
       - CMD-SHELL
-      - wget -q -O - http://localhost/health >/dev/null
+      - wget -q -O - http://127.0.0.1/health >/dev/null
       interval: 5s
       timeout: 3s
       retries: 20
