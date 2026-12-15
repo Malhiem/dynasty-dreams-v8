@@ -9,7 +9,10 @@ from bson import ObjectId
 from routes import draft_ops
 from security_http_fixtures import API_URL, private_team, security_db, security_users  # noqa: F401
 
-NOW = datetime.now(timezone.utc)
+def now():
+    return datetime.now(timezone.utc)      # read when used: a module-level value would be stale by the time a long run reaches these tests
+
+
 iso = lambda dt: dt.isoformat()
 
 
@@ -26,8 +29,9 @@ def test_iso_dates_are_read_leniently():
 
 
 def test_the_pick_clock_counts_down_from_the_shorter_of_the_leagues_and_the_personal_limit():
-    started = NOW - timedelta(seconds=20)
-    secs = lambda **f: draft_ops._seconds_until_expiry({"status": "active", "current_pick_started_at": iso(started), **f}, NOW)
+    current = now()
+    started = current - timedelta(seconds=20)
+    secs = lambda **f: draft_ops._seconds_until_expiry({"status": "active", "current_pick_started_at": iso(started), **f}, current)
     assert secs(time_per_pick=90) == 70
     assert secs(pick_time_seconds=45) == 25
     assert secs() == 40, "a draft without a limit defaults to 60 seconds"
@@ -35,8 +39,8 @@ def test_the_pick_clock_counts_down_from_the_shorter_of_the_leagues_and_the_pers
     assert secs(time_per_pick=30, personal_pick_timer_seconds=300) == 10, "a personal limit can only shorten the clock"
     assert secs(time_per_pick=90, personal_pick_timer_seconds="soon") == 70
     assert secs(time_per_pick=10) < 0, "a late pick shows negative seconds"
-    assert draft_ops._seconds_until_expiry({"status": "paused", "current_pick_started_at": iso(started)}, NOW) is None
-    assert draft_ops._seconds_until_expiry({"status": "active"}, NOW) is None
+    assert draft_ops._seconds_until_expiry({"status": "paused", "current_pick_started_at": iso(started)}, current) is None
+    assert draft_ops._seconds_until_expiry({"status": "active"}, current) is None
 
 
 # ---------------------------------------------------------------- the panel
@@ -52,8 +56,8 @@ def room(private_team, security_db, security_users):
     draft_id = str(db.drafts.insert_one({
         "league_id": league_id, "name": "Rookie draft", "status": "active", "current_pick": 2, "snake_draft": False, "team_abbrs": ["AAA", "BBB"],
         "team_map": {"AAA": {"id": team_a, "name": "Alpha"}, "BBB": {"id": team_b, "name": "Beta"}}, "total_rounds": 3,
-        "picks": [{"player_id": "p1"}, {"player_id": None}], "current_pick_started_at": iso(NOW - timedelta(seconds=10)), "time_per_pick": 60,
-        "scheduled_time": iso(NOW)}).inserted_id)
+        "picks": [{"player_id": "p1"}, {"player_id": None}], "current_pick_started_at": iso(now() - timedelta(seconds=10)), "time_per_pick": 60,
+        "scheduled_time": iso(now())}).inserted_id)
     ctx = {"db": db, "league_id": league_id, "commissioner": private_team["owner"], "manager": manager, "co_owner": co_owner, "stranger": security_users(),
            "draft_id": draft_id, "team_a": team_a, "team_b": team_b, "empty_owner": empty_owner}
     yield ctx
@@ -70,7 +74,7 @@ def test_the_panel_is_for_commissioners_and_shows_the_team_on_the_clock(room):
     assert call("GET", "/leagues/not-an-id/draft-ops", room["commissioner"]).status_code == 400
     assert call("GET", f"/leagues/{ObjectId()}/draft-ops", room["commissioner"]).status_code == 404
     room["db"].drafts.insert_one({"league_id": room["league_id"], "name": "Old", "status": "archived"})
-    room["db"].drafts.insert_one({"league_id": room["league_id"], "status": "scheduled", "scheduled_time": iso(NOW + timedelta(days=1))})
+    room["db"].drafts.insert_one({"league_id": room["league_id"], "status": "scheduled", "scheduled_time": iso(now() + timedelta(days=1))})
     body = call("GET", path, room["commissioner"]).json()
     by_name = {d["name"]: d for d in body["drafts"]}
     assert "Old" not in by_name and "(unnamed draft)" in by_name
@@ -90,8 +94,8 @@ def test_the_panel_is_for_commissioners_and_shows_the_team_on_the_clock(room):
 def test_worker_heartbeats_turn_green_only_when_recent_and_error_free(room):
     db = room["db"]
     path = f"/leagues/{room['league_id']}/draft-ops"
-    db.draft_autostart_runs.replace_one({"_id": "latest"}, {"_id": "latest", "finished_at": iso(NOW - timedelta(seconds=30)), "counts": {"started": 1}, "error": None}, upsert=True)
-    db.draft_pick_timer_runs.replace_one({"_id": "latest"}, {"_id": "latest", "finished_at": iso(NOW - timedelta(seconds=120)), "counts": {}, "error": None}, upsert=True)
+    db.draft_autostart_runs.replace_one({"_id": "latest"}, {"_id": "latest", "finished_at": iso(now() - timedelta(seconds=30)), "counts": {"started": 1}, "error": None}, upsert=True)
+    db.draft_pick_timer_runs.replace_one({"_id": "latest"}, {"_id": "latest", "finished_at": iso(now() - timedelta(seconds=120)), "counts": {}, "error": None}, upsert=True)
     try:
         workers = call("GET", path, room["commissioner"]).json()["workers"]
         assert workers["autostart"]["healthy"] is True and workers["autostart"]["counts"] == {"started": 1}
@@ -148,12 +152,12 @@ def test_league_members_see_commissioner_overrides_newest_first(room):
     assert call("GET", path, room["stranger"]).status_code == 403
     assert call("GET", "/leagues/not-an-id/commissioner-overrides", room["manager"]).status_code == 400
     assert call("GET", f"/leagues/{ObjectId()}/commissioner-overrides", room["manager"]).status_code == 404
-    db.draft_undo_audit.insert_one({"league_id": league_id, "undone_at": iso(NOW - timedelta(hours=3)), "commissioner_id": room["commissioner"]["id"], "commissioner_name": "Boss",
+    db.draft_undo_audit.insert_one({"league_id": league_id, "undone_at": iso(now() - timedelta(hours=3)), "commissioner_id": room["commissioner"]["id"], "commissioner_name": "Boss",
                                     "reason": "Misclick", "pick_number": 4, "removed_count": 2, "cascade": True, "removed_picks": [{"player": {"name": "Star"}, "team": "AAA"}],
                                     "on_the_clock_after": "AAA"})
     db.commissioner_pings.insert_one({"league_id": league_id, "draft_id": room["draft_id"], "commissioner_id": room["commissioner"]["id"], "target_user_id": room["manager"]["id"],
-                                      "target_team_name": "Alpha", "custom_message": "Hurry", "channels_fired": ["email"], "created_at": iso(NOW - timedelta(hours=1))})
-    db.commissioner_pings.insert_one({"league_id": league_id, "draft_id": "d", "commissioner_id": "gone", "target_user_id": "gone", "created_at": iso(NOW - timedelta(hours=5))})
+                                      "target_team_name": "Alpha", "custom_message": "Hurry", "channels_fired": ["email"], "created_at": iso(now() - timedelta(hours=1))})
+    db.commissioner_pings.insert_one({"league_id": league_id, "draft_id": "d", "commissioner_id": "gone", "target_user_id": "gone", "created_at": iso(now() - timedelta(hours=5))})
     body = call("GET", path, room["manager"]).json()
     assert body["count"] == 3
     kinds = [(e["type"], e["detail"].get("target_name") or e["detail"].get("player_name")) for e in body["events"]]
@@ -169,19 +173,19 @@ def test_platform_admins_see_every_leagues_overrides_with_totals_and_a_daily_tre
     path = "/admin/commissioner-activity"
     assert call("GET", path, room["commissioner"]).status_code == 403
     db.users.update_one({"_id": ObjectId(room["stranger"]["id"])}, {"$set": {"role": "admin"}})
-    db.draft_undo_audit.insert_one({"league_id": league_id, "undone_at": iso(NOW - timedelta(days=1)), "commissioner_id": room["commissioner"]["id"], "commissioner_name": "Boss"})
-    db.commissioner_pings.insert_one({"league_id": league_id, "draft_id": "d", "commissioner_id": room["commissioner"]["id"], "target_user_id": "t", "created_at": iso(NOW - timedelta(days=2))})
-    db.commissioner_pings.insert_one({"league_id": "x" * 24, "draft_id": "d", "commissioner_id": "nobody", "target_user_id": "t", "created_at": iso(NOW - timedelta(days=60))})
+    db.draft_undo_audit.insert_one({"league_id": league_id, "undone_at": iso(now() - timedelta(days=1)), "commissioner_id": room["commissioner"]["id"], "commissioner_name": "Boss"})
+    db.commissioner_pings.insert_one({"league_id": league_id, "draft_id": "d", "commissioner_id": room["commissioner"]["id"], "target_user_id": "t", "created_at": iso(now() - timedelta(days=2))})
+    db.commissioner_pings.insert_one({"league_id": "x" * 24, "draft_id": "d", "commissioner_id": "nobody", "target_user_id": "t", "created_at": iso(now() - timedelta(days=60))})
     try:
         feed = call("GET", path, room["stranger"], params={"days": 30}).json()
         mine = [e for e in feed["events"] if e["league_id"] == league_id]
         assert {e["type"] for e in mine} == {"pick_undo", "owner_ping"} and all(e["league_name"] for e in mine)
-        assert all(e["at"] > iso(NOW - timedelta(days=31)) for e in feed["events"]), "older events fall outside the window"
+        assert all(e["at"] > iso(now() - timedelta(days=31)) for e in feed["events"]), "older events fall outside the window"
         assert feed["window_days"] == 30 and len(feed["trend"]) == 30 and feed["aggregates"]["source"] in ("rollup", "live_scan_fallback")
         assert feed["aggregates"]["totals"]["total"] >= 2
         assert call("GET", path, room["stranger"], params={"days": 9999, "limit": 9999}).json()["window_days"] == 365
 
-        day = (NOW - timedelta(days=1)).date().isoformat()
+        day = (now() - timedelta(days=1)).date().isoformat()
         db.commissioner_activity_daily.insert_many([
             {"day": day, "kind": "league", "id": league_id, "name": "Rolled up league", "undos": 4, "pings": 1},
             {"day": day, "kind": "commissioner", "id": room["commissioner"]["id"], "name": "Boss", "undos": 4, "pings": 1},
