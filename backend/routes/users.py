@@ -380,8 +380,14 @@ async def get_public_profile(username: str):
 
     # Sort trophies by `earned_at` desc (no date trophies go last)
     def _trophy_sort_key(tr):
-        dt = tr.get("earned_at") or tr.get("season_year")
-        return (0, dt) if dt else (1, "")
+        # `earned_at` is a datetime (or ISO text) and `season_year` an int, so compare them as text: a profile with
+        # both a playoff trophy and a regular-season trophy would otherwise fail with a TypeError.
+        earned = tr.get("earned_at")
+        if earned:
+            key = earned.isoformat() if hasattr(earned, "isoformat") else str(earned)
+        else:
+            key = str(tr.get("season_year") or "")
+        return (0, key) if key else (1, "")
     trophies.sort(key=_trophy_sort_key, reverse=True)
 
     lifetime_best: Optional[dict] = None
