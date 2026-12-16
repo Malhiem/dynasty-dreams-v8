@@ -910,11 +910,12 @@ async def admin_verify_players(
     if league_status:
         # Backward-compatible default: NHL when missing
         if league_status.upper() == "NHL":
-            query["$or"] = (query.get("$or") or []) + [
+            # $and, so a text search narrows the NHL pool instead of widening to it
+            query["$and"] = [{"$or": [
                 {"league_status": {"$exists": False}},
                 {"league_status": "NHL"},
                 {"league_status": None},
-            ]
+            ]}]
         else:
             query["league_status"] = league_status
 
