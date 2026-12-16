@@ -175,6 +175,8 @@ async def league_health(request: Request, days_inactive: int = Query(30, ge=1, l
                 {"league_id": lid}, sort=[("created_at", -1)]
             )
             last_activity = (last_matchup or {}).get("created_at")
+            if hasattr(last_activity, "isoformat") and last_activity.tzinfo is None:
+                last_activity = last_activity.replace(tzinfo=timezone.utc)  # Mongo hands datetimes back without a zone
             if last_activity and (
                 (isinstance(last_activity, str) and last_activity < cutoff_iso)
                 or (hasattr(last_activity, "isoformat") and last_activity < cutoff)
