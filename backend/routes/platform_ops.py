@@ -688,10 +688,13 @@ async def analytics_revenue(request: Request, months: int = Query(12, ge=1, le=3
     """Revenue aggregates from `payment_transactions`. Bucket by month."""
     await _require_admin(request)
     db = _db()
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=months * 31)).isoformat()
+    cutoff_dt = datetime.now(timezone.utc) - timedelta(days=months * 31)
+    # Payments are stored with a datetime `created_at`; older rows hold an ISO string. A range query only matches its
+    # own type, so ask for both and order the rows afterwards.
     rows = await db.payment_transactions.find(
-        {"created_at": {"$gte": cutoff}}
-    ).sort("created_at", -1).to_list(5000)
+        {"$or": [{"created_at": {"$gte": cutoff_dt}}, {"created_at": {"$gte": cutoff_dt.isoformat()}}]}
+    ).to_list(5000)
+    rows.sort(key=lambda r: _iso(r.get("created_at")) or "", reverse=True)
 
     paid_rows = [r for r in rows if r.get("payment_status") in ("paid", "succeeded")]
     by_month: dict[str, dict] = {}
