@@ -1161,10 +1161,11 @@ async def collusion_flags(
         delta = 100 - f["score"]  # unfair-ness magnitude
         # Direction: who got the better side? +1 if u1 favored, -1 if u2 favored
         direction = 0
-        if f["favored_side"] == "offered":
-            # target got the better side (received the offered side)
+        if f["favored_side"] == "requested":
+            # the offered side was worth more and goes to the target, so the target came out ahead
             direction = +1 if str(u2) == pair_key[0] else -1
-        elif f["favored_side"] == "requested":
+        elif f["favored_side"] == "offered":
+            # the requested side was worth more and goes to the proposer, so the proposer came out ahead
             direction = +1 if str(u1) == pair_key[0] else -1
         bucket = pair_buckets.setdefault(pair_key, {
             "pair": list(pair_key), "trade_count": 0, "net_favor": 0.0, "trades": []
