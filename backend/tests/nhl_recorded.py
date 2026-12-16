@@ -9,6 +9,7 @@ from pathlib import Path
 
 import httpx
 
+REAL_SYNC_CLIENT = httpx.Client
 REAL_CLIENT = httpx.AsyncClient   # kept so a second `serve` in one test replaces the first instead of stacking on it
 FIXTURES = Path(__file__).parent / "fixtures" / "nhl"
 
@@ -43,4 +44,10 @@ def serve(monkeypatch, routes, seen=None):
             kwargs["transport"] = httpx.MockTransport(handler)
             super().__init__(*args, **kwargs)
 
+    class RecordedSync(REAL_SYNC_CLIENT):   # the nhlpy library makes its calls with a blocking client
+        def __init__(self, *args, **kwargs):
+            kwargs["transport"] = httpx.MockTransport(handler)
+            super().__init__(*args, **kwargs)
+
     monkeypatch.setattr(httpx, "AsyncClient", Recorded)
+    monkeypatch.setattr(httpx, "Client", RecordedSync)
