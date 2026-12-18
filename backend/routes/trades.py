@@ -22,6 +22,7 @@ from trade_waiver_engine import (
     TradePartyResponse,
 )
 
+from utils.http_errors import json_object
 router = APIRouter()
 _deps: dict = {}
 
@@ -333,7 +334,7 @@ async def propose_in_draft_pick_trade(league_id: str, request: Request):
     # League members only: this trade moves picks and players between teams.
     from routes.league_guards import require_league_member
     league = await require_league_member(db, user, league_id)
-    payload = await request.json()
+    payload = await json_object(request)
     if not isinstance(payload, dict):
         raise HTTPException(status_code=400, detail="Invalid trade payload")
 
@@ -568,7 +569,7 @@ async def edit_in_draft_pick_trade(league_id: str, trade_id: str, request: Reque
     db = _db()
     user = await _get_user(request)
     trade, team = await _load_awaiting_trade(db, user, league_id, trade_id)
-    body = await request.json()
+    body = await json_object(request)
     if not isinstance(body, dict):
         raise HTTPException(status_code=400, detail="Invalid trade payload")
     p_assets, r_assets = body.get("proposer_assets"), body.get("receiver_assets")
@@ -739,7 +740,7 @@ async def vote_in_draft_pick_trade(league_id: str, trade_id: str, request: Reque
     majority threshold is met (depending on `post_review_action`)."""
     db = _db()
     user = await _get_user(request)
-    body = await request.json()
+    body = await json_object(request)
     choice = body.get("choice")
     if choice not in ("approve", "veto"):
         raise HTTPException(status_code=400, detail="choice must be 'approve' or 'veto'")
@@ -809,7 +810,7 @@ async def resolve_pick_trade(league_id: str, trade_id: str, request: Request):
     `{decision: "execute"|"veto"|"extend"|"pause"}`."""
     db = _db()
     user = await _get_user(request)
-    body = await request.json()
+    body = await json_object(request)
     decision = body.get("decision")
     if decision not in ("execute", "veto", "extend", "pause"):
         raise HTTPException(status_code=400, detail="decision must be one of: execute, veto, extend, pause")
@@ -1302,6 +1303,8 @@ async def respond_to_trade_proposal(trade_id: str, request: Request):
         body = await request.json()
     except Exception:
         body = {}
+    if not isinstance(body, dict):
+        body = {}
     action = (body.get("action") or "").lower().strip()
     if action not in {"accept", "reject", "counter"}:
         raise HTTPException(status_code=400, detail="action must be 'accept', 'reject', or 'counter'")
@@ -1620,6 +1623,8 @@ async def cancel_trade_proposal(trade_id: str, request: Request):
         try:
             body = await request.json()
         except Exception:
+            body = {}
+        if not isinstance(body, dict):
             body = {}
         act = trade_cancel.withdraw if (body or {}).get("action") == "withdraw" else trade_cancel.request
         return await act(db, trade, user, _create_notification, _broadcast)
@@ -2041,6 +2046,8 @@ async def toggle_thread_mute(trade_id: str, request: Request):
     try:
         body = await request.json()
     except Exception:
+        body = {}
+    if not isinstance(body, dict):
         body = {}
     muted = bool(body.get("muted"))
     root_id = await _resolve_thread_root_id(db, trade_id)

@@ -22,6 +22,7 @@ from pathlib import Path
 from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Query, Request
 
+from utils.http_errors import json_object
 router = APIRouter(prefix="/admin/platform")
 _deps: dict = {}
 
@@ -74,7 +75,7 @@ async def list_mod_notes(user_id: str, request: Request):
 async def add_mod_note(user_id: str, request: Request):
     """Body: { "body": "...", "category": "general|warning|positive|other" }"""
     admin = await _require_admin(request)
-    payload = await request.json()
+    payload = await json_object(request)
     body = (payload.get("body") or "").strip()[:2000]
     category = payload.get("category") or "general"
     if not body:
@@ -518,7 +519,7 @@ async def acknowledge_alert(alert_id: str, request: Request):
     Acks are time-bounded — when the window expires the alert can fire
     again. Filtered out of `compute_active_alerts()` while active."""
     admin = await _require_admin(request)
-    payload = await request.json()
+    payload = await json_object(request)
     duration_min = int(payload.get("duration_minutes") or 60)
     expires = (datetime.now(timezone.utc) + timedelta(minutes=duration_min)).isoformat()
     await _db().alert_acknowledgements.update_one(

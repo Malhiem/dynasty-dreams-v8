@@ -20,6 +20,7 @@ from metrics import snapshot as _metrics_snapshot
 
 
 from services.player_identity import identity_fields
+from utils.http_errors import json_object
 router = APIRouter()
 _deps: dict = {}
 
@@ -104,7 +105,7 @@ async def admin_lock_scoring_rosters(request: Request):
     Idempotent — safe to call multiple times.
     """
     user = await _require_tier(request, "senior_admin")
-    payload = await request.json()
+    payload = await json_object(request)
     league_id = payload.get("league_id")
     if not league_id:
         raise HTTPException(status_code=400, detail="league_id required")

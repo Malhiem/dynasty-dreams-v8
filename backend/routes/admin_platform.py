@@ -20,6 +20,7 @@ from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response as FastAPIResponse
 
+from utils.http_errors import json_object
 router = APIRouter(prefix="/admin/platform", tags=["admin-platform"])
 
 _deps: dict = {}
@@ -1740,7 +1741,7 @@ async def resolve_user_report(report_id: str, request: Request):
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid report id")
 
-    payload = await request.json()
+    payload = await json_object(request)
     action = payload.get("action") or "resolved"
     if action not in ("resolved", "dismissed"):
         raise HTTPException(status_code=400, detail="action must be resolved|dismissed")

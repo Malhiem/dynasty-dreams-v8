@@ -14,6 +14,7 @@ from bson import ObjectId
 from pydantic import ValidationError
 from fastapi import APIRouter, HTTPException, Request, Response
 
+from utils.http_errors import json_object
 router = APIRouter()
 _deps: dict = {}
 
@@ -30,7 +31,7 @@ def _models(): return _deps["auth_models"]  # dict: UserRegister/Login/Response/
 @router.post("/auth/register")
 async def register(request: Request, response: Response):
     M = _models()
-    body = await request.json()
+    body = await json_object(request)
     try:
         input = M["UserRegister"](**body)
     except ValidationError as exc:
@@ -110,7 +111,7 @@ async def register(request: Request, response: Response):
 @router.post("/auth/login")
 async def login(request: Request, response: Response):
     M = _models()
-    body = await request.json()
+    body = await json_object(request)
     try:
         input = M["UserLogin"](**body)
     except ValidationError as exc:
@@ -279,7 +280,7 @@ async def impersonate_start(request: Request, response: Response):
         raise HTTPException(status_code=403, detail="Admin access required")
     if admin.get("_impersonation_mode"):
         raise HTTPException(status_code=400, detail="Already impersonating — call /auth/impersonate-stop first")
-    body = await request.json()
+    body = await json_object(request)
     target_id = (body.get("target_user_id") or "").strip()
     reason = (body.get("reason") or "").strip()
     if not target_id:

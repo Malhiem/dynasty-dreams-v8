@@ -21,6 +21,7 @@ from typing import Optional
 from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Request, Query
 
+from utils.http_errors import json_object
 router = APIRouter(prefix="/forum", tags=["forum"])
 _deps: dict = {}
 
@@ -104,7 +105,7 @@ async def list_threads(
 @router.post("/threads")
 async def create_thread(request: Request):
     user = await _require_user(request)
-    body = await request.json()
+    body = await json_object(request)
     league_id = (body.get("league_id") or "").strip()
     title = (body.get("title") or "").strip()
     first_post_body = (body.get("body") or "").strip()
@@ -210,7 +211,7 @@ async def list_posts(thread_id: str, request: Request,
 @router.post("/threads/{thread_id}/posts")
 async def create_post(thread_id: str, request: Request):
     user = await _require_user(request)
-    body = await request.json()
+    body = await json_object(request)
     post_body = (body.get("body") or "").strip()
     if not post_body:
         raise HTTPException(status_code=400, detail="body is required")

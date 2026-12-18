@@ -20,6 +20,7 @@ from services.financial_lock import serialize_finances
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
+from utils.http_errors import json_object
 router = APIRouter()
 _deps: dict = {}
 
@@ -213,7 +214,7 @@ async def mark_setup_progress(league_id: str, request: Request):
     if uid not in commish_ids:
         raise HTTPException(status_code=403, detail="Commissioner access required")
 
-    body = await request.json()
+    body = await json_object(request)
     sections = body.get("sections") or ([body["section"]] if body.get("section") else [])
     allowed = {"basics", "cap", "divisions", "schedule", "playoffs", "draft", "trades"}
     sections = [s for s in sections if s in allowed]

@@ -19,6 +19,7 @@ from collections import Counter
 
 from fastapi import APIRouter, HTTPException, Request, Query
 
+from utils.http_errors import json_object
 router = APIRouter(prefix="/analytics-ux", tags=["analytics-ux"])
 _deps: dict = {}
 
@@ -43,7 +44,7 @@ async def _require_admin(request: Request) -> dict:
 async def record_pageview(request: Request):
     """Fire-and-forget. Body: { path, ref_path, session_id, viewport, device }
     Auth optional — if a user is logged in we attach user_id."""
-    body = await request.json()
+    body = await json_object(request)
     user_id = None
     try:
         u = await _deps["get_current_user"](request)
@@ -69,7 +70,7 @@ async def record_event(request: Request):
     user = await _deps["get_current_user"](request)
     if not user:
         raise HTTPException(status_code=401, detail="Authentication required")
-    body = await request.json()
+    body = await json_object(request)
     event_name = (body.get("event_name") or "").strip()
     if not event_name:
         raise HTTPException(status_code=400, detail="event_name required")

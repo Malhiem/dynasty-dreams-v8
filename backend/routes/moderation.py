@@ -40,6 +40,7 @@ from typing import Optional
 from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Query, Request
 
+from utils.http_errors import json_object
 router = APIRouter(prefix="/admin/platform", tags=["moderation"])
 appeals_router = APIRouter()  # mounted at /api (public + admin both use one router)
 
@@ -190,7 +191,7 @@ async def resolve_moderation_item(item_id: str, request: Request):
         oid = ObjectId(item_id)
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid item id")
-    payload = await request.json()
+    payload = await json_object(request)
     action = payload.get("action")
     if action not in ("approved", "deleted"):
         raise HTTPException(status_code=400, detail="action must be approved|deleted")
@@ -231,7 +232,7 @@ async def list_keyword_filters(request: Request):
 async def add_keyword_filter(request: Request):
     """Body: { "word": "slur", "severity": "low"|"medium"|"high" }"""
     user = await _require_admin(request)
-    payload = await request.json()
+    payload = await json_object(request)
     word = (payload.get("word") or "").strip().lower()
     severity = payload.get("severity") or "medium"
     if not word:
@@ -368,7 +369,7 @@ async def ban_user(user_id: str, request: Request):
         oid = ObjectId(user_id)
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid user id")
-    payload = await request.json()
+    payload = await json_object(request)
     reason_code = payload.get("reason_code") or "other"
     if reason_code not in ("harassment", "fraud", "cheating", "collusion", "other"):
         raise HTTPException(status_code=400, detail="invalid reason_code")
@@ -435,7 +436,7 @@ async def flag_chargeback(user_id: str, request: Request):
         oid = ObjectId(user_id)
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid user id")
-    payload = await request.json()
+    payload = await json_object(request)
     flag = {
         "flagged_at": datetime.now(timezone.utc).isoformat(),
         "flagged_by_email": admin.get("email"),
@@ -462,7 +463,7 @@ async def submit_appeal(request: Request):
     user = await _deps["get_current_user"](request)
     if (user or {}).get("status") not in ("banned", "suspended"):
         raise HTTPException(status_code=400, detail="No active ban to appeal")
-    payload = await request.json()
+    payload = await json_object(request)
     message = (payload.get("message") or "").strip()
     if not message:
         raise HTTPException(status_code=400, detail="message is required")
@@ -532,7 +533,7 @@ async def admin_resolve_appeal(appeal_id: str, request: Request):
         oid = ObjectId(appeal_id)
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid appeal id")
-    payload = await request.json()
+    payload = await json_object(request)
     action = payload.get("action")
     if action not in ("approved", "denied"):
         raise HTTPException(status_code=400, detail="action must be approved|denied")
