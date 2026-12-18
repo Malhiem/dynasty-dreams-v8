@@ -281,6 +281,11 @@ LEAGUE_PREMIUM_FEATURES = [
 # Create FastAPI app
 fastapi_app = FastAPI(title="DynaStats Fantasy Sports API", version="1.0.0")
 
+from bson.errors import InvalidId  # noqa: E402
+from utils.http_errors import invalid_id_handler  # noqa: E402
+
+fastapi_app.add_exception_handler(InvalidId, invalid_id_handler)
+
 # Create API router. Every league/team/draft-scoped route is member-only by
 # default (routes/scope_guard.py); stricter per-route rules sit on top.
 from routes.scope_guard import make_scope_guard  # noqa: E402
