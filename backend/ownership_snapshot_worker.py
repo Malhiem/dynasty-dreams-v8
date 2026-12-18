@@ -1,6 +1,6 @@
 """Daily ownership snapshot worker.
 
-Writes one `ownership_snapshots` row per NHL player capturing the cross-DD
+Writes one `ownership_snapshots` row per NHL player capturing the cross-DS
 ownership at that moment. Runs forever on a configurable interval (default
 24h). The Players page reads the most-recent row that's ≥ 7 days old to
 compute `pct_change_7d`, so once 7+ days of natural history accumulate, the
@@ -22,7 +22,7 @@ DEFAULT_INTERVAL_SEC = 24 * 60 * 60  # 24h
 
 
 async def snapshot_once(db) -> dict:
-    """Capture cross-DD ownership for every player. Idempotent per-day.
+    """Capture cross-DS ownership for every player. Idempotent per-day.
 
     Returns: {"date": "YYYY-MM-DD", "players": int, "rows_upserted": int}
     """

@@ -14,6 +14,10 @@ from typing import Any, Dict, List, Optional
 
 from bson import ObjectId
 
+from services.live_scoring_schedule import (
+    FINISHED_STATES, first_final_time, next_poll_delay, should_refetch_finished,
+)
+
 logger = logging.getLogger("live_scoring")
 
 POLL_INTERVAL_SEC = 60
@@ -107,8 +111,16 @@ async def _apply_player_updates(db, game_id: int, gm_type: int, game_state: str,
         await db.players.update_one({"nhl_id": p["nhl_id"]}, update)
 
 
+def _as_utc(value):
+    """Mongo hands datetimes back without a timezone; the game dates we compare
+    them to carry one. Treat stored values as UTC so the comparison cannot raise."""
+    if isinstance(value, datetime) and value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value
+
+
 def _fantasy_points_from_live(live: Dict[str, Any], is_goalie: bool) -> float:
-    """Use the Dynasty Dreams default scoring weights against live deltas."""
+    """Use the Dynastats Fantasy Sports default scoring weights against live deltas."""
     if is_goalie:
         return round(
             (live.get("wins", 0) or 0) * 5
@@ -206,7 +218,7 @@ async def _recompute_team_live_totals(db):
     async for op in db.player_ownership_periods.find({}):
         key = f"{op['player_id']}:{op['league_id']}"
         _ownership_cache.setdefault(key, []).append(
-            (op["acquired_at"], op.get("released_at"))
+            (_as_utc(op["acquired_at"]), _as_utc(op.get("released_at")))
         )
 
     def _owned_at_game(pid: str, lid: str, game_date_str: str) -> bool:
@@ -310,12 +322,20 @@ async def _recompute_team_live_totals(db):
     return team_deltas
 
 
+def _count_game(summary: Dict[str, Any], game: Dict[str, Any]) -> None:
+    summary["games_processed"] += 1
+    if game.get("type") == 3:
+        summary["playoff_games"] += 1
+    summary["games"].append(game)
+
+
 async def run_once(db, sio=None):
     """Single poll cycle. Returns summary dict for logs/WebSocket broadcast."""
     async def unavailable_summary():
         state = await db.system_state.find_one({"_id": "live_scoring"})
         latest = dict((state or {}).get("latest") or {"date": None, "games": [], "games_processed": 0,
             "players_updated": 0, "playoff_games": 0, "polled_at": None})
+        latest.pop("next_poll_sec", None)   # a failed poll retries at the normal pace
         latest.update(stale=True, error="NHL data unavailable")
         return latest
 
@@ -333,6 +353,7 @@ async def run_once(db, sio=None):
         return await unavailable_summary()
 
     games = sched.get("games", []) or []
+    todays_schedule = list(games)
     today = sched.get("date")
     active_games = [g for g in games if g.get("gameState") in ACTIVE_GAME_STATES]
 
@@ -356,10 +377,19 @@ async def run_once(db, sio=None):
         "games": [],
     }
 
+    now = datetime.now(timezone.utc)
+    summary["next_poll_sec"] = next_poll_delay(todays_schedule, now)
+
     for g in active_games:
         gid = g.get("id")
         gtype = g.get("gameType")
         gstate = g.get("gameState")
+        finished = gstate in FINISHED_STATES
+        record = await db.live_scoring_finals.find_one({"_id": gid}) if finished and gid is not None else None
+        if finished and record and not should_refetch_finished(record, now):
+            # Already fetched; a finished game is only looked at again every few hours for a day.
+            _count_game(summary, record["game"])
+            continue
         try:
             bx = client.game_center.boxscore(game_id=gid)
         except Exception as e:
@@ -368,11 +398,15 @@ async def run_once(db, sio=None):
 
         players = _flatten_boxscore(bx)
         await _apply_player_updates(db, gid, gtype, gstate, players)
-        summary["games_processed"] += 1
-        summary["players_updated"] += len(players)
-        if gtype == 3:
-            summary["playoff_games"] += 1
-        summary["games"].append({
+        if gstate in ("FINAL", "OFF") and gtype in (2, 3) and today:
+            # A finished game goes in the ledger the catch-up reads, so it is
+            # never fetched twice and its date is known to matchup scoring.
+            try:
+                from services.game_catchup import record_game
+                await record_game(db, g, str(today), players)
+            except Exception as e:
+                logger.warning("could not record finished game %s: %s", gid, e)
+        game_summary = {
             "id": gid,
             "state": gstate,
             "type": gtype,
@@ -381,7 +415,16 @@ async def run_once(db, sio=None):
             "home": g.get("homeTeam", {}).get("abbrev"),
             "away_score": (bx.get("awayTeam", {}) or {}).get("score"),
             "home_score": (bx.get("homeTeam", {}) or {}).get("score"),
-        })
+        }
+        summary["players_updated"] += len(players)
+        _count_game(summary, game_summary)
+        if finished and gid is not None:
+            await db.live_scoring_finals.update_one(
+                {"_id": gid},
+                {"$set": {"last_checked_at": now, "game": game_summary},
+                 "$setOnInsert": {"first_final_at": first_final_time(g, now)}},
+                upsert=True,
+            )
 
     team_totals = await _recompute_team_live_totals(db)
     summary["team_totals_updated"] = len(team_totals)
@@ -416,8 +459,9 @@ async def _take_weekly_tank_snapshots(db) -> int:
     snapshots_written = 0
     now = datetime.now(timezone.utc)
     week_ago = now - timedelta(days=7)
-    leagues = await db.leagues.find({}).to_list(500)
-    for league in leagues:
+    # Walk every league: a fixed-size to_list() cap would silently skip
+    # snapshots for leagues past it as the platform grows.
+    async for league in db.leagues.find({}):
         lid = str(league["_id"])
         # Find latest snapshot week for this league
         latest = await db.tank_monitor_weekly.find_one(
@@ -461,8 +505,10 @@ async def _take_weekly_tank_snapshots(db) -> int:
 async def live_scoring_loop(db, sio=None, interval_sec: int = POLL_INTERVAL_SEC):
     logger.info("Live scoring worker started (interval=%ss)", interval_sec)
     while True:
+        delay = interval_sec
         try:
             summary = await run_once(db, sio)
+            delay = summary.get("next_poll_sec") or interval_sec
             logger.info(
                 "Live poll: %s games (%s playoff) / %s players, %s team totals",
                 summary.get("games_processed", 0),
@@ -485,4 +531,4 @@ async def live_scoring_loop(db, sio=None, interval_sec: int = POLL_INTERVAL_SEC)
             raise
         except Exception as e:
             logger.exception("Live scoring poll failed: %s", e)
-        await asyncio.sleep(interval_sec)
+        await asyncio.sleep(delay)

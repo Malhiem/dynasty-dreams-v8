@@ -91,6 +91,7 @@ export default function useTradeBlockData({
     () =>
       (liveItems || []).map((it: any, idx: number) => ({
         id: it._id || idx,
+        playerId: it.player_id ? String(it.player_id) : undefined,
         name: it.name || "Unknown",
         position: it.position || "—",
         team: it.nhl_team || (it.item_type === "pick" ? "Own" : ""),

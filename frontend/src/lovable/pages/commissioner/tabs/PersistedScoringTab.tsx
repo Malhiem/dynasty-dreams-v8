@@ -3,6 +3,8 @@ import { toast } from "sonner";
 import api, { formatApiError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { scoringCategories } from "../data/commissionerData";
+import RotoSettingsPanel from "@/components/RotoSettingsPanel";
+import { scoringFamily, usesPointValues } from "@/lovable/components/admin/scoringFamily";
 import ScoringTab from "./ScoringTab";
 
 type Setting = { enabled: boolean; points: number };
@@ -70,6 +72,15 @@ export default function PersistedScoringTab({ activeLeague, reloadLeague, Goalie
     finally { setSaving(false); }
   };
 
+  // Category leagues are decided on stat categories, not points: no point values to set.
+  const family = scoringFamily(activeLeague);
+  if (!usesPointValues(family)) return <div className="space-y-3" data-testid={`scoring-${family}`}>
+    <p className="text-sm text-muted-foreground">
+      This league's scoring format is decided on stat categories, so there are no point values to set.
+      Choose the categories below{family === "categories" ? " (each weekly matchup is won on the categories you pick)" : ""}.
+    </p>
+    <RotoSettingsPanel leagueId={leagueId} matchups={family === "categories"} />
+  </div>;
   if (loaded?.leagueId !== leagueId) return error ? <div role="alert">
     {error} <Button onClick={() => setAttempt(n => n + 1)}>Retry loading scoring</Button>
   </div> : <p role="status">Loading scoring settings…</p>;

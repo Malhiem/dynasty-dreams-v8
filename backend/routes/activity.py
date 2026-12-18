@@ -11,8 +11,10 @@ would force a sprawling import refactor for no architectural gain.
 """
 from typing import Optional
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
+
+from routes.draft_access import league_member
 
 router = APIRouter()
 _deps: dict = {}
@@ -22,7 +24,7 @@ def setup(deps: dict) -> None:
     _deps.update(deps)
 
 
-@router.get("/activity/{league_id}")
+@router.get("/activity/{league_id}", dependencies=[Depends(league_member(_deps))])
 async def get_activity_feed(
     league_id: str,
     event_type: Optional[str] = None,
@@ -57,7 +59,7 @@ async def get_activity_feed(
     }
 
 
-@router.get("/leagues/{league_id}/transactions")
+@router.get("/leagues/{league_id}/transactions", dependencies=[Depends(league_member(_deps))])
 async def get_league_transactions(
     league_id: str,
     limit: int = 30,
@@ -141,7 +143,8 @@ async def get_league_transactions(
         else:
             query["$or"] = pos_clauses
 
-    cursor = db.activity_feed.find(query).sort("created_at", -1).limit(max(1, min(limit, 500)))
+    limit = max(1, min(limit, 500))  # cap per request; the league page asks for 200
+    cursor = db.activity_feed.find(query).sort("created_at", -1).limit(limit)
     items = await cursor.to_list(limit)
     out = []
     for it in items:
@@ -200,12 +203,13 @@ def _summarize_assets(assets: list[dict]) -> list[str]:
     return out
 
 
-@router.get("/leagues/{league_id}/trade-history")
+@router.get("/leagues/{league_id}/trade-history", dependencies=[Depends(league_member(_deps))])
 async def get_league_trade_history(
     league_id: str,
     status: Optional[str] = "executed",
     team_id: Optional[str] = None,
     position: Optional[str] = None,
+    season: Optional[int] = None,
     limit: int = 50,
 ):
     """Returns trade rows for the League History Trades view.
@@ -215,14 +219,19 @@ async def get_league_trade_history(
       - `team_id`:  rows where the team is proposer OR target.
       - `position`: matches any asset.player.position on either side
                     (C / W / D / G; W matches LW + RW).
+      - `season`:   a vetoed trade is stamped with the league's season year when it is vetoed; executed rows (which
+                    carry no season stamp) are matched by the year they were processed.
       - `limit`:    1..500, default 50.
     """
     db = _deps["db"]
     if status not in ("executed", "vetoed"):
         status = "executed"
     query: dict = {"league_id": league_id, "status": status}
+    if season:
+        query["$and"] = [{"$or": [{"season_year": int(season)},
+                                  {"season_year": {"$exists": False}, "processed_at": {"$regex": f"^{int(season)}"}}]}]
     if team_id:
-        query["$or"] = [{"proposer_team_id": team_id}, {"target_team_id": team_id}]
+        query.setdefault("$and", []).append({"$or": [{"proposer_team_id": team_id}, {"target_team_id": team_id}]})
 
     rows = (
         await db.trades.find(query)
@@ -266,6 +275,8 @@ async def get_league_trade_history(
                 (a.get("position") or "").upper() for a in requested if (a or {}).get("position")
             ],
             "veto_count": int(votes.get("veto") or 0),
+            "veto_resolution": t.get("veto_resolution"),
+            "season_year": t.get("season_year"),
             "approve_count": int(votes.get("approve") or 0),
             "voters_total": len(votes.get("choices") or {}),
             "submitted_at": t.get("submitted_at"),
@@ -273,7 +284,14 @@ async def get_league_trade_history(
             "message": t.get("message"),
             "conditional": bool(t.get("conditional")),
         })
-    return {"league_id": league_id, "status": status, "trades": out, "count": len(out)}
+    # seasons that have trades of this kind, for the season filter (a vetoed trade carries its season; an executed one is
+    # dated by when it processed)
+    seasons: set = set()
+    async for t in db.trades.find({"league_id": league_id, "status": status}, {"season_year": 1, "processed_at": 1}):
+        year = t.get("season_year") or str(t.get("processed_at") or "")[:4]
+        if str(year).isdigit():
+            seasons.add(int(year))
+    return {"league_id": league_id, "status": status, "trades": out, "count": len(out), "seasons": sorted(seasons, reverse=True)}
 
 
 
@@ -284,7 +302,7 @@ class _LeagueChatBody(BaseModel):
     text: str
 
 
-@router.post("/activity/{league_id}/chat")
+@router.post("/activity/{league_id}/chat", dependencies=[Depends(league_member(_deps))])
 async def post_league_chat(league_id: str, input: _LeagueChatBody, request: Request):
     """Legacy activity-feed chat — appends a 'chat' event to the league
     activity feed. Distinct from /chat/* channels; preserved for the

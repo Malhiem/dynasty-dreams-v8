@@ -9,7 +9,7 @@ from typing import List, Optional, Literal
 
 from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from utils.roster_rules import check_position_breakdown_within_caps
 from routes.league_guards import require_league_member, verify_team_in_league
@@ -106,6 +106,7 @@ class LeagueResponse(BaseModel):
     keepers_allowed: int
     entry_fee: Optional[float]
     is_private: bool
+    elo_enabled: bool = True      # False: the league is left out of skill ratings (ELO)
     status: str
     invite_code: Optional[str] = None
     created_at: datetime
@@ -191,6 +192,10 @@ class LeagueResponse(BaseModel):
     playoff_roto_seed_bonuses: Optional[dict] = None
     playoff_roto_fresh_totals: Optional[bool] = None
     playoff_seeding_method: Optional[str] = None
+    standings_tiebreakers: Optional[List[str]] = None
+    playoff_tiebreakers: Optional[List[str]] = None
+    standings_points: Optional[dict] = None
+    trophies_enabled: Optional[dict] = None
     playoff_custom_matchups: Optional[List[dict]] = None
     consolation_teams: Optional[int] = None
     consolation_seeding_method: Optional[str] = None
@@ -319,6 +324,7 @@ async def create_league(input: LeagueCreate, request: Request):
         keepers_allowed=league_doc["keepers_allowed"],
         entry_fee=league_doc["entry_fee"],
         is_private=league_doc["is_private"],
+        elo_enabled=league_doc.get("elo_enabled") is not False,
         status=league_doc["status"],
         invite_code=league_doc.get("invite_code"),
         created_at=league_doc["created_at"],
@@ -347,6 +353,7 @@ def _league_to_response(league: dict) -> LeagueResponse:
         keepers_allowed=league["keepers_allowed"],
         entry_fee=league.get("entry_fee"),
         is_private=league["is_private"],
+        elo_enabled=league.get("elo_enabled") is not False,
         status=league["status"],
         invite_code=league.get("invite_code"),
         created_at=league["created_at"],
@@ -420,6 +427,10 @@ def _league_to_response(league: dict) -> LeagueResponse:
         playoff_roto_seed_bonuses=league.get("playoff_roto_seed_bonuses"),
         playoff_roto_fresh_totals=league.get("playoff_roto_fresh_totals", True),
         playoff_seeding_method=league.get("playoff_seeding_method"),
+        standings_tiebreakers=league.get("standings_tiebreakers"),
+        playoff_tiebreakers=league.get("playoff_tiebreakers"),
+        standings_points=league.get("standings_points"),
+        trophies_enabled=league.get("trophies_enabled"),
         playoff_custom_matchups=league.get("playoff_custom_matchups"),
         consolation_teams=league.get("consolation_teams"),
         consolation_seeding_method=league.get("consolation_seeding_method"),
@@ -611,31 +622,29 @@ def _score(team: dict) -> float:
     return float(team.get("points_for", 0) or 0) + float(team.get("live_points", 0) or 0)
 
 
-def _rank_teams(teams: List[dict]) -> List[dict]:
-    """Sort teams by W desc, PF desc. Deterministic tiebreaker on team _id
-    so that two consecutive ranks (e.g. matchup-gen + bracket-render) agree
-    even when many teams share 0-0 records.
-    """
-    return sorted(
-        teams,
-        key=lambda t: (
-            -(t.get("wins", 0) or 0),
-            -_score(t),
-            str(t.get("_id") or ""),
-        ),
-    )
+def _rank_teams(teams: List[dict], h2h=None, league=None, universe=None) -> List[dict]:
+    """Standings order (see `services/standings_rank.py`). Pass `h2h` from
+    `load_head_to_head` so ties on wins are broken by results between the tied teams."""
+    from services.standings_rank import rank_teams
+    return rank_teams(teams, h2h, league, universe)
 
 
-def _games_back(leader: dict, team: dict) -> float:
-    """NHL-style Games Back. 0.0 for leader."""
-    if leader is None or team is None:
-        return 0.0
-    lw = leader.get("wins", 0) or 0
-    ll = leader.get("losses", 0) or 0
-    tw = team.get("wins", 0) or 0
-    tl = team.get("losses", 0) or 0
-    gb = ((lw - tw) + (tl - ll)) / 2.0
-    return max(0.0, round(gb, 1))
+def _games_back(leader: dict, team: dict, league: dict = None) -> float:
+    """Games Back (see services/standings_rank.games_back). 0.0 for leader."""
+    from services.standings_rank import games_back
+    return games_back(leader, team, league)
+
+
+def _settled_winner(matchup: dict):
+    """Who won a completed matchup, as the league's scoring format decided it. The stored winner is authoritative
+    (categories won in a category league, a commissioner's mark for a tie); points only when none was stored."""
+    stored = matchup.get("winner")
+    if stored:
+        return stored
+    home, away = float(matchup.get("home_score") or 0), float(matchup.get("away_score") or 0)
+    if matchup.get("home_categories_won") is not None:
+        return None                      # a category tie: nobody advances until the commissioner marks a winner
+    return matchup.get("home_team_id") if home > away else matchup.get("away_team_id") if away > home else None
 
 
 # ─── Endpoints ───────────────────────────────────────────────
@@ -650,13 +659,16 @@ async def get_standings(league_id: str, request: Request):
     _recompute_team_salary_used = _deps["_recompute_team_salary_used"]
 
     teams = await db.teams.find({"league_id": league_id}).to_list(100)
+    from services.standings_rank import (is_category_league, load_head_to_head, standings_basis, standings_points,
+                                          standings_points_rule)
+    h2h = await load_head_to_head(db, league_id)
 
     league = await db.leagues.find_one({"_id": ObjectId(league_id)})
     cap_enabled = bool((league or {}).get("salary_cap_enabled"))
     league_cap = float((league or {}).get("salary_cap") or 0.0)
 
     # ─── Overall ranking ─────────────────────────────────
-    overall_ranked = _rank_teams(teams)
+    overall_ranked = _rank_teams(teams, h2h, league)
     overall_leader = overall_ranked[0] if overall_ranked else None
     overall_rank_by_id = {str(t["_id"]): i + 1 for i, t in enumerate(overall_ranked)}
 
@@ -677,12 +689,12 @@ async def get_standings(league_id: str, request: Request):
 
     div_rank_by_id: dict = {}
     for div_name, div_teams in divisions_map.items():
-        for i, t in enumerate(_rank_teams(div_teams)):
+        for i, t in enumerate(_rank_teams(div_teams, h2h, league, teams)):
             div_rank_by_id[str(t["_id"])] = i + 1
 
     conf_rank_by_id: dict = {}
     for conf_name, conf_teams in conferences_map.items():
-        for i, t in enumerate(_rank_teams(conf_teams)):
+        for i, t in enumerate(_rank_teams(conf_teams, h2h, league, teams)):
             conf_rank_by_id[str(t["_id"])] = i + 1
 
     # ─── Build rows ──────────────────────────────────────
@@ -731,14 +743,14 @@ async def get_standings(league_id: str, request: Request):
         else:
             movement = "same"
 
-        gb = _games_back(overall_leader, team)
+        gb = _games_back(overall_leader, team, league)
         gb_division = 0.0
         division_leader = None
         if team.get("division"):
-            div_teams_sorted = _rank_teams(divisions_map.get(team["division"], []))
+            div_teams_sorted = _rank_teams(divisions_map.get(team["division"], []), h2h, league, teams)
             if div_teams_sorted:
                 division_leader = div_teams_sorted[0]
-                gb_division = _games_back(division_leader, team)
+                gb_division = _games_back(division_leader, team, league)
 
         standings.append({
             "rank": overall_rank,
@@ -759,6 +771,11 @@ async def get_standings(league_id: str, request: Request):
             "ties": team.get("ties", 0),
             "points_for": team.get("points_for", 0),
             "points_against": team.get("points_against", 0),
+            # Categories won-lost-tied, for category leagues only.
+            "category_record": ({"wins": int(team.get("category_wins") or 0), "losses": int(team.get("category_losses") or 0),
+                                 "ties": int(team.get("category_ties") or 0)} if is_category_league(league) else None),
+            "standings_points": standings_points(team, league) if is_category_league(league) else None,
+            "ranked_on_categories": is_category_league(league) and standings_basis(league) == "category_record",
             "games_back": gb,
             "games_back_division": gb_division,
             "salary_cap_enabled": cap_enabled,
@@ -770,11 +787,41 @@ async def get_standings(league_id: str, request: Request):
 
     return {
         "standings": standings,
+        "standings_basis": standings_basis(league),
+        "standings_points_rule": standings_points_rule(league) if is_category_league(league) else None,
         "has_divisions": has_divisions,
         "has_conferences": has_conferences,
         "divisions": sorted(divisions_map.keys()),
         "conferences": sorted(conferences_map.keys()),
     }
+
+
+@router.get("/leagues/{league_id}/playoff-standings")
+async def get_playoff_standings(league_id: str, request: Request):
+    """Playoff (and consolation) record per team, kept apart from the regular-season standings."""
+    db = _deps["db"]
+    user = await _deps["get_current_user"](request)
+    league = await require_league_member(db, user, league_id)
+    teams = await db.teams.find({"league_id": league_id}).to_list(100)
+    from services.standings_rank import is_category_league, load_head_to_head
+    seeds = {str(t["_id"]): i + 1 for i, t in enumerate(_rank_teams(teams, await load_head_to_head(db, league_id), league))}
+
+    def stage(team: dict, prefix: str) -> dict:
+        return {"wins": int(team.get(prefix + "wins") or 0), "losses": int(team.get(prefix + "losses") or 0),
+                "ties": int(team.get(prefix + "ties") or 0),
+                "points_for": round(float(team.get(prefix + "points_for") or 0), 2),
+                "points_against": round(float(team.get(prefix + "points_against") or 0), 2)}
+
+    rows = []
+    for t in teams:
+        playoff, consolation = stage(t, "playoff_"), stage(t, "consolation_")
+        if not (playoff["wins"] + playoff["losses"] + playoff["ties"] + consolation["wins"] + consolation["losses"] + consolation["ties"]):
+            continue
+        rows.append({"team_id": str(t["_id"]), "team_name": t.get("name"), "team_abbr": t.get("logo_abbr"),
+                     "team_logo_url": t.get("logo_url"), "seed": seeds.get(str(t["_id"])),
+                     "playoff": playoff, "consolation": consolation})
+    rows.sort(key=lambda r: (-r["playoff"]["wins"], r["playoff"]["losses"], -r["playoff"]["points_for"], r["seed"] or 99))
+    return {"standings": rows, "category_league": is_category_league(league)}
 
 
 @router.get("/leagues/{league_id}/divisions")
@@ -1189,7 +1236,7 @@ async def reset_setup_wizard(league_id: str, request: Request):
     return {"setup_wizard_complete": False}
 
 
-def _build_consolation_block(league: dict, teams: list, team_to_slot_fn, playoff_size: int) -> dict | None:
+def _build_consolation_block(league: dict, teams: list, team_to_slot_fn, playoff_size: int, h2h=None) -> dict | None:
     """Iter 196 (Task C) — build a consolation-bracket payload from the
 
     Output shape mirrors the main bracket (`rounds`, `seeds`) so the
@@ -1197,10 +1244,12 @@ def _build_consolation_block(league: dict, teams: list, team_to_slot_fn, playoff
     """
     if not league.get("consolation_enabled"):
         return None
-    ranked = _rank_teams(teams)
+    ranked = _rank_teams(teams, h2h, league)
     if len(ranked) <= playoff_size:
         return None
     available = ranked[playoff_size:]
+    if len(available) < 2:
+        return None  # a single team below the cut has nobody to play
     requested = league.get("consolation_teams")
     try:
         requested = int(requested) if requested is not None else len(available)
@@ -1212,8 +1261,6 @@ def _build_consolation_block(league: dict, teams: list, team_to_slot_fn, playoff
     while pow2 * 2 <= consolation_size:
         pow2 *= 2
     consolation_size = pow2
-    if consolation_size < 2:
-        return None
 
     # Seed within consolation: seed 1 = best record among non-playoff teams
     cons_teams = available[:consolation_size]
@@ -1374,6 +1421,8 @@ async def get_playoff_bracket(league_id: str, request: Request):
         return {"rounds": [], "playoff_teams": [], "bye_teams": [], "status": "disabled"}
 
     teams = await db.teams.find({"league_id": league_id}).to_list(100)
+    from services.standings_rank import load_head_to_head
+    h2h = await load_head_to_head(db, league_id)
     total = len(teams)
     if total < 2:
         return {"rounds": [], "playoff_teams": [], "bye_teams": [], "status": "insufficient_teams"}
@@ -1394,7 +1443,7 @@ async def get_playoff_bracket(league_id: str, request: Request):
     playoff_size = min(playoff_size, total)
 
     # Helper used by both the actual-bracket and projected-bracket branches
-    seeded_for_helper = _rank_teams(teams)[:playoff_size]
+    seeded_for_helper = _rank_teams(teams, h2h, league)[:playoff_size]
     overall_leader = seeded_for_helper[0] if seeded_for_helper else None
 
     def _team_to_slot(t: dict, seed: int) -> dict:
@@ -1417,7 +1466,7 @@ async def get_playoff_bracket(league_id: str, request: Request):
             "losses": t.get("losses", 0),
             "ties": t.get("ties", 0),
             "points_for": round(float(t.get("points_for", 0) or 0), 2),
-            "games_back": _games_back(overall_leader, t),
+            "games_back": _games_back(overall_leader, t, league),
         }
 
     # ── Iter 104: if persisted playoff matchups exist (generated via iter-102),
@@ -1430,7 +1479,7 @@ async def get_playoff_bracket(league_id: str, request: Request):
     }).to_list(200)
     if persisted_playoff:
         team_lookup = {str(t["_id"]): t for t in teams}
-        ranked = _rank_teams(teams)
+        ranked = _rank_teams(teams, h2h, league)
         seed_lookup = {str(t["_id"]): idx + 1 for idx, t in enumerate(ranked)}
 
         def _slot_from_team_id(tid):
@@ -1492,10 +1541,7 @@ async def get_playoff_bracket(league_id: str, request: Request):
                 status = m.get("status", "scheduled")
                 projected_winner = None
                 if status in ("completed", "final") and home_score is not None and away_score is not None:
-                    if float(home_score) > float(away_score):
-                        projected_winner = m.get("home_team_id")
-                    elif float(away_score) > float(home_score):
-                        projected_winner = m.get("away_team_id")
+                    projected_winner = _settled_winner(m)
                 elif hs and ls:
                     projected_winner = hs["team_id"]  # projection = higher seed
                 matchups_out.append({
@@ -1506,6 +1552,9 @@ async def get_playoff_bracket(league_id: str, request: Request):
                     "status": status if status != "scheduled" else "actual",
                     "home_score": home_score,
                     "away_score": away_score,
+                    "home_categories_won": m.get("home_categories_won"),
+                    "away_categories_won": m.get("away_categories_won"),
+                    "decided_by_tiebreaker": bool(m.get("decided_by_tiebreaker")),
                     "week": m.get("week"),
                     "home_team_id": str(m.get("home_team_id")) if m.get("home_team_id") else None,
                     "away_team_id": str(m.get("away_team_id")) if m.get("away_team_id") else None,
@@ -1520,7 +1569,7 @@ async def get_playoff_bracket(league_id: str, request: Request):
             for slot in (mu.get("high_seed"), mu.get("low_seed")):
                 if slot:
                     r1_teams.add(slot["team_id"])
-        seeded = _rank_teams(teams)[:playoff_size]
+        seeded = _rank_teams(teams, h2h, league)[:playoff_size]
         playoff_teams_out = [_team_to_slot(t, i + 1) for i, t in enumerate(seeded)]
         bye_teams_out = [pt for pt in playoff_teams_out if pt["team_id"] not in r1_teams]
         if rounds_built and bye_teams_out:
@@ -1561,7 +1610,7 @@ async def get_playoff_bracket(league_id: str, request: Request):
 
         # Iter 196 — annotate per-round length + emit consolation
         _annotate_rounds_with_week_lengths(rounds_built, league.get("playoff_week_lengths"))
-        consolation_block = _build_consolation_block(league, teams, _team_to_slot, playoff_size)
+        consolation_block = _build_consolation_block(league, teams, _team_to_slot, playoff_size, h2h)
 
         # Iter 197 — derive champion from the final round's completed matchup
         # (if any) + attach the persisted prize distribution.
@@ -1584,7 +1633,7 @@ async def get_playoff_bracket(league_id: str, request: Request):
         }
 
     # Seed by overall rank
-    seeded = _rank_teams(teams)[:playoff_size]
+    seeded = _rank_teams(teams, h2h, league)[:playoff_size]
 
     playoff_teams_out = [_team_to_slot(t, i + 1) for i, t in enumerate(seeded)]
 
@@ -1655,42 +1704,9 @@ async def get_playoff_bracket(league_id: str, request: Request):
             "matchups": [_make_matchup(playoff_teams_out[0], playoff_teams_out[1])],
         })
 
-    # Overlay actual playoff matchups if they exist for this league
-    actual_matchups = await db.matchups.find({
-        "league_id": league_id,
-        "is_playoff": True,
-    }).to_list(50)
-    actual_by_pair: dict = {}
-    for m in actual_matchups:
-        key = tuple(sorted([m.get("home_team_id"), m.get("away_team_id")]))
-        actual_by_pair[key] = m
-
-    for rd in rounds:
-        for mu in rd["matchups"]:
-            hs = mu.get("high_seed")
-            ls = mu.get("low_seed")
-            if not hs or not ls:
-                continue
-            key = tuple(sorted([hs["team_id"], ls["team_id"]]))
-            a = actual_by_pair.get(key)
-            if a:
-                mu["status"] = a.get("status", "scheduled")
-                mu["home_score"] = a.get("home_score")
-                mu["away_score"] = a.get("away_score")
-                mu["week"] = a.get("week")
-                # Winner (if finalized)
-                if a.get("status") in ("completed", "final"):
-                    home = a.get("home_team_id")
-                    hs_s = float(a.get("home_score") or 0)
-                    as_s = float(a.get("away_score") or 0)
-                    if hs_s > as_s:
-                        mu["projected_winner"] = home
-                    elif as_s > hs_s:
-                        mu["projected_winner"] = a.get("away_team_id")
-
     # Iter 196 — annotate per-round length + emit consolation
     _annotate_rounds_with_week_lengths(rounds, league.get("playoff_week_lengths"))
-    consolation_block = _build_consolation_block(league, teams, _team_to_slot, playoff_size)
+    consolation_block = _build_consolation_block(league, teams, _team_to_slot, playoff_size, h2h)
 
     return {
         "league_id": league_id,
@@ -1698,7 +1714,7 @@ async def get_playoff_bracket(league_id: str, request: Request):
         "playoff_teams": playoff_teams_out,
         "bye_teams": bye_teams_out,
         "rounds": rounds,
-        "status": "actual" if actual_matchups else "projected",
+        "status": "projected",
         "seeding_method": league.get("playoff_seeding_method") or "high_vs_low",
         "playoff_format": league.get("playoff_format") or "h2h_matchup",
         "playoff_week_lengths": league.get("playoff_week_lengths") or {},
@@ -1904,8 +1920,11 @@ async def update_cap_settings(league_id: str, payload: CapSettingsUpdate, reques
     if payload.cap_floor_year_plus_2_tentative is not None:
         updates["cap_floor_year_plus_2_tentative"] = bool(payload.cap_floor_year_plus_2_tentative)
 
-    # Preserve legacy disable-both behavior unless floor-only is explicit.
-    if payload.salary_cap_enabled is False and payload.cap_floor_enabled is not True:
+    # No cap, no floor: the floor only exists alongside an enabled cap, so a
+    # disabled cap always wins over any floor settings in the same request, and
+    # a floor cannot be switched on while the league has no cap.
+    cap_will_be_enabled = updates.get("salary_cap_enabled", league.get("salary_cap_enabled"))
+    if payload.salary_cap_enabled is False or (not cap_will_be_enabled and (payload.cap_floor_enabled is not None or payload.cap_floor is not None)):
         updates["cap_floor_enabled"] = False
         updates["cap_floor"] = None
         updates["cap_floor_year_plus_1"] = None
@@ -2003,6 +2022,7 @@ async def get_premium_status(league_id: str, request: Request):
 # provided keys are written. Audit log captures the diff with actor + role.
 class LeagueUpdate(BaseModel):
     is_private: Optional[bool] = None
+    elo_enabled: Optional[bool] = None
     name: Optional[str] = Field(default=None, max_length=120)
     # Roster shape
     roster_spots: Optional[int] = Field(default=None, ge=10, le=100)
@@ -2029,7 +2049,47 @@ class LeagueUpdate(BaseModel):
     roto_categories: Optional[list[str]] = None
     roto_period_length_weeks: Optional[int] = Field(default=None, ge=0, le=52)
     roto_tiebreak: Optional[str] = None
+    # Order of the tiebreakers after wins for standings, seeding and division crowns
+    # (see services/standings_rank.TIEBREAKER_OPTIONS).
+    standings_tiebreakers: Optional[list[str]] = None
+    playoff_tiebreakers: Optional[list[str]] = None
+    standings_points: Optional[dict] = None
+    # Trophy key -> on/off (see services/trophies.TROPHIES); a missing key is on.
+    trophies_enabled: Optional[dict] = None
     roto_playoffs_enabled: Optional[bool] = None
+
+    @field_validator("trophies_enabled")
+    @classmethod
+    def _known_trophies(cls, value):
+        from services.trophies import valid_toggles, TROPHIES
+        if value is not None and not valid_toggles(value):
+            raise ValueError("trophies_enabled must map these trophies to true or false: " + ", ".join(TROPHIES))
+        return value
+
+    @field_validator("standings_points")
+    @classmethod
+    def _known_standings_points(cls, value):
+        from services.standings_rank import valid_standings_points
+        if value is not None and not valid_standings_points(value):
+            raise ValueError("standings_points must give win, tie and loss values between 0 and 10")
+        return value
+
+    @field_validator("standings_tiebreakers")
+    @classmethod
+    def _known_unique_tiebreakers(cls, value):
+        from services.standings_rank import valid_tiebreakers, TIEBREAKER_OPTIONS
+        if value is not None and not valid_tiebreakers(value):
+            raise ValueError("standings_tiebreakers must list each of " + ", ".join(TIEBREAKER_OPTIONS) + " at most once")
+        return value
+
+    @field_validator("playoff_tiebreakers")
+    @classmethod
+    def _known_unique_playoff_tiebreakers(cls, value):
+        from services.standings_rank import valid_tiebreakers, TIEBREAKER_OPTIONS, HIGHER_SEED
+        if value is not None and not valid_tiebreakers(value, {HIGHER_SEED: "", **TIEBREAKER_OPTIONS}):
+            raise ValueError("playoff_tiebreakers must list each of " + ", ".join([HIGHER_SEED, *TIEBREAKER_OPTIONS]) + " at most once")
+        return value
+
     roto_auto_recompute: Optional[bool] = None
     keepers_allowed: Optional[int] = Field(default=None, ge=0, le=30)
     entry_fee: Optional[float] = Field(default=None, ge=0)
@@ -2152,14 +2212,14 @@ class LeagueUpdate(BaseModel):
 
 
 _LEAGUE_UPDATE_ALLOWED = {
-    "is_private", "name", "roster_spots", "bench_spots", "minors_spots",
+    "is_private", "elo_enabled", "name", "roster_spots", "bench_spots", "minors_spots",
     # Iter 228m — Split Minors pool into skater + goalie sub-pools.
     "minors_split_enabled", "minors_skater_spots", "minors_goalie_spots",
     "scoring_format", "max_teams", "keepers_allowed", "entry_fee",
     # Iter 232N.83 — Duplicate-player mode toggle.
     "allow_duplicate_players",
     # Iter 232N.86 — Rotisserie configuration.
-    "roto_categories", "roto_period_length_weeks", "roto_tiebreak",
+    "roto_categories", "roto_period_length_weeks", "roto_tiebreak", "standings_tiebreakers", "playoff_tiebreakers", "standings_points", "trophies_enabled",
     "roto_playoffs_enabled", "roto_auto_recompute",
     "trade_review_period_hours", "trade_veto_threshold_pct", "trade_deadline_week",
     "trade_deadline_at",
@@ -2244,6 +2304,20 @@ async def update_league(league_id: str, payload: LeagueUpdate, request: Request)
         if new_val != old_val:
             update[field] = new_val
             diff[field] = {"from": old_val, "to": new_val}
+
+    if update.get("standings_tiebreakers") is not None:
+        from services.standings_rank import options_for, valid_tiebreakers
+        effective = {**league, **update}
+        if not valid_tiebreakers(update["standings_tiebreakers"], options_for(effective)):
+            raise HTTPException(status_code=400, detail="Those tiebreakers are not available for this league's scoring format: "
+                                + ", ".join(options_for(effective)))
+
+    if update.get("playoff_tiebreakers") is not None:
+        from services.standings_rank import playoff_options_for, valid_tiebreakers
+        effective = {**league, **update}
+        if not valid_tiebreakers(update["playoff_tiebreakers"], playoff_options_for(effective)):
+            raise HTTPException(status_code=400, detail="Those playoff tiebreakers are not available for this league's scoring format: "
+                                + ", ".join(playoff_options_for(effective)))
 
     # Iter 232N.83 — Enforce the max_teams > 32 → duplicate-mode gate on
     # both create + update paths so admins can't sneak a 100-team league
@@ -2444,6 +2518,12 @@ async def update_league(league_id: str, payload: LeagueUpdate, request: Request)
 
     if update:
         await db.leagues.update_one({"_id": league["_id"]}, {"$set": update})
+        if update.get("scoring_format") in ("h2h-categories", "h2h-each"):
+            # Make sure every team's category record is there to rank on, including weeks closed earlier.
+            from services.category_record import rebuild_category_record
+            await rebuild_category_record(db, str(league["_id"]))
+        from services.league_settings_history import record_settings_change
+        await record_settings_change(db, league_id, user, "commissioner" if is_comm else "co_commissioner", diff)
         await db.audit_log.insert_one({
             "league_id": league_id,
             "actor_id": user["_id"],
@@ -2497,9 +2577,10 @@ async def update_league(league_id: str, payload: LeagueUpdate, request: Request)
         "is_private": bool(fresh.get("is_private")),
     }
     for key in _LEAGUE_UPDATE_ALLOWED:
-        if key in ("name", "is_private"):
+        if key in ("name", "is_private", "elo_enabled"):
             continue
         out[key] = fresh.get(key)
+    out["elo_enabled"] = fresh.get("elo_enabled") is not False
     return out
 
 

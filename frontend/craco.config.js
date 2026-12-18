@@ -2,9 +2,10 @@
 const path = require("path");
 require("dotenv").config();
 
-// Check if we're in development/preview mode (not production build)
-// Craco sets NODE_ENV=development for start, NODE_ENV=production for build
-const isDevServer = process.env.NODE_ENV !== "production";
+// Only the dev server (`craco start`, NODE_ENV=development) gets the visual-edits instrumentation. Production builds
+// and the jest run (NODE_ENV=test) must not: it wraps text in extra elements and adds x-* attributes, which breaks
+// tests that read rendered markup, but only where the package is installed (CI), not on a machine without it.
+const isDevServer = process.env.NODE_ENV === "development";
 
 // Environment variable overrides
 const config = {
@@ -30,6 +31,12 @@ let webpackConfig = {
         "react-hooks/rules-of-hooks": "error",
         "react-hooks/exhaustive-deps": "warn",
       },
+    },
+  },
+  // Lets `npm test` resolve the same `@/` imports the app uses.
+  jest: {
+    configure: {
+      moduleNameMapper: { '^@/(.*)$': '<rootDir>/src/$1' },
     },
   },
   webpack: {

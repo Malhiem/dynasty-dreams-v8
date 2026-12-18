@@ -28,6 +28,7 @@ import DivisionsStep from "./wizard/DivisionsStep";
 import ScheduleStep from "./wizard/ScheduleStep";
 import TradesStep from "./wizard/TradesStep";
 import GenerateStep from "./wizard/GenerateStep";
+import { SCORING_FORMAT_LABELS } from "@/lovable/components/admin/scoringFormats";
 
 // Iter 225 — Robust extractor for the assorted `detail` shapes the
 // backend returns (string, Pydantic-422 list, or our custom
@@ -116,7 +117,7 @@ export default function SetupWizard({ open, onClose, leagueId, onComplete }) {
   // Iter 226 — Title-case label helpers shared by the wizard and the
   // backend persistence (which still stores enum-style lowercase ids).
   const FORMAT_LABELS = { dynasty: "Dynasty", keeper: "Keeper", redraft: "Redraft" };
-  const SCORING_LABELS = { head_to_head: "Head to Head", roto: "Roto", points: "Points" };
+  const SCORING_LABELS = SCORING_FORMAT_LABELS;
 
   // Salary cap + retention
   const [capEnabled, setCapEnabled] = useState(false);

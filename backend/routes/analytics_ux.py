@@ -19,6 +19,7 @@ from collections import Counter
 
 from fastapi import APIRouter, HTTPException, Request, Query
 
+from utils.http_errors import json_object
 router = APIRouter(prefix="/analytics-ux", tags=["analytics-ux"])
 _deps: dict = {}
 
@@ -43,7 +44,7 @@ async def _require_admin(request: Request) -> dict:
 async def record_pageview(request: Request):
     """Fire-and-forget. Body: { path, ref_path, session_id, viewport, device }
     Auth optional — if a user is logged in we attach user_id."""
-    body = await request.json()
+    body = await json_object(request)
     user_id = None
     try:
         u = await _deps["get_current_user"](request)
@@ -69,7 +70,7 @@ async def record_event(request: Request):
     user = await _deps["get_current_user"](request)
     if not user:
         raise HTTPException(status_code=401, detail="Authentication required")
-    body = await request.json()
+    body = await json_object(request)
     event_name = (body.get("event_name") or "").strip()
     if not event_name:
         raise HTTPException(status_code=400, detail="event_name required")
@@ -187,7 +188,6 @@ async def feature_adoption(request: Request, days: int = Query(30, ge=1, le=180)
     db = _db()
     since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
     features = [
-        {"key": "trade_analyzer", "path_regex": "^/trade-analyzer", "event": "trade_analyzer_run"},
         {"key": "league_history", "path_regex": "^/leagues/.*/history|^/league-history", "event": "league_history_view"},
         {"key": "live_scoring", "path_regex": "^/live-scoring", "event": "live_scoring_view"},
         {"key": "trade_block", "path_regex": "^/trade-block", "event": "trade_block_post"},
@@ -242,15 +242,16 @@ async def onboarding_funnel(request: Request, days: int = Query(60, ge=1, le=365
     db = _db()
     since = datetime.now(timezone.utc) - timedelta(days=days)
     since_iso = since.isoformat()
-    total = await db.users.count_documents({"role": {"$ne": "admin"}, "created_at": {"$gte": since_iso}})
+    # Registration stores `created_at` as a datetime; older or imported accounts may hold an ISO string.
+    # Mongo compares only values of the same type, so ask for both.
+    new_users = {"role": {"$ne": "admin"},
+                 "$or": [{"created_at": {"$gte": since}}, {"created_at": {"$gte": since_iso}}]}
+    total = await db.users.count_documents(new_users)
 
-    email_verified = await db.users.count_documents({
-        "role": {"$ne": "admin"}, "created_at": {"$gte": since_iso}, "email_verified": True,
-    })
+    email_verified = await db.users.count_documents({**new_users, "email_verified": True})
     profile_set = await db.users.count_documents({
-        "role": {"$ne": "admin"}, "created_at": {"$gte": since_iso},
-        "$or": [{"avatar_url": {"$exists": True, "$ne": None}},
-                {"favourite_team": {"$exists": True, "$ne": None}}],
+        "$and": [new_users, {"$or": [{"avatar_url": {"$exists": True, "$ne": None}},
+                                     {"favourite_team": {"$exists": True, "$ne": None}}]}],
     })
     # Joined / created a league = has a team
     user_ids_with_team = set()
@@ -258,9 +259,7 @@ async def onboarding_funnel(request: Request, days: int = Query(60, ge=1, le=365
         if t.get("owner_id"):
             user_ids_with_team.add(t["owner_id"])
     new_user_ids = set()
-    async for u in db.users.find(
-        {"role": {"$ne": "admin"}, "created_at": {"$gte": since_iso}}, {"_id": 1},
-    ):
+    async for u in db.users.find(new_users, {"_id": 1}):
         new_user_ids.add(str(u["_id"]))
     joined_league = len(new_user_ids & user_ids_with_team)
     # First lineup set

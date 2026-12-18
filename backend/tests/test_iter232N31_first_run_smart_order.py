@@ -34,11 +34,23 @@ def token():
 def _auth(t: str) -> dict:
     return {"Authorization": f"Bearer {t}"}
 
+def _real_league(token: str) -> str:
+    """The layout routes are league-member routes, so each test needs a league the
+    user actually belongs to (they used to accept any made-up id)."""
+    r = httpx.post(
+        f"{BASE}/api/leagues", headers=_auth(token), timeout=30.0,
+        json={"name": f"lh_{ObjectId()}", "sport": "nhl", "format": "dynasty",
+              "scoring_format": "head_to_head", "max_teams": 8, "is_private": True},
+    )
+    assert r.status_code == 200, r.text
+    return r.json()["id"]
+
+
 
 def test_first_run_completed_defaults_to_false(token):
     """Brand-new user → GET returns first_run_completed: false so the
     client knows it's safe to run smart-arrange."""
-    league_id = str(ObjectId())
+    league_id = _real_league(token)
     res = httpx.get(f"{BASE}/api/users/me/league-home-layout/{league_id}", headers=_auth(token), timeout=30.0)
     assert res.status_code == 200
     assert res.json()["first_run_completed"] is False
@@ -46,7 +58,7 @@ def test_first_run_completed_defaults_to_false(token):
 
 def test_patch_sets_first_run_completed(token):
     """PATCH with first_run_completed:true → GET reads it back true."""
-    league_id = str(ObjectId())
+    league_id = _real_league(token)
     res = httpx.patch(
         f"{BASE}/api/users/me/league-home-layout/{league_id}",
         json={"widget_order": ["pending_trades", "matchups"], "first_run_completed": True},
@@ -62,7 +74,7 @@ def test_patch_sets_first_run_completed(token):
 def test_reset_via_patch_false_re_arms_smart_arrange(token):
     """Once flipped to false via PATCH, the marker sticks off so the
     client can smart-arrange again on the next visit."""
-    league_id = str(ObjectId())
+    league_id = _real_league(token)
     # Latch it true first.
     httpx.patch(
         f"{BASE}/api/users/me/league-home-layout/{league_id}",
@@ -82,7 +94,7 @@ def test_reset_via_patch_false_re_arms_smart_arrange(token):
 def test_first_run_completed_ignores_non_bool(token):
     """Malformed first_run_completed → server ignores the field, other
     updates in the same payload still land."""
-    league_id = str(ObjectId())
+    league_id = _real_league(token)
     res = httpx.patch(
         f"{BASE}/api/users/me/league-home-layout/{league_id}",
         json={"widget_order": ["matchups"], "first_run_completed": "yes"},
@@ -98,8 +110,8 @@ def test_first_run_completed_ignores_non_bool(token):
 def test_first_run_completed_scoped_per_league(token):
     """Latching first_run_completed on league A leaves league B free
     to smart-arrange."""
-    league_a = str(ObjectId())
-    league_b = str(ObjectId())
+    league_a = _real_league(token)
+    league_b = _real_league(token)
     httpx.patch(
         f"{BASE}/api/users/me/league-home-layout/{league_a}",
         json={"first_run_completed": True},

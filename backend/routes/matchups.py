@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 
 from routes import awards as awards_module
 from routes.league_guards import require_league_member, verify_team_in_league
+from services.standings_rank import uses_category_matchups
 
 router = APIRouter()
 _deps: dict = {}
@@ -146,6 +147,7 @@ def _build_playoff_bracket(
     teams: list,
     *,
     is_consolation: bool = False,
+    h2h=None,
 ) -> list:
     """Build playoff (or consolation) matchups across the configured weeks.
 
@@ -223,16 +225,9 @@ def _build_playoff_bracket(
         field_count = len(teams)
     field_count = int(field_count)
 
-    # Use the same ranking as `routes/leagues._rank_teams` so the bracket
-    # display endpoint computes identical seeds.
-    ranked = sorted(
-        teams,
-        key=lambda t: (
-            -(int(t.get("wins", 0) or 0)),
-            -(float(t.get("points_for", 0) or 0) + float(t.get("live_points", 0) or 0)),
-            str(t.get("_id") or ""),
-        ),
-    )
+    # Same ranking as standings (`services/standings_rank.rank_teams`), so seeds match the table.
+    from services.standings_rank import rank_teams
+    ranked = rank_teams(teams, h2h, league)
     if is_consolation:
         # Consolation seeds = teams ranked BELOW the playoff cut
         playoff_count = int(league.get("playoff_teams") or 0)
@@ -680,7 +675,8 @@ async def get_matchups(league_id: str, request: Request, week: Optional[int] = N
         m["_id"] = str(m["_id"])
     matchups = await _resolve_open_slots(db, league_id, matchups)
     from services.h2h_scoring import live_scores
-    matchups = await live_scores(db, league, matchups)
+    from services.matchup_rescore import attach_intervention
+    matchups = attach_intervention(await live_scores(db, league, matchups))
     return matchups
 
 
@@ -700,7 +696,8 @@ async def get_current_week(league_id: str, request: Request):
         m["_id"] = str(m["_id"])
     matchups = await _resolve_open_slots(db, league_id, matchups)
     from services.h2h_scoring import live_scores
-    matchups = await live_scores(db, league, matchups)
+    from services.matchup_rescore import attach_intervention
+    matchups = attach_intervention(await live_scores(db, league, matchups))
     return {"week": current, "matchups": matchups}
 
 
@@ -983,7 +980,8 @@ async def get_week_results(league_id: str, week: int, request: Request):
         m["_id"] = str(m["_id"])
     matchups = await _resolve_open_slots(db, league_id, matchups)
     from services.h2h_scoring import live_scores
-    matchups = await live_scores(db, league, matchups)
+    from services.matchup_rescore import attach_intervention
+    matchups = attach_intervention(await live_scores(db, league, matchups))
     return matchups
 
 
@@ -1017,6 +1015,13 @@ async def simulate_week(input: SimulateWeekRequest, request: Request):
     if any(not ObjectId.is_valid(m.get(f"{side}_team_id", "")) for m in matchups for side in ("home", "away")):
         raise HTTPException(status_code=400, detail="Fill all open schedule slots before simulating this week")
 
+    # Scores are written once and never recomputed, so do not close a week that
+    # is still being played, collected or corrected.
+    from services.week_readiness import week_blockers
+    blockers = await week_blockers(db, league, input.week)
+    if blockers:
+        raise HTTPException(status_code=409, detail="Week is not ready to close: " + " ".join(blockers))
+
     config = await db.scoring_configs.find_one({"league_id": input.league_id})
     scoring_format = league.get("scoring_format", "head_to_head")
 
@@ -1028,26 +1033,8 @@ async def simulate_week(input: SimulateWeekRequest, request: Request):
         pass
 
     async def calc_team_score(team_id):
-        team = await db.teams.find_one({"_id": ObjectId(team_id)})
-        if not team:
-            return 0.0
-        # Game-level allocation: credit only games owned + active at puck drop
-        from utils.scoring_roster import week_to_time_range
-        from utils.game_allocation import allocate_team_period_fpts
-        period_start, period_end = week_to_time_range(league, input.week)
-        if period_start and period_end:
-            alloc = await allocate_team_period_fpts(
-                db, str(team["_id"]), input.league_id,
-                period_start, period_end, config,
-            )
-            return round(alloc["total_fpts"], 1)
-        # Fallback: no season_start_date
-        total = 0.0
-        for pid in (team.get("roster") or []):
-            player = await db.players.find_one({"_id": ObjectId(pid)})
-            if player:
-                total += calculate_fantasy_points(player, config)
-        return round(total, 1)
+        from services.matchup_rescore import week_team_score
+        return await week_team_score(db, league, config, team_id, input.week, calculate_fantasy_points)
 
     results = []
     for m in matchups:
@@ -1061,10 +1048,22 @@ async def simulate_week(input: SimulateWeekRequest, request: Request):
             winner = m["away_team_id"]
 
         category_fields = {}
-        if scoring_format == "h2h-categories":
+        if winner is None and m.get("is_playoff") and not uses_category_matchups({"scoring_format": scoring_format}):
+            # A tied playoff game goes to the team the league's playoff tiebreakers favour; else the commissioner marks it.
+            from services.category_tiebreak import playoff_tie_winner
+            winner = await playoff_tie_winner(db, league, m["home_team_id"], m["away_team_id"])
+            category_fields["decided_by_tiebreaker"] = bool(winner)
+        if uses_category_matchups({"scoring_format": scoring_format}):
             from services.h2h_scoring import category_result
             category_fields = await category_result(db, league, m["home_team_id"], m["away_team_id"], input.week)
             winner = category_fields["winner"]
+            home_score, away_score = category_fields["home_points"], category_fields["away_points"]   # recorded stat points, 1:1
+            category_fields["decided_by_tiebreaker"] = False
+            if not winner and m.get("is_playoff"):
+                # A playoff tie goes to the team the league's tiebreakers rank higher; otherwise the commissioner marks it.
+                from services.category_tiebreak import playoff_tie_winner
+                winner = await playoff_tie_winner(db, league, m["home_team_id"], m["away_team_id"])
+                category_fields["decided_by_tiebreaker"] = bool(winner)
 
         await db.matchups.update_one(
             {"_id": m["_id"]},
@@ -1150,21 +1149,8 @@ async def simulate_week(input: SimulateWeekRequest, request: Request):
                 upsert=True,
             )
 
-        if winner == m["home_team_id"]:
-            await db.teams.update_one({"_id": ObjectId(m["home_team_id"])},
-                                      {"$inc": {"wins": 1, "points_for": home_score, "points_against": away_score}})
-            await db.teams.update_one({"_id": ObjectId(m["away_team_id"])},
-                                      {"$inc": {"losses": 1, "points_for": away_score, "points_against": home_score}})
-        elif winner == m["away_team_id"]:
-            await db.teams.update_one({"_id": ObjectId(m["away_team_id"])},
-                                      {"$inc": {"wins": 1, "points_for": away_score, "points_against": home_score}})
-            await db.teams.update_one({"_id": ObjectId(m["home_team_id"])},
-                                      {"$inc": {"losses": 1, "points_for": home_score, "points_against": away_score}})
-        else:
-            await db.teams.update_one({"_id": ObjectId(m["home_team_id"])},
-                                      {"$inc": {"ties": 1, "points_for": home_score, "points_against": away_score}})
-            await db.teams.update_one({"_id": ObjectId(m["away_team_id"])},
-                                      {"$inc": {"ties": 1, "points_for": away_score, "points_against": home_score}})
+        from services.season_record import count_result
+        await count_result(db, m, home_score, away_score, winner)
 
         # Iter 232N.24 — Fire an XP toast to the winning owner (and any
         # co-owners) as soon as their matchup settles. Best-effort so
@@ -1315,7 +1301,7 @@ async def simulate_week(input: SimulateWeekRequest, request: Request):
                     "score": f"{home_score}-{away_score}",
                     "unlocked_trades": unlocked,
                     "crowned_at": now.isoformat(),
-                })
+                }, room=f"league_{input.league_id}")
             elif bracket == "consolation":
                 await db.teams.update_one({"_id": ObjectId(winner)},
                                           {"$set": {"consolation_won_at": now}})
@@ -1353,7 +1339,7 @@ async def simulate_week(input: SimulateWeekRequest, request: Request):
                     "prize": prize or None,
                     "applied_steps": applied_steps,
                     "crowned_at": now.isoformat(),
-                })
+                }, room=f"league_{input.league_id}")
             elif bracket in ("conference_final", "conference"):
                 await db.teams.update_one({"_id": ObjectId(winner)},
                                           {"$set": {"conference_winner_at": now}})
@@ -1376,7 +1362,7 @@ async def simulate_week(input: SimulateWeekRequest, request: Request):
                     "team_id": winner, "team_name": winner_name,
                     "score": f"{home_score}-{away_score}",
                     "crowned_at": now.isoformat(),
-                })
+                }, room=f"league_{input.league_id}")
             elif bracket in ("division_final", "division"):
                 await db.teams.update_one({"_id": ObjectId(winner)},
                                           {"$set": {"division_winner_at": now}})
@@ -1399,7 +1385,7 @@ async def simulate_week(input: SimulateWeekRequest, request: Request):
                     "team_id": winner, "team_name": winner_name,
                     "score": f"{home_score}-{away_score}",
                     "crowned_at": now.isoformat(),
-                })
+                }, room=f"league_{input.league_id}")
 
         results.append({
             "home": m["home_team_name"],
@@ -1409,6 +1395,10 @@ async def simulate_week(input: SimulateWeekRequest, request: Request):
             "winner": m["home_team_name"] if winner == m["home_team_id"]
                       else m["away_team_name"] if winner else "Tie",
         })
+
+    if uses_category_matchups({"scoring_format": scoring_format}):
+        from services.category_record import rebuild_category_record
+        await rebuild_category_record(db, input.league_id)
 
     if scoring_format == "all_play":
         all_teams = await db.teams.find({"league_id": input.league_id}).to_list(100)
@@ -1440,11 +1430,13 @@ async def simulate_week(input: SimulateWeekRequest, request: Request):
         started = await db.matchups.count_documents({**playoff_query, "status": {"$in": ["completed", "in_progress"]}})
         if not started:
             final_teams = await db.teams.find({"league_id": input.league_id}).to_list(100)
+            from services.standings_rank import load_head_to_head
+            h2h_final = await load_head_to_head(db, input.league_id)
             for consolation in (False, True):
                 prefix = "consolation_" if consolation else "playoff_"
                 if league.get(f"{prefix}seeding_method") == "custom":
                     continue
-                seeded = _build_playoff_bracket(league, final_teams, is_consolation=consolation)
+                seeded = _build_playoff_bracket(league, final_teams, is_consolation=consolation, h2h=h2h_final)
                 first_round = [row for row in seeded if row.get("bracket_round") == 1]
                 if not first_round:
                     continue
@@ -1463,7 +1455,7 @@ async def simulate_week(input: SimulateWeekRequest, request: Request):
     # ─── Division-winner auto-crown ──────────────────────────────
     # Fire when the just-simulated week is the FINAL regular-season week:
     #   last_regular_season_week = max(week) among matchups with is_playoff != True
-    # Uses tiebreakers: (wins desc, division_wins desc, points_for desc).
+    # The crown goes to 1st in the division by the standings ranking (`services/standings_rank.rank_teams`).
     # Idempotent: skips teams that already have `division_winner_at` set.
     try:
         rs_agg = await db.matchups.aggregate([
@@ -1480,26 +1472,13 @@ async def simulate_week(input: SimulateWeekRequest, request: Request):
             divisions_seen = {t.get("division") for t in all_league_teams if t.get("division")}
             if len(divisions_seen) >= 2:
                 now = datetime.now(timezone.utc)
-                # Compute each team's division-win count from completed matchups
+                # Closed matchups, for the head-to-head tiebreakers
                 completed = await db.matchups.find({
                     "league_id": input.league_id,
                     "status": {"$in": ["completed", "final"]},
                 }).to_list(5000)
-                team_div = {str(t["_id"]): t.get("division") for t in all_league_teams}
-                div_wins: dict = {str(t["_id"]): 0 for t in all_league_teams}
-                for mm in completed:
-                    hid = mm.get("home_team_id")
-                    aid = mm.get("away_team_id")
-                    if not hid or not aid:
-                        continue
-                    # Only count intra-division games
-                    if team_div.get(hid) and team_div.get(hid) == team_div.get(aid):
-                        hs = float(mm.get("home_score") or 0)
-                        as_ = float(mm.get("away_score") or 0)
-                        if hs > as_:
-                            div_wins[hid] = div_wins.get(hid, 0) + 1
-                        elif as_ > hs:
-                            div_wins[aid] = div_wins.get(aid, 0) + 1
+                from services.standings_rank import head_to_head, rank_teams
+                h2h = head_to_head(completed)
 
                 for div_name in divisions_seen:
                     div_teams = [t for t in all_league_teams if t.get("division") == div_name]
@@ -1508,15 +1487,7 @@ async def simulate_week(input: SimulateWeekRequest, request: Request):
                     # Skip if someone in this division already crowned this season
                     if any(t.get("division_winner_at") for t in div_teams):
                         continue
-                    div_teams_sorted = sorted(
-                        div_teams,
-                        key=lambda t: (
-                            int(t.get("wins", 0) or 0),
-                            int(div_wins.get(str(t["_id"]), 0) or 0),
-                            float(t.get("points_for", 0.0) or 0.0),
-                        ),
-                        reverse=True,
-                    )
+                    div_teams_sorted = rank_teams(div_teams, h2h, league, all_league_teams)   # 1st in the division, as the standings show it
                     winner_team = div_teams_sorted[0]
                     winner_id = str(winner_team["_id"])
                     winner_name = winner_team.get("name", "Unknown")
@@ -1541,7 +1512,7 @@ async def simulate_week(input: SimulateWeekRequest, request: Request):
                             "winner_team_id": winner_id,
                             "division": div_name,
                             "wins": winner_team.get("wins", 0),
-                            "division_wins": div_wins.get(winner_id, 0),
+                            "division_wins": sum(h2h.get(winner_id, {}).get(str(t["_id"]), {}).get("wins", 0) for t in div_teams),
                             "points_for": winner_team.get("points_for", 0.0),
                             "reason": "end_of_regular_season",
                         },
@@ -1554,7 +1525,7 @@ async def simulate_week(input: SimulateWeekRequest, request: Request):
                         "division": div_name,
                         "reason": "end_of_regular_season",
                         "crowned_at": now.isoformat(),
-                    })
+                    }, room=f"league_{input.league_id}")
     except Exception as e:
         logger.warning(f"Division auto-crown skipped: {e}")
 
@@ -1564,5 +1535,13 @@ async def simulate_week(input: SimulateWeekRequest, request: Request):
         await _maybe_auto_snapshot_season(input.league_id)
     except Exception as e:
         logger.warning(f"Auto-snapshot skipped: {e}")
+
+    # Fix how the week is judged (projection vs actual) as of closing; later injuries
+    # or trades must not rewrite it.
+    try:
+        from services.week_projection import week_projection
+        await week_projection(db, league, input.week)
+    except Exception:
+        logger.exception("week projection snapshot failed for league %s week %s", input.league_id, input.week)
 
     return {"week": input.week, "results": results, "matchups_simulated": len(matchups)}

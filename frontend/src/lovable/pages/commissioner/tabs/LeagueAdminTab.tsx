@@ -1,16 +1,15 @@
 /**
  * Iter 158 — LeagueAdminTab extracted from CommissionerSettings.tsx.
  *
- * Wraps the inner Teams / Schedules / Season Awards sub-tabs that sit
+ * Wraps the inner Teams / Schedules sub-tabs (Season Awards, trophies and tiebreakers now live in League Structure) that sit
  * inside the parent "League Administration" tab. Parent owns the active
  * sub-tab state so it survives across parent tab changes.
  */
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Card, CardContent } from "@/components/ui/card";
-import { Users, Calendar, Trophy } from "lucide-react";
+import { Users, Calendar } from "lucide-react";
 import TeamsTab from "@/lovable/components/admin/TeamsTab";
 import SchedulesTab from "@/lovable/components/admin/SchedulesTab";
-import { SeasonAwardsTab } from "@/lovable/components/admin/SeasonAwardsTab";
 
 interface LeagueAdminTabProps {
   adminSubTab: string;
@@ -33,14 +32,6 @@ export default function LeagueAdminTab({ adminSubTab, setAdminSubTab, isH2H }: L
           <Calendar className="h-4 w-4 mr-2" />
           Schedules
         </TabsTrigger>
-        <TabsTrigger
-          value="season-awards"
-          className="data-[state=active]:bg-primary/20"
-          data-testid="admin-tab-season-awards"
-        >
-          <Trophy className="h-4 w-4 mr-2" />
-          Season Awards
-        </TabsTrigger>
       </TabsList>
       <TabsContent value="teams">
         <TeamsTab />
@@ -61,9 +52,6 @@ export default function LeagueAdminTab({ adminSubTab, setAdminSubTab, isH2H }: L
         ) : (
           <SchedulesTab />
         )}
-      </TabsContent>
-      <TabsContent value="season-awards">
-        <SeasonAwardsTab />
       </TabsContent>
     </Tabs>
   );

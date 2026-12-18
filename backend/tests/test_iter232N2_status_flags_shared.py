@@ -167,6 +167,10 @@ async def test_eligible_players_undrafted_only_excludes_prior_picks(db):
     await db.drafts.delete_many({"_id": {"$in": [prev_draft_id, cur_draft_id]}})
 
 
+async def _site_admin(request):
+    return {"_id": "site-admin", "role": "admin"}
+
+
 # ─── (4) status_flags on /players + /waivers/available + /roster ─
 @pytest.mark.asyncio
 async def test_players_endpoint_stamps_status_flags(db):
@@ -230,9 +234,10 @@ async def test_players_endpoint_stamps_status_flags(db):
 async def test_waivers_available_stamps_status_flags_and_filters(db):
     from routes import waivers as waivers_routes
     from routes.waivers import get_waiver_players
-    waivers_routes.setup({"db": db})
+    waivers_routes.setup({"db": db, "get_current_user": _site_admin})
 
     league_id = str(ObjectId())
+    await db.leagues.insert_one({"_id": ObjectId(league_id)})
     sfx = uuid.uuid4().hex[:8]
     prev_draft_id = ObjectId()
     prev = await db.players.insert_one({

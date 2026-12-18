@@ -263,12 +263,13 @@ def test_claim_counts_visible_to_owner(owner_session):
     assert "season" in body and "week" in body and "limits" in body
 
 
-def test_claim_counts_hidden_for_non_member(non_admin_token, owner_session):
+def test_claim_counts_refused_for_non_member(non_admin_token, owner_session):
+    # Non-members are refused outright by the league membership guard
+    # (they used to get a 200 with visible=False).
     _, _, team_id = owner_session
     r = httpx.get(f"{API}/teams/{team_id}/claim-counts",
                   headers=_auth(non_admin_token), timeout=10)
-    assert r.status_code == 200, r.text
-    assert r.json()["visible"] is False
+    assert r.status_code == 403, r.text
 
 
 # ────────────────── (4) Enforcement on roster /add ─────────────

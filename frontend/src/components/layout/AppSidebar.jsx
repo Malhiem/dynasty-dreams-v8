@@ -3,7 +3,7 @@ import {
   Home, Users, MessageSquare, Newspaper, ArrowRightLeft, Trophy, DollarSign,
   Star, Clock, Settings, BarChart3, CreditCard, History, Medal, UserSearch,
   Layers, LayoutGrid, ClipboardList, Dices, LogOut, Shield, Radio, ScrollText,
-  UserCircle, Flag, Search, Network, Scale, ChevronDown, ChevronRight, GripVertical,
+  UserCircle, Flag, Search, Network, ChevronDown, ChevronRight, GripVertical,
 } from "lucide-react";
 import { NavLink } from "@/components/NavLink";
 import { useLocation, Link } from "react-router-dom";
@@ -49,7 +49,6 @@ const managementItems = [
   { title: "Free Agents / Waivers", url: "/players", icon: Clock },
   { title: "Depth Chart", url: "/depth-chart", icon: Network },
   { title: "Analytics", url: "/analytics", icon: BarChart3 },
-  { title: "Trade Analyzer", url: "/trade-analyzer", icon: Scale },
 ];
 
 const draftItems = [
@@ -145,7 +144,7 @@ export function AppSidebar() {
   );
 
   // Iter 232N.9 — Attach pending-claims badge to the Free Agents link.
-  const managementItemsWithBadge = managementItems.map((it) =>
+  const managementItemsWithBadge = managementItems.filter((it) => it.url !== "/salary-cap" || Boolean(league?.salary_cap_enabled)).map((it) =>
     it.title === "Free Agents / Waivers" ? { ...it, badge: pendingWaivers } : it,
   );
 
@@ -274,8 +273,9 @@ export function AppSidebar() {
             <Trophy className="h-4 w-4 text-[#00D2FF]" />
           </div>
           {!collapsed && (
-            <h1 className="font-heading text-lg font-bold tracking-tight text-white">
-              DYNASTY<span className="text-[#00D2FF]">DREAMS</span>
+            <h1 className="font-heading font-bold tracking-tight text-white leading-none">
+              <span className="block text-lg">DYNA<span className="text-[#00D2FF]">STATS</span></span>
+              <span className="block text-[9px] font-semibold tracking-[0.22em] text-[#A1A1AA] mt-1">FANTASY SPORTS</span>
             </h1>
           )}
         </div>

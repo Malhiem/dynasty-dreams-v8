@@ -129,32 +129,37 @@ async def _notify_conditional_resolution(trade, idx, *, up, cond, met, actual,
         pass
 
 
-def _metric_value_for_player(player: dict, metric: str) -> float:
-    if metric == "nhl_points":
-        return float(player.get("points", 0) or 0)
-    if metric == "nhl_goals":
-        return float(player.get("goals", 0) or 0)
-    if metric == "nhl_assists":
-        return float(player.get("assists", 0) or 0)
-    if metric == "nhl_wins":
-        return float(player.get("wins", 0) or 0)
+def _metric_value_for_player(player: dict, metric: str, scoring_cfg: dict = None) -> float:
+    """A player's value for a condition metric. `scoring_cfg` is the league's
+    scoring settings; fantasy points are worked out from it."""
+    from services.condition_metrics import (
+        metric_applies, metric_field, season_fantasy_points, live_fantasy_points,
+    )
+    # A skater has no goalie stats and a goalie no skater stats.
+    if not metric_applies(player, metric):
+        return 0.0
+    field = metric_field(metric)
+    if field:
+        return float(player.get(field, 0) or 0)
     if metric == "games_played":
         return float(player.get("games_played", 0) or 0)
     if metric == "fantasy_points":
-        return float(player.get("fantasy_points", 0) or 0)
+        return season_fantasy_points(player, scoring_cfg)
     if metric == "live_fantasy_points":
-        live = player.get("live_stats") or {}
-        total = 0.0
-        for _, ls in live.items():
-            total += (ls.get("goals", 0) or 0) * 3 + (ls.get("assists", 0) or 0) * 2
-        return total
+        return live_fantasy_points(player, scoring_cfg)
     return 0.0
+
+
+async def _league_scoring(league_id) -> dict:
+    cfg = await _db().scoring_configs.find_one({"league_id": str(league_id)}) if league_id else None
+    return cfg or {}
 
 
 async def _evaluate_conditions(trade: dict) -> dict:
     results = []
     all_met = True
     league_id = trade.get("league_id")
+    scoring_cfg = await _league_scoring(league_id)
     for cond in (trade.get("conditions") or []):
         subject_type = cond.get("subject_type", "player")
         subject = cond.get("subject", "offered")
@@ -203,6 +208,8 @@ async def _evaluate_conditions(trade: dict) -> dict:
             # Resolves the pick from cond.pick_id (or auto-falls back to a pick
             # found in this side's assets if not specified).
             pick_id = cond.get("pick_id")
+            if metric == "pick_slot":
+                actual = 999.0  # no pick to measure counts as "not drawn", so a top-N condition stays unmet
             if not pick_id:
                 for a in side_assets:
                     if a.get("asset_type") == "pick" and a.get("pick_id"):
@@ -239,7 +246,7 @@ async def _evaluate_conditions(trade: dict) -> dict:
                 try:
                     player = await _db().players.find_one({"_id": ObjectId(pid)})
                     if player:
-                        val = _metric_value_for_player(player, metric)
+                        val = _metric_value_for_player(player, metric, scoring_cfg)
                         if val > best:
                             best = val
                 except Exception:
@@ -602,6 +609,19 @@ async def _apply_pick_upgrades(trade: dict, *, final_eval: bool = False) -> dict
     return {"applied": applied, "failed": failed, "results": results}
 
 
+async def _notify_league_trade_processed(league_id: str, label: str) -> None:
+    """Iter 230 — Tell every owner in the league (bell) that a trade processed. Best effort."""
+    try:
+        from routes.notification_events import EVT_TRADE_PROCESSED
+        recipients: set = set()
+        async for t in _db().teams.find({"league_id": league_id}, {"owner_id": 1, "co_owner_ids": 1}):
+            recipients.update(u for u in [t.get("owner_id"), *(t.get("co_owner_ids") or [])] if u)
+        for uid in recipients:
+            await _create_notification(uid, EVT_TRADE_PROCESSED, "Trade processed", label, league_id=league_id, link="/transactions")
+    except Exception as e:
+        _logger().debug(f"trade_processed fanout skipped: {e}")
+
+
 async def _execute_multi_party_trade_impl(trade: dict) -> dict:
     """Execute a trade with 3+ parties.
     Each party's `sends` are removed from their roster; the engine then routes
@@ -724,6 +744,8 @@ async def _execute_multi_party_trade_impl(trade: dict) -> dict:
         await _db().teams.update_one({"_id": ObjectId(tid)}, {"$set": {"roster": roster}})
 
     await _record_scoring_moves(trade, moves)
+    from services.trade_presets import apply_at_execution
+    await apply_at_execution(_db(), trade, _create_notification)
 
     from services.salary_policy import persist_trade_finances
     await persist_trade_finances(_db(), trade, trade.get("_financial_retentions") or [])
@@ -769,6 +791,7 @@ async def _execute_multi_party_trade_impl(trade: dict) -> dict:
         })
     except Exception:
         pass
+    await _notify_league_trade_processed(league_id, " ↔ ".join(p["team_name"] for p in parties))
     await _post_trade_chat_messages(trade, moves)
     # Iter 231k — Real-time multi-party toast.
     sio = _deps.get("sio")
@@ -783,7 +806,7 @@ async def _execute_multi_party_trade_impl(trade: dict) -> dict:
                 "is_multi_party": True,
                 "all_team_names": names,
                 "asset_count": sum(len(p.get("sends") or []) for p in parties),
-            })
+            }, room=f"league_{league_id}")
         except Exception as e:
             _logger().debug(f"trade_processed multi-party sio.emit skipped: {e}")
     # Initial pick-upgrade eval. Mid-season / not-yet-finalized triggers stay
@@ -822,6 +845,11 @@ async def _execute_trade_impl(trade: dict) -> dict:
         trade["force_execute"] = True
     if trade.get("status") == "executed":
         return {"already_executed": True}
+    # A trade that reached the veto threshold waits for a commissioner (services/trade_veto.py) and never processes
+    # on its own; only an explicit force_execute (a commissioner's own override) skips the hold.
+    if (trade.get("veto_review") or {}).get("status") == "awaiting_commissioner" and not trade.get("force_execute"):
+        return {"executed": False, "held": True, "reason": "veto_review",
+                "message": "Held: the veto threshold was met and a commissioner has to decide."}
 
     # ── Iter 232M — Defer during a live matchup lock ─────────────
     # If the league's lineup lock is currently active, do NOT swap
@@ -1022,6 +1050,8 @@ async def _execute_trade_impl(trade: dict) -> dict:
     await _db().teams.update_one({"_id": target["_id"]}, {"$set": {"roster": target_roster}})
 
     await _record_scoring_moves(trade, moves["players_out"] + moves["players_in"])
+    from services.trade_presets import apply_at_execution
+    await apply_at_execution(_db(), trade, _create_notification)
 
     from services.salary_policy import persist_trade_finances
     await persist_trade_finances(_db(), trade, trade.get("_financial_retentions") or [])
@@ -1070,34 +1100,8 @@ async def _execute_trade_impl(trade: dict) -> dict:
     except Exception:
         pass
 
-    # Iter 230 — Fan out "any trade processed" league-wide.
+    await _notify_league_trade_processed(league_id, f"{trade.get('proposer_team_name', '')} ↔ {trade.get('target_team_name', '')}")
     try:
-        from routes.notification_events import EVT_TRADE_PROCESSED
-        teams = await _db().teams.find(
-            {"league_id": league_id},
-            {"owner_id": 1, "co_owner_ids": 1},
-        ).to_list(200)
-        recipients: set = set()
-        for t in teams:
-            if t.get("owner_id"):
-                recipients.add(t["owner_id"])
-            for co in (t.get("co_owner_ids") or []):
-                if co:
-                    recipients.add(co)
-        msg = f"{trade['proposer_team_name']} ↔ {trade['target_team_name']}"
-        for uid in recipients:
-            try:
-                await _create_notification(
-                    uid,
-                    EVT_TRADE_PROCESSED,
-                    "Trade processed",
-                    msg,
-                    league_id=league_id,
-                    link="/transactions",
-                )
-            except Exception:
-                pass
-
         # Iter 231k — Real-time toast: emit a global Socket.IO event so
         # every league owner sees a live confirmation toast the moment
         # a pending trade auto-processes. Mirrors the championship_crowned
@@ -1115,7 +1119,7 @@ async def _execute_trade_impl(trade: dict) -> dict:
                         len(trade.get("assets_offered") or [])
                         + len(trade.get("assets_requested") or [])
                     ),
-                })
+                }, room=f"league_{league_id}")
             except Exception as e:
                 _logger().debug(f"trade_processed sio.emit skipped: {e}")
     except Exception as e:

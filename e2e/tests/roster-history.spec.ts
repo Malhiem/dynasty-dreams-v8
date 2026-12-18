@@ -1,5 +1,5 @@
 import {test,expect} from '@playwright/test';
-import {actors,dispose,league,seedStats,seedGap,trade,propose,lineup,allocation,evidence,type Actors} from '../support/access-history';
+import {actors,dispose,league,seedStats,seedGap,trade,propose,lineup,allocation,evidence,endWeekOne,type Actors} from '../support/access-history';
 import {result,database,generate} from '../support/h2h';
 import {ObjectId} from 'mongodb';
 let a:Actors;
@@ -104,7 +104,7 @@ test('R19 independent league roster histories isolate the same player',async({},
   expect(await allocation(a,other,'rotisserie',info,'other-after')).toEqual(before);
 });
 for(const format of ['h2h-points','h2h-categories'])test(`R02 R17 R18 ${format} finalized stats survive transfer and recalculation`,async({},info)=>{
-  const l=await league(a,format);await seedStats(l);await generate(a.commissioner.api,l);
+  const l=await league(a,format);await seedStats(l);await generate(a.commissioner.api,l);await endWeekOne(l);
   await result(await a.commissioner.api.post('/api/matchups/simulate-week',{data:{league_id:l.id,week:1}}),info,'finalize-week');
   const read=async()=>result(await a.commissioner.api.get(`/api/leagues/${l.id}/standings`));
   const before=await read();await trade(a,l,info);
@@ -117,7 +117,7 @@ for(const format of ['h2h-points','h2h-categories'])test(`R02 R17 R18 ${format} 
   expect(await allocation(a,l,format,info,'historical-breakdown')).toEqual([10,0,0]);
 });
 for(const format of ['h2h-points','h2h-categories'])test(`R01 R18 ${format} finalization after trade credits correct team totals`,async({},info)=>{
- const l=await league(a,format);await seedStats(l);await trade(a,l,info);await seedStats(l,10,6);await generate(a.commissioner.api,l);
+ const l=await league(a,format);await seedStats(l);await trade(a,l,info);await seedStats(l,10,6);await generate(a.commissioner.api,l);await endWeekOne(l);
  await result(await a.commissioner.api.post('/api/matchups/simulate-week',{data:{league_id:l.id,week:1}}),info,'finalized-after-trade');
  const teams=await database(db=>db.collection('teams').find({league_id:l.id}).toArray());
  const scores=l.teams.slice(0,3).map(t=>teams.find(row=>String(row._id)===t.id)!.points_for);

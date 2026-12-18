@@ -31,7 +31,7 @@ export default function Navbar() {
           {/* Logo */}
           <Link to="/" className="flex items-center gap-2" data-testid="nav-logo">
             <Trophy size={32} weight="duotone" className="text-[#00D2FF]" />
-            <span className="font-heading text-xl font-bold tracking-tight text-white">DYNASTY DREAMS</span>
+            <span className="font-heading text-xl font-bold tracking-tight text-white">DYNASTATS FANTASY SPORTS</span>
           </Link>
 
           {/* Desktop Nav */}

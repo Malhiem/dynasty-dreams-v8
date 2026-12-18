@@ -35,7 +35,7 @@ RSS_FEEDS = [
     ("https://thehockeywriters.com/feed/",            "The Hockey Writers"),
 ]
 
-USER_AGENT = "Mozilla/5.0 (DynastyDreamsBot/1.0)"
+USER_AGENT = "Mozilla/5.0 (DynastatsBot/1.0)"
 LOOKBACK_HOURS = int(os.environ.get("INJURY_NEWS_LOOKBACK_HOURS", "24"))
 DEFAULT_INTERVAL_SEC = int(os.environ.get("INJURY_NEWS_INTERVAL", str(15 * 60)))
 

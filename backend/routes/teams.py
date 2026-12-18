@@ -19,6 +19,7 @@ from bson import ObjectId
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 from pydantic import BaseModel, Field, field_validator
 
+from routes.league_guards import is_league_manager
 from services.financial_lock import serialize_finances
 
 logger = logging.getLogger(__name__)
@@ -194,6 +195,11 @@ async def create_team(input: TeamCreate, request: Request):
     if not league:
         raise HTTPException(status_code=404, detail="League not found")
 
+    # A team makes its owner a member, so a private league is open only to its managers here;
+    # everyone else joins through an invite (join-by-invite) or a public league (join-public).
+    if league.get("is_private") and not is_league_manager(user, league):
+        raise HTTPException(status_code=403, detail="This league is private — invite only")
+
     if league["current_teams"] >= league["max_teams"]:
         raise HTTPException(status_code=400, detail="League is full")
 
@@ -246,17 +252,20 @@ async def create_team(input: TeamCreate, request: Request):
 
 @router.get("/teams", response_model=List[TeamResponse])
 async def get_teams(request: Request, league_id: Optional[str] = None):
-    # SEC-002 — list-teams is a per-league read; require league
-    # membership when scoped to one league, and require any
-    # authenticated user otherwise (used by the user dashboard).
-    if league_id:
-        await _require_league_member(request, league_id)
-    else:
-        await _require_user(request)
+    # SEC-002 — list-teams is a per-league read. Scoped to one league it
+    # requires membership; unscoped it lists only teams in leagues the caller
+    # belongs to (platform admins see all), never other leagues' teams or payroll.
     db = _deps["db"]
     query = {}
     if league_id:
+        await _require_league_member(request, league_id)
         query["league_id"] = league_id
+    else:
+        from routes.draft_access import member_league_ids
+        from routes.league_guards import is_league_manager
+        user = await _require_user(request)
+        if not is_league_manager(user, {}):
+            query["league_id"] = {"$in": await member_league_ids(db, user)}
     teams = await db.teams.find(query).to_list(200)
     from services.salary_policy import payroll
     for team in teams:
@@ -635,7 +644,8 @@ async def buy_out_contract(team_id: str, player_id: str, payload: BuyoutInput, r
     player = await db.players.find_one({"_id": ObjectId(player_id)})
     if not player:
         raise HTTPException(status_code=404, detail="Player not found")
-    fpts_season = float(player.get("fantasy_points") or 0.0)
+    from services.condition_metrics import season_fantasy_points, stat_view
+    fpts_season = season_fantasy_points(stat_view(player), None)
     points = int(player.get("points") or 0)
     is_g = player.get("player_type") == "goalie" or player.get("position") == "G"
     contract = (player.get("contract") or {})
@@ -1081,76 +1091,11 @@ async def get_team_roster_truncated(
 
     # Pull league scoring config so fantasy_points matches the Rosters page exactly
     config = await db.scoring_configs.find_one({"league_id": team.get("league_id")})
+    from services.cap_visibility import league_cap_enabled
+    cap_enabled = await league_cap_enabled(db, team.get("league_id"))
 
-    def _stat_from_bucket(p: dict, key: str, default: float = 0) -> float:
-        if not isinstance(p, dict):
-            return default
-        stats = p.get("stats") or {}
-        bucket = stats.get(stat_filter) if isinstance(stats, dict) else None
-        if isinstance(bucket, dict) and key in bucket:
-            return float(bucket.get(key) or default)
-        return float(p.get(key) or default)
-
-    out = []
-    # Helper — pull a stat for the requested bucket with sensible flat fallbacks
-    def _bucket_stat(p: dict, key: str) -> float:
-        if not isinstance(p, dict):
-            return 0
-        stats = p.get("stats") or {}
-        b = stats.get(stat_filter) if isinstance(stats, dict) else None
-        if isinstance(b, dict) and key in b:
-            try:
-                return float(b.get(key) or 0)
-            except (TypeError, ValueError):
-                return 0
-        try:
-            return float(p.get(key) or 0)
-        except (TypeError, ValueError):
-            return 0
-
-    SKATER_KEYS = [
-        "goals", "assists", "points", "plus_minus", "penalty_minutes",
-        "power_play_goals", "power_play_points", "short_handed_goals",
-        "short_handed_points", "game_winning_goals", "shots",
-    ]
-    GOALIE_KEYS = [
-        "wins", "losses", "overtime_losses", "saves", "goals_against",
-        "shots_against", "shutouts", "save_pct", "goals_against_avg",
-    ]
-
-    for p in players_docs:
-        pos = (p.get("position") or p.get("primary_position") or "").split(",")[0].strip() or "—"
-        is_goalie = pos == "G"
-        # Compute the per-bucket categories first so FP recomputes from the same numbers
-        cats = {}
-        for k in (GOALIE_KEYS if is_goalie else SKATER_KEYS):
-            cats[k] = _bucket_stat(p, k)
-        # Bucketed games_played (preferred), with sensible fallbacks
-        b = (p.get("stats") or {}).get(stat_filter) if isinstance(p.get("stats"), dict) else None
-        gp = int((b or {}).get("games_played") or p.get("games_played") or p.get("gp") or 0)
-        # Merge bucket categories + games_played into a player-shaped dict so the
-        # canonical FP helper computes the right number for the selected bucket.
-        bucket_player = {**p, **cats, "games_played": gp}
-        if calculate_fantasy_points:
-            try:
-                fp = float(calculate_fantasy_points(bucket_player, config) or 0)
-            except Exception:
-                fp = float(_bucket_stat(p, "fantasy_points"))
-        else:
-            fp = float(_bucket_stat(p, "fantasy_points"))
-        fp_pg = (fp / gp) if gp > 0 else 0
-
-        out.append({
-            "id": str(p.get("_id")),
-            "name": p.get("name") or p.get("full_name") or "—",
-            "position": pos,
-            "fantasy_points": round(fp, 1) if fp else 0,
-            "fp_per_game": round(fp_pg, 2) if fp_pg else 0,
-            "cap_hit": p.get("cap_hit") or p.get("salary") or 0,
-            "games_played": gp,
-            "nhl_team": p.get("team") or p.get("nhl_team") or "",
-            "stats": cats,
-        })
+    from services.player_lines import player_line
+    out = [player_line(p, stat_filter, config, calculate_fantasy_points, include_cap=cap_enabled) for p in players_docs]
 
     # Default-sort by fantasy_points desc (frontend may re-sort by column).
     out.sort(key=lambda x: x.get("fantasy_points") or 0, reverse=True)

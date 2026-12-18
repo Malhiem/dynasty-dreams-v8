@@ -26,11 +26,11 @@ def test_league_admin_tab_extracted():
     assert ADMIN_TAB.exists()
     src = ADMIN_TAB.read_text()
     assert 'data-testid="commissioner-league-admin-tab"' in src
-    # Three sub-tabs
-    for v in ('value="teams"', 'value="schedules"', 'value="season-awards"'):
+    # Sub-tabs (season awards is no longer one of them)
+    for v in ('value="teams"', 'value="schedules"'):
         assert v in src, f"Missing TabsTrigger: {v}"
     # Sub-tab content components rendered
-    for c in ("<TeamsTab", "<SchedulesTab", "<SeasonAwardsTab"):
+    for c in ("<TeamsTab", "<SchedulesTab"):
         assert c in src, f"Missing component render: {c}"
     # H2H gate for schedules
     assert "Matchup scheduling is only available for Head-to-Head" in src

@@ -44,6 +44,8 @@ import LeagueAdminTab from "@/lovable/pages/commissioner/tabs/LeagueAdminTab";
 import TransactionsConfigCards from "@/lovable/pages/commissioner/TransactionsConfigCards";
 import LeagueHealthCard from "@/lovable/components/admin/LeagueHealthCard";
 
+import { SCORING_FORMAT_LABELS } from "@/lovable/components/admin/scoringFormats";
+import ConfirmLeagueChange from "@/lovable/components/admin/ConfirmLeagueChange";
 import {
   nhlTeams,
   type AuditLogEntry,
@@ -155,6 +157,9 @@ const CommissionerSettings = ({ leagueContext }) => {
 
   // ─── Privacy toggle (League Setup) ──────────────────────────────
   const [isPrivate, setIsPrivate] = useState<boolean>(false);
+  const [eloEnabled, setEloEnabled] = useState<boolean>(true);
+  const [eloLoading, setEloLoading] = useState(false);
+  const [pendingElo, setPendingElo] = useState<boolean | null>(null);
   const [privacyLoading, setPrivacyLoading] = useState<boolean>(false);
   const [recalcing, setRecalcing] = useState<boolean>(false);
 
@@ -178,6 +183,7 @@ const CommissionerSettings = ({ leagueContext }) => {
 
   useEffect(() => {
     setIsPrivate(!!activeLeague?.is_private);
+    setEloEnabled(activeLeague?.elo_enabled !== false);
   }, [activeLeague?.id, activeLeague?.is_private]);
 
   // ─── Hydrate scoring format from league data ───────────────────
@@ -238,15 +244,14 @@ const CommissionerSettings = ({ leagueContext }) => {
     }, 600);
   };
 
-  const SCORING_FORMAT_LABELS: Record<string, string> = {
-    rotisserie: "Rotisserie",
-    points: "Points-Based",
-    "h2h-points": "Head-to-Head Points",
-    "h2h-categories": "Head-to-Head Most Categories",
-    "h2h-each": "Head-to-Head Each Category",
+  // A format change reworks standings, seeds and awards, so ask first.
+  const [pendingFormat, setPendingFormat] = useState<string | null>(null);
+  const handleScoringFormatChange = (newFormat: string) => {
+    if (!activeLeague?.id || newFormat === scoringFormat) return;
+    setPendingFormat(newFormat);
   };
 
-  const handleScoringFormatChange = async (newFormat: string) => {
+  const applyScoringFormatChange = async (newFormat: string) => {
     if (!activeLeague?.id || newFormat === scoringFormat) return;
     setScoringFormatLocal(newFormat);
     setScoringFormatError(false);
@@ -393,6 +398,20 @@ const CommissionerSettings = ({ leagueContext }) => {
       toast.error("Failed to update privacy", { description: e?.response?.data?.detail || e?.message });
     } finally {
       setPrivacyLoading(false);
+    }
+  };
+
+  const applyEloChange = async (next: boolean) => {
+    if (!activeLeague?.id) return;
+    setEloLoading(true);
+    try {
+      const { data } = await api.put(`/leagues/${activeLeague.id}`, { elo_enabled: next });
+      setEloEnabled(data.elo_enabled !== false);
+      toast.success(next ? "ELO ratings are on" : "ELO ratings are off for this league");
+    } catch (e: any) {
+      toast.error("Failed to update ELO setting", { description: e?.response?.data?.detail || e?.message });
+    } finally {
+      setEloLoading(false);
     }
   };
 
@@ -565,6 +584,9 @@ const CommissionerSettings = ({ leagueContext }) => {
             <LeagueSetupTab
               isPrivate={isPrivate}
               togglePrivacy={togglePrivacy}
+              eloEnabled={eloEnabled}
+              requestEloChange={setPendingElo}
+              eloLoading={eloLoading}
               privacyLoading={privacyLoading}
               activeLeague={activeLeague}
               recalcStats={recalcStats}
@@ -686,6 +708,22 @@ const CommissionerSettings = ({ leagueContext }) => {
           </TabsContent>
         </Tabs>
 
+        <ConfirmLeagueChange
+          open={pendingFormat !== null}
+          title={`Change the scoring format to ${SCORING_FORMAT_LABELS[pendingFormat || ""] || pendingFormat}?`}
+          detail="Changing the format mid-season can change the standings order and who is in the playoffs."
+          onCancel={() => setPendingFormat(null)}
+          onConfirm={() => { const f = pendingFormat; setPendingFormat(null); if (f) applyScoringFormatChange(f); }}
+        />
+        <ConfirmLeagueChange
+          open={pendingElo !== null}
+          title={pendingElo ? "Turn ELO ratings on for this league?" : "Turn ELO ratings off for this league?"}
+          detail={pendingElo
+            ? "Matchups closed from now on will update ratings again."
+            : "Matchups closed from now on will not change anyone's ELO and this league leaves the platform tiers. Ratings already earned here stay on teams' histories."}
+          onCancel={() => setPendingElo(null)}
+          onConfirm={() => { const v = pendingElo; setPendingElo(null); if (v !== null) applyEloChange(v); }}
+        />
         <UnsavedScoringDialog open={showUnsavedDialog} saving={savingScoringFormat}
           onCancel={handleDialogCancel} onDiscard={handleDialogDiscard} onSave={handleDialogSave} />
       </div>

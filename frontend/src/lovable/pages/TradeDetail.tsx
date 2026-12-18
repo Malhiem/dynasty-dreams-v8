@@ -15,6 +15,8 @@
  *   POST /api/trades/{id}/respond          – { action: "accept" | "reject", reason? }
  *   POST /api/trades/{id}/cancel           – proposer cancels
  */
+import { deadlineText } from "@/lovable/lib/tradeDeadline";
+import { useLeagueCapEnabled } from "@/hooks/use-league-cap-enabled";
 import { useEffect, useState } from "react";
 import { useParams, useNavigate, Link } from "react-router-dom";
 import { AppLayout } from "@/components/layout/AppLayout";
@@ -27,6 +29,7 @@ import { toast } from "sonner";
 import api from "@/lib/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { TradeThreadTimeline } from "@/lovable/components/trade/TradeThreadTimeline";
+import { IncomingRosterCard } from "@/lovable/components/trade/IncomingRosterCard";
 
 const STATUS_META: Record<string, { label: string; tone: string }> = {
   proposed: { label: "Awaiting Response", tone: "bg-amber-500/20 text-amber-300" },
@@ -42,6 +45,7 @@ const STATUS_META: Record<string, { label: string; tone: string }> = {
 };
 
 function AssetList({ title, assets, testId }: { title: string; assets: any[]; testId: string }) {
+  const capEnabled = useLeagueCapEnabled();
   return (
     <div className="space-y-2" data-testid={testId}>
       <p className="text-xs uppercase tracking-wider text-[#A1A1AA] font-semibold">{title}</p>
@@ -61,7 +65,7 @@ function AssetList({ title, assets, testId }: { title: string; assets: any[]; te
                     ? `${a.pick_year || ""} ${a.pick_round ? `R${a.pick_round}` : ""} pick`.trim()
                     : a.asset_type || "Asset")}
               </span>
-              {a.salary != null && (
+              {capEnabled && a.salary != null && (
                 <span className="text-xs text-[#A1A1AA] shrink-0">${(Number(a.salary) / 1_000_000).toFixed(1)}M</span>
               )}
             </li>
@@ -137,7 +141,12 @@ export default function TradeDetail() {
   const status = trade.status as string;
   const meta = STATUS_META[status] || { label: status, tone: "bg-zinc-500/20 text-zinc-300" };
   const canRespond = isRecipient && status === "proposed";
-  const canCancel = isProposer && (status === "proposed" || status === "pending");
+  // Before acceptance only the proposer cancels (at once). In the league review window every team in the trade can
+  // ask to cancel, and the trade is cancelled once all of them have (backend services/trade_cancel.py).
+  const isParty = isProposer || isRecipient || (trade.parties || []).some((p) => p.owner_id === user?.id);
+  const inReview = status === "pending";
+  const iAskedToCancel = Object.values(trade.cancel_requests || {}).some((r: any) => r.user_id === user?.id);
+  const canCancel = inReview ? isParty : isProposer && status === "proposed";
 
   const refetch = async () => {
     try {
@@ -181,11 +190,12 @@ export default function TradeDetail() {
   };
 
   const handleCancel = async () => {
-    if (!window.confirm("Cancel this trade proposal?")) return;
+    const ask = inReview && !iAskedToCancel;
+    if (!iAskedToCancel && !window.confirm(inReview ? "Ask to cancel this trade? It is cancelled only when every team in it asks to cancel." : "Cancel this trade proposal?")) return;
     setActing("cancel");
     try {
-      await api.post(`/trades/${tradeId}/cancel`);
-      toast.success("Trade cancelled.");
+      const { data } = await api.post(`/trades/${tradeId}/cancel`, iAskedToCancel ? { action: "withdraw" } : {});
+      toast.success(data?.message || (ask ? "Cancel requested." : "Trade cancelled."));
       await refetch();
     } catch (e: any) {
       toast.error(e?.response?.data?.detail || "Couldn't cancel trade");
@@ -197,9 +207,9 @@ export default function TradeDetail() {
   // Banner — surfaces the state in the user's terms.
   const banner =
     canRespond
-      ? { tone: "border-amber-500/40 bg-amber-500/10 text-amber-200", text: "Pending Response — review the offer below and Accept or Reject." }
+      ? { tone: "border-amber-500/40 bg-amber-500/10 text-amber-200", text: `Pending Response — review the offer below and Accept or Reject. ${trade.response_expires_at ? deadlineText(trade.response_expires_at) + "." : ""}` }
       : isProposer && status === "proposed"
-      ? { tone: "border-cyan-500/40 bg-cyan-500/10 text-cyan-200", text: `Pending Response from ${trade.target_team_name}.` }
+      ? { tone: "border-cyan-500/40 bg-cyan-500/10 text-cyan-200", text: `Pending Response from ${trade.target_team_name}. ${trade.response_expires_at ? deadlineText(trade.response_expires_at) + "." : ""}` }
       : status === "pending"
       ? { tone: "border-cyan-500/40 bg-cyan-500/10 text-cyan-200", text: `Pending Review — accepted by ${trade.target_team_name}, now in the league review window.` }
       : null;
@@ -293,6 +303,8 @@ export default function TradeDetail() {
           </CardContent>
         </Card>
 
+        {status === "pending" && tradeId && <IncomingRosterCard tradeId={tradeId} />}
+
         {/* Action row — Iter 231k: mobile-friendly. On small screens the
             buttons stack full-width with a comfortable 44px+ touch target
             and the Accept button is sticky-bottom-stacked so it's always
@@ -353,7 +365,7 @@ export default function TradeDetail() {
                 className="w-full sm:w-auto min-h-[44px]"
               >
                 {acting === "cancel" ? <Loader2 className="h-4 w-4 animate-spin mr-1.5" /> : <X className="h-4 w-4 mr-1.5" />}
-                Cancel Proposal
+                {inReview ? (iAskedToCancel ? "Withdraw Cancel Request" : "Ask to Cancel") : "Cancel Proposal"}
               </Button>
             )}
           </div>

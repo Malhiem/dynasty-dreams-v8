@@ -180,6 +180,10 @@ async def test_league_veto_via_votes_threshold():
         token = await _cached_token(client)
         headers = {"Authorization": f"Bearer {token}"}
         seed = await _reset_and_seed(client, headers)
+        # The veto scenario is a B -> D trade. Teams in a trade can't vote on it, so the votes come from the
+        # commissioner (who owns team A, outside the trade).
+        commish_token = await _cached_token(client, COMMISH_EMAIL, COMMISH_PASSWORD)
+        headers = {"Authorization": f"Bearer {commish_token}"}
         trade_id = seed["scenarios_created"]["league_veto"]
 
         # Read league veto threshold

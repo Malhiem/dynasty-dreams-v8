@@ -99,7 +99,12 @@ async def create_snapshot(team_id: str, request: Request):
     user = await _require_user(request)
     team = await _load_team(team_id)
     await _gate_team_access(user, team)
-    payload = await request.json() if request.headers.get("content-length") else {}
+    try:
+        payload = await request.json()
+    except ValueError:  # no body (or not JSON): a plain manual snapshot
+        payload = {}
+    if not isinstance(payload, dict):
+        payload = {}
     sid = await take_snapshot(
         _db(), team,
         taken_by=user.get("email") or str(user["_id"]),

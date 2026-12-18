@@ -46,10 +46,17 @@ def stored_trend_inputs(_global_pollution_sweep):
     with MongoClient(os.environ["MONGO_URL"]) as client:
         db = client[os.environ["DB_NAME"]]
         mcdavid = db.players.find_one({"name": "Connor McDavid"})
-        inserted = db.player_trends.insert_one({"player_id": str(mcdavid["_id"]), "trend": "traded", "trades_7d": 3,
-            "adds_7d": 0, "drops_7d": 0, "distinct_leagues_7d": 3, "total_events_7d": 3})
+        created_player = None
+        if mcdavid is None:
+            created_player = db.players.insert_one({"name": "Connor McDavid", "position": "C", "team": "EDM", "sport": "nhl"})
+            mcdavid = {"_id": created_player.inserted_id}
+        # More trades than any other player in the table can have, so the order does not depend on other rows.
+        inserted = db.player_trends.insert_one({"player_id": str(mcdavid["_id"]), "trend": "traded", "trades_7d": 10**6,
+            "adds_7d": 0, "drops_7d": 0, "distinct_leagues_7d": 3, "total_events_7d": 10**6})
         yield
         db.player_trends.delete_one({"_id": inserted.inserted_id})
+        if created_player is not None:
+            db.players.delete_one({"_id": created_player.inserted_id})
 
 def test_leaderboard_traded_returns_mcdavid(auth_session):
     r = auth_session.get(f"{BASE_URL}/api/player-trends/leaderboard", params={"movers": "traded", "limit": 5})

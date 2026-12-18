@@ -22,6 +22,7 @@ import MyPlayersTab from "@/lovable/pages/trade-block/MyPlayersTab";
 import TradeBlockFiltersBar from "@/lovable/pages/trade-block/TradeBlockFiltersBar";
 // Iter 230j — Data layer + sort/filter pipeline extracted to hooks.
 import useTradeBlockData from "@/hooks/use-trade-block-data";
+import { useOwnership } from "@/hooks/use-ownership";
 import useTradeBlockSortFilter from "@/hooks/use-trade-block-sort-filter";
 
 // Iter 230i — `TradeBlockItem` / `ItemType` types + the static
@@ -83,6 +84,9 @@ const TradeBlock = () => {
       sort: prefs.sort,
       isHidden: prefs.isHidden,
     });
+
+  // Ownership (league %, across-DynaStats % and its change over the window chosen in the settings cog) for what is listed.
+  const { ownership } = useOwnership(visibleItems.map((it) => it.playerId), league?.id);
 
   const handleProposeTrade = (owner: string, prefilledItem?: TradeBlockItem) => {
     // Iter 230ao — Use only LIVE trade-block items as the pool. Mock
@@ -155,6 +159,7 @@ const TradeBlock = () => {
             {prefs.viewMode === "list" ? (
               <TradeBlockListView
                 items={visibleItems}
+                ownership={ownership}
                 sort={prefs.sort}
                 onToggleSort={prefs.toggleSort}
                 onTrade={handleTradeForPlayer}
@@ -168,6 +173,7 @@ const TradeBlock = () => {
                   <TradeBlockCard
                     key={item.id}
                     item={item}
+                    ownership={item.playerId ? ownership[item.playerId] : undefined}
                     streakChipData={item.team_id ? streakChip(streaks?.[item.team_id]?.active) : null}
                     onProposeTrade={() => handleTradeForPlayer(item)}
                     onHide={() => prefs.hide(item.id)}

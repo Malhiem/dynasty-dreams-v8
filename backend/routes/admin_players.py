@@ -36,6 +36,7 @@ from pydantic import BaseModel, Field
 
 from services import nhl_sync
 
+from services.player_identity import identity_fields
 router = APIRouter()
 _deps: dict = {}
 logger = logging.getLogger(__name__)
@@ -181,6 +182,8 @@ class CreatePlayerRequest(BaseModel):
     league: Optional[str] = "NHL"
     league_status: Optional[str] = None
     age: Optional[int] = Field(None, ge=15, le=60)
+    birth_date: Optional[str] = None       # required: YYYY-MM-DD (a player needs a date of birth and so a draft class)
+    date_of_birth: Optional[str] = None    # accepted as an alias of birth_date
     nhl_id: Optional[str] = None
     is_prospect: Optional[bool] = False
     cap_hit: Optional[int] = None
@@ -192,6 +195,10 @@ async def admin_create_player(input: CreatePlayerRequest, request: Request):
     admin = await _require_admin(request)
     db = _db()
     doc = _sanitize(input.model_dump(exclude_none=True))
+    try:
+        doc.update(identity_fields(input.birth_date or input.date_of_birth))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
     if not doc.get("nhl_id"):
         doc["nhl_id"] = f"admin_{ObjectId()}"
     doc["seeded_at"] = datetime.now(timezone.utc)
@@ -470,6 +477,11 @@ async def _apply_diff(db, admin, diff, candidates_by_id,
         doc["nhl_id"] = c["nhl_id"]
         doc["seeded_at"] = started_at
         doc["nhl_data_synced_at"] = sync_iso
+        try:
+            doc.update(identity_fields(doc.get("birth_date")))      # no date of birth, no new player
+        except ValueError:
+            logger.info("sync insert skipped for %s: no valid birth date", c["nhl_id"])
+            continue
         try:
             await db.players.insert_one(doc)
             inserted += 1
@@ -789,6 +801,14 @@ async def admin_csv_commit(input: CsvCommitRequest, request: Request):
         else:
             query = {"name": clean["name"], "team": clean["team"]}
         try:
+            if await db.players.find_one(query, {"_id": 1}) is None:
+                # A new player needs a date of birth (and so a draft class); an update to an existing one does not.
+                try:
+                    clean = {**clean, **identity_fields(clean.get("birth_date") or clean.get("date_of_birth"))}
+                except ValueError as exc:
+                    skipped_invalid += 1
+                    write_errors.append(f"Row {row['index']}: {clean.get('name')}: {exc}")
+                    continue
             await db.players.update_one(
                 query,
                 {"$set": clean, "$setOnInsert": {"seeded_at": started_at}},

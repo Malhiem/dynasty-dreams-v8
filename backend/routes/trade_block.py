@@ -21,6 +21,8 @@ from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
+from routes.league_guards import member_league_ids, require_league_member
+from services.trade_block import check_asset_is_theirs, league_retention, listing_team
 from trade_waiver_engine import TradeBlockItemCreate
 
 router = APIRouter()
@@ -46,14 +48,14 @@ async def add_to_trade_block(input: TradeBlockItemCreate, request: Request):
 
     user = await get_current_user(request)
 
-    resolved_team_id = input.team_id
-    if not resolved_team_id and input.league_id:
-        owner_team = await db.teams.find_one(
-            {"league_id": input.league_id, "owner_id": user["_id"]},
-            {"_id": 1},
-        )
-        if owner_team:
-            resolved_team_id = str(owner_team["_id"])
+    # Only your own team's assets can be listed; a commissioner has no extra say over another team's block.
+    owner_team, league_id = await listing_team(db, user, input.league_id, input.team_id)
+    resolved_team_id = str(owner_team["_id"]) if owner_team else None
+    input.league_id = league_id or input.league_id
+    if owner_team:
+        await check_asset_is_theirs(db, owner_team, player_id=input.player_id if input.item_type == "player" else None,
+                                    pick_id=input.pick_id if input.item_type == "pick" else None,
+                                    draft_only=bool(input.draft_only))
 
     item_doc: dict = {
         "item_type": input.item_type,
@@ -91,15 +93,16 @@ async def add_to_trade_block(input: TradeBlockItemCreate, request: Request):
         item_doc["points"] = int(season.get("points") or player.get("points") or 0)
         item_doc["plus_minus"] = int(season.get("plus_minus") or player.get("plus_minus") or 0)
         item_doc["games_played"] = gp
-        fpts = float(player.get("fantasy_points") or season.get("fantasy_points") or 0)
+        from services.condition_metrics import season_points_in_league
+        fpts = await season_points_in_league(db, player, input.league_id)
         item_doc["fantasy_points"] = round(fpts, 1)
         item_doc["fantasy_ppg"] = round(fpts / gp, 2) if gp else 0.0
 
-        if input.team_id and input.league_id:
+        if resolved_team_id and input.league_id:
             recent = (
                 await db.week_summaries.find({
                     "league_id": input.league_id,
-                    "team_id": input.team_id,
+                    "team_id": resolved_team_id,
                 })
                 .sort("week", -1)
                 .limit(3)
@@ -129,12 +132,14 @@ async def add_to_trade_block(input: TradeBlockItemCreate, request: Request):
             item_doc["pick_round"] = input.pick_round
         item_doc["position"] = "PICK"
 
-    # Prevent duplicates (per-owner, per-league, per-asset)
-    dup_query: dict = {"owner_id": user["_id"], "item_type": input.item_type}
+    # Prevent duplicates (per-team, or per-owner for listings without a team; per-league, per-asset)
+    dup_query: dict = {"item_type": input.item_type}
+    if resolved_team_id:
+        dup_query["$or"] = [{"team_id": resolved_team_id}, {"owner_id": user["_id"], "team_id": None}]
+    else:
+        dup_query["owner_id"] = user["_id"]
     if input.league_id:
         dup_query["league_id"] = input.league_id
-    if input.team_id:
-        dup_query["team_id"] = input.team_id
     if input.player_id:
         dup_query["player_id"] = input.player_id
     elif input.pick_id:
@@ -203,16 +208,23 @@ async def get_trade_block(
     league_id: Optional[str] = None,
     team_id: Optional[str] = None,
     owner_id: Optional[str] = None,
+    request: Request = None,
 ):
     db = _deps["db"]
+    caller = await _deps["get_current_user"](request)
     query: dict = {}
     if league_id:
+        await require_league_member(db, caller, league_id)
         query["league_id"] = league_id
+    else:      # the caller's leagues, plus anything they posted themselves
+        query["$or"] = [{"league_id": {"$in": await member_league_ids(db, caller)}}, {"owner_id": caller["_id"]}]
     if team_id:
         query["team_id"] = team_id
     if owner_id:
         query["owner_id"] = owner_id
     items = await db.trade_block.find(query).sort("created_at", -1).to_list(500)
+    from services.cap_visibility import league_cap_enabled
+    cap_enabled_by_league: dict = {}
 
     # Batch-join contracts so the frontend can surface an AAV column when cap
     # is enabled. One-shot lookup avoids N+1 reads.
@@ -241,7 +253,11 @@ async def get_trade_block(
         item["_id"] = str(item["_id"])
         if item.get("player_id"):
             info = salary_map.get(item["player_id"]) or {}
-            item["aav"] = info.get("aav") or info.get("salary") or info.get("cap_hit")
+            lid = item.get("league_id")
+            if lid not in cap_enabled_by_league:
+                cap_enabled_by_league[lid] = await league_cap_enabled(db, lid)
+            cap_enabled = cap_enabled_by_league[lid]
+            item["aav"] = (info.get("aav") or info.get("salary") or info.get("cap_hit")) if cap_enabled else None
     return items
 
 
@@ -256,7 +272,10 @@ async def remove_from_trade_block(item_id: str, request: Request):
     if not item:
         raise HTTPException(status_code=404, detail="Item not found")
     if item["owner_id"] != user["_id"]:
-        raise HTTPException(status_code=403, detail="Not your item")
+        team = await db.teams.find_one({"_id": ObjectId(item["team_id"])}) if ObjectId.is_valid(str(item.get("team_id"))) else None
+        uid = str(user["_id"])
+        if not team or uid not in {str(team.get("owner_id")), *(str(c) for c in (team.get("co_owner_ids") or []))}:
+            raise HTTPException(status_code=403, detail="Not your item")
     await db.trade_block.delete_one({"_id": ObjectId(item_id)})
     if item.get("league_id"):
         await broadcast_to_room(
@@ -318,12 +337,14 @@ async def set_trade_block_note(team_id: str, payload: dict, request: Request):
 
 
 @router.get("/teams/{team_id}/trade-block-note")
-async def get_trade_block_note(team_id: str):
+async def get_trade_block_note(team_id: str, request: Request):
     db = _deps["db"]
     _safe_object_id = _deps["_safe_object_id"]
+    user = await _deps["get_current_user"](request)
     team = await db.teams.find_one({"_id": _safe_object_id(team_id, "team_id")})
     if not team:
         raise HTTPException(status_code=404, detail="Team not found")
+    await require_league_member(db, user, str(team.get("league_id") or ""))
     return {
         "team_id": team_id,
         "note": team.get("trade_block_note") or "",
@@ -364,9 +385,10 @@ async def set_trade_block_preference(
 
 
 @router.get("/leagues/{league_id}/trade-block-summary")
-async def trade_block_summary(league_id: str, limit: int = 10):
+async def trade_block_summary(league_id: str, request: Request, limit: int = 10):
     """Top-valued trade-block items for a league. Used by the league homepage widget."""
     db = _deps["db"]
+    await require_league_member(db, await _deps["get_current_user"](request), league_id)
     items = await db.trade_block.find({"league_id": league_id}).to_list(500)
 
     # Backfill team_name + retention pref for legacy rows that pre-date the
@@ -407,6 +429,16 @@ async def trade_block_summary(league_id: str, limit: int = 10):
     return {"league_id": league_id, "items": out, "count": len(items)}
 
 
+@router.get("/leagues/{league_id}/trade-block/retention")
+async def trade_block_retention(league_id: str, request: Request):
+    """Each team's retention stance and the salary it has retained in trades (Trade Block "Retention" tab).
+    Cap leagues only: with no salary cap the response carries no teams and no figures."""
+    db = _deps["db"]
+    user = await _deps["get_current_user"](request)
+    league = await require_league_member(db, user, league_id)
+    return await league_retention(db, league)
+
+
 @router.post("/leagues/{league_id}/trade-block/refresh-stats")
 async def refresh_trade_block_stats(league_id: str, request: Request):
     """Re-pull current player season_stats + recent-form so the homepage widget
@@ -444,7 +476,8 @@ async def refresh_trade_block_stats(league_id: str, request: Request):
             continue
         season = player.get("season_stats") or {}
         gp = int(season.get("games_played") or player.get("games_played") or 0)
-        fpts = float(player.get("fantasy_points") or season.get("fantasy_points") or 0)
+        from services.condition_metrics import season_points_in_league
+        fpts = await season_points_in_league(db, player, league_id)
         patch = {
             "goals": int(season.get("goals") or player.get("goals") or 0),
             "assists": int(season.get("assists") or player.get("assists") or 0),

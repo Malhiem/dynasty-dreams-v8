@@ -90,11 +90,11 @@ def test_nhl_sync_apply_unknown_token(admin_session):
 
 # ── 232N.65: CSV preview + commit ───────────────────────────────────
 CSV_BODY = (
-    "name,team,position,age,is_prospect,nhl_id\n"
-    "TEST_Valid One,TOR,C,25,false,TEST_csv_valid_1\n"
-    "TEST_Bad Position,MTL,ZZ,26,false,TEST_csv_bad_pos\n"
-    ",,,,,\n"
-    "TEST_Age Range,BOS,D,99,false,TEST_csv_bad_age\n"
+    "name,team,position,age,is_prospect,nhl_id,birth_date\n"
+    "TEST_Valid One,TOR,C,25,false,TEST_csv_valid_1,2004-03-09\n"
+    "TEST_Bad Position,MTL,ZZ,26,false,TEST_csv_bad_pos,2004-03-09\n"
+    ",,,,,,\n"
+    "TEST_Age Range,BOS,D,99,false,TEST_csv_bad_age,2004-03-09\n"
 )
 
 
@@ -156,6 +156,7 @@ def two_test_players(admin_session):
                 "team": "TOR",
                 "position": "C",
                 "age": 25,
+                "birth_date": "2004-03-09",
                 "is_prospect": False,
                 "league": "NHL",
                 "nhl_id": f"TEST_bulk_{i}_" + os.urandom(3).hex(),
@@ -221,6 +222,7 @@ def test_bulk_delete_affects_created_players(admin_session):
                 "team": "TOR",
                 "position": "C",
                 "age": 25,
+                "birth_date": "2004-03-09",
                 "league": "NHL",
                 "nhl_id": f"TEST_del_{i}_" + os.urandom(3).hex(),
             },

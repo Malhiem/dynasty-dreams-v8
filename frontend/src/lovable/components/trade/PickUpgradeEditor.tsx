@@ -6,6 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { X, TrendingUp, TrendingDown } from "lucide-react";
 import { useTradeBuilder } from "@/lovable/state/TradeBuilderContext";
+import api from "@/lib/api";
+import { playerMetricsFor } from "@/lovable/lib/conditionMetrics";
 
 /**
  * Conditional Pick Upgrade / Downgrade / Add / Remove builder.
@@ -22,16 +24,6 @@ import { useTradeBuilder } from "@/lovable/state/TradeBuilderContext";
  *   window.__addPickUpgrade("upgrade" | "downgrade" | "add" | "remove")
  *   window.__getPickUpgrades()
  */
-
-const PLAYER_METRIC_OPTIONS = [
-  { value: "fantasy_points",      label: "Fantasy points (season)", bool: false, defaultThreshold: 200 },
-  { value: "live_fantasy_points", label: "Fantasy points (live)",   bool: false, defaultThreshold: 200 },
-  { value: "nhl_points",          label: "NHL points (G+A)",        bool: false, defaultThreshold: 60 },
-  { value: "nhl_goals",           label: "NHL goals",               bool: false, defaultThreshold: 30 },
-  { value: "nhl_assists",         label: "NHL assists",             bool: false, defaultThreshold: 40 },
-  { value: "nhl_wins",            label: "NHL wins (goalie)",       bool: false, defaultThreshold: 30 },
-  { value: "games_played",        label: "Games played",            bool: false, defaultThreshold: 60 },
-];
 
 const TEAM_METRIC_OPTIONS = [
   { value: "won_championship",   label: "wins the championship",        bool: true,  defaultThreshold: 1 },
@@ -59,14 +51,16 @@ const NEXT_4_YEARS = (() => {
   return [start, start + 1, start + 2, start + 3];
 })();
 
-function metricsFor(subjectType) {
+// Player metrics depend on who is picked: skater stats for skaters, goalie
+// stats for goalies, limited to what the league tracks.
+function metricsFor(subjectType, position, scoring) {
   if (subjectType === "team") return TEAM_METRIC_OPTIONS;
   if (subjectType === "pick") return PICK_METRIC_OPTIONS;
-  return PLAYER_METRIC_OPTIONS;
+  return playerMetricsFor(position, scoring);
 }
 
-function metricMeta(metric, subjectType) {
-  const list = metricsFor(subjectType);
+function metricMeta(metric, subjectType, position, scoring) {
+  const list = metricsFor(subjectType, position, scoring);
   return list.find((o) => o.value === metric) || list[0];
 }
 
@@ -77,6 +71,17 @@ export function PickUpgradeEditor() {
   const partners = ctx?.partners || [];
 
   const [rows, setRows] = useState([]);
+  const [scoring, setScoring] = useState(null);
+
+  // The league's tracked stat categories decide which player stats are offered.
+  useEffect(() => {
+    if (!ctx?.leagueId) return;
+    let live = true;
+    api.get(`/scoring/config?league_id=${ctx.leagueId}`)
+      .then(({ data }) => { if (live) setScoring(data); })
+      .catch(() => { if (live) setScoring(null); });
+    return () => { live = false; };
+  }, [ctx?.leagueId]);
 
   useEffect(() => {
     window.__addPickUpgrade = (direction = "upgrade") => {
@@ -174,6 +179,11 @@ export function PickUpgradeEditor() {
     return out;
   }, [tradeAssets]);
 
+  const positionOf = (r) =>
+    r.subject_type === "player"
+      ? playerOptions.find((p) => p.id === r.player_id)?.position
+      : undefined;
+
   const pickOptions = useMemo(() =>
     tradePicks.map((p) => ({
       id: p.pick.pickId || p.pick.id,
@@ -265,7 +275,7 @@ export function PickUpgradeEditor() {
       {rows.map((r, i) => {
         const pickRow = tradePicks.find((p) => (p.pick.pickId || p.pick.id) === r.pick_id);
         const currentRound = Number(pickRow?.pick?.round || 0);
-        const meta = metricMeta(r.metric, r.subject_type);
+        const meta = metricMeta(r.metric, r.subject_type, positionOf(r), scoring);
         const isBool = !!meta?.bool;
         const action = r.action || "rewrite";
 
@@ -347,7 +357,7 @@ export function PickUpgradeEditor() {
                 <Select
                   value={r.subject_type}
                   onValueChange={(v) => {
-                    const list = metricsFor(v);
+                    const list = metricsFor(v, positionOf(r), scoring);
                     const m = list[0]?.value;
                     update(r.id, {
                       subject_type: v,
@@ -388,7 +398,18 @@ export function PickUpgradeEditor() {
                   </Select>
                 )}
                 {r.subject_type === "player" && (
-                  <Select value={r.player_id} onValueChange={(v) => update(r.id, { player_id: v })}>
+                  <Select value={r.player_id} onValueChange={(v) => {
+                    // Switching between a skater and a goalie swaps the stat list.
+                    const pos = playerOptions.find((p) => p.id === v)?.position;
+                    const list = metricsFor("player", pos, scoring);
+                    const keep = list.find((o) => o.value === r.metric);
+                    update(r.id, keep ? { player_id: v } : {
+                      player_id: v,
+                      metric: list[0]?.value,
+                      operator: "gte",
+                      threshold: list[0]?.defaultThreshold ?? 50,
+                    });
+                  }}>
                     <SelectTrigger
                       data-testid={`pick-upgrade-player-${i}`}
                       className="h-7 w-[200px] text-[11px]"
@@ -416,7 +437,7 @@ export function PickUpgradeEditor() {
                 <Select
                   value={r.metric}
                   onValueChange={(v) => {
-                    const opt = metricsFor(r.subject_type).find((o) => o.value === v);
+                    const opt = metricsFor(r.subject_type, positionOf(r), scoring).find((o) => o.value === v);
                     update(r.id, {
                       metric: v,
                       operator: opt?.bool ? "eq" : (r.subject_type === "pick" ? "lte" : "gte"),
@@ -431,7 +452,7 @@ export function PickUpgradeEditor() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {metricsFor(r.subject_type).map((m) => (
+                    {metricsFor(r.subject_type, positionOf(r), scoring).map((m) => (
                       <SelectItem key={m.value} value={m.value}>{m.label}</SelectItem>
                     ))}
                   </SelectContent>

@@ -1,4 +1,4 @@
-# Dynasty Dreams API image for the local E2E stack.
+# Dynastats Fantasy Sports API image for the local E2E stack.
 FROM python:3.12-slim
 
 WORKDIR /app
@@ -13,6 +13,8 @@ RUN if [ "$E2E_MODE" = "true" ]; then \
     fi
 
 COPY backend/ ./
+# The admin Security tab reads this file from the parent of the app directory (routes/admin_platform.py).
+COPY SECURITY.md /SECURITY.md
 RUN mkdir -p /app/memory
 
 EXPOSE 8000

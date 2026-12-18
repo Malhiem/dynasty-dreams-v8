@@ -135,7 +135,7 @@ async def backfill_prospects(
     inserted_total = 0
     updated_total = 0
 
-    async with httpx.AsyncClient(headers={"User-Agent": "DynastyDreams/1.0"}) as client:
+    async with httpx.AsyncClient(headers={"User-Agent": "Dynastats/1.0"}) as client:
         # Fetch all years in parallel.
         all_picks: List[List[Dict[str, Any]]] = await asyncio.gather(
             *(fetch_year(y, client) for y in years)

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Dynasty Dreams Backend API Testing
+Dynastats Fantasy Sports Backend API Testing
 Tests all API endpoints for the NHL fantasy sports platform
 """
 
@@ -10,7 +10,7 @@ import json
 from datetime import datetime
 from typing import Dict, Any, Optional
 
-class DynastyDreamsAPITester:
+class DynastatsAPITester:
     def __init__(self, base_url: str = "https://dynasty-preview.preview.emergentagent.com"):
         self.base_url = base_url.rstrip('/')
         self.session = requests.Session()
@@ -244,7 +244,7 @@ class DynastyDreamsAPITester:
 
     def run_all_tests(self):
         """Run all API tests"""
-        print("🚀 Starting Dynasty Dreams API Tests...")
+        print("🚀 Starting Dynastats Fantasy Sports API Tests...")
         print(f"Testing against: {self.base_url}")
         
         try:
@@ -275,7 +275,7 @@ class DynastyDreamsAPITester:
 
 def main():
     """Main test runner"""
-    tester = DynastyDreamsAPITester()
+    tester = DynastatsAPITester()
     success = tester.run_all_tests()
     
     # Save detailed results

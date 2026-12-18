@@ -124,7 +124,8 @@ async def run_once(db) -> dict:
             "points": int(season.get("points") or player.get("points") or 0),
             "plus_minus": int(season.get("plus_minus") or player.get("plus_minus") or 0),
         }
-        fpts = float(player.get("fantasy_points") or season.get("fantasy_points") or 0)
+        from services.condition_metrics import season_points_in_league
+        fpts = await season_points_in_league(db, player, row.get("league_id"))
         update_set["fantasy_points"] = round(fpts, 1)
         update_set["fantasy_ppg"] = round(fpts / gp, 2) if gp else 0.0
         # Iter 230ap — Also backfill age when present so the UI's "Age N"

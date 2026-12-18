@@ -43,6 +43,7 @@ export default function ProfilePage() {
   const { username } = useParams();
   const [profile, setProfile] = useState(null);
   const [rating, setRating] = useState(null);
+  const [skill, setSkill] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [copied, setCopied] = useState(false);
@@ -66,6 +67,8 @@ export default function ProfilePage() {
             .get(`${BACKEND_URL}/api/u/${username}/rating`)
             .catch(() => null);
           if (usersLookup?.data) setRating(usersLookup.data);
+          const skillLookup = await axios.get(`${BACKEND_URL}/api/u/${username}/manager-skill`).catch(() => null);
+          if (skillLookup?.data) setSkill(skillLookup.data);
         } catch (e) {
           /* noop */
         }
@@ -99,7 +102,7 @@ export default function ProfilePage() {
         <h1 className="font-heading text-3xl font-bold text-white mb-3">@{username}</h1>
         <p className="text-[#A1A1AA] mb-6">{error || 'Could not load profile'}</p>
         <Link to="/" className="text-[#00D2FF] hover:underline">
-          Go to Dynasty Dreams
+          Go to DynaStats Fantasy Sports
         </Link>
       </div>
     );
@@ -123,7 +126,7 @@ export default function ProfilePage() {
         <div className="max-w-6xl mx-auto px-6 py-4 flex items-center justify-between">
           <Link to="/" className="flex items-center gap-2">
             <Trophy size={22} className="text-[#00D2FF]" />
-            <span className="font-heading font-bold tracking-tight text-white">DYNASTY DREAMS</span>
+            <span className="font-heading font-bold tracking-tight text-white">DYNASTATS FANTASY SPORTS</span>
           </Link>
           <Button
             data-testid="profile-copy-link-btn"
@@ -253,7 +256,9 @@ export default function ProfilePage() {
                     {rating.tier}
                   </Badge>
                   <div className="text-xs text-white/60 mt-1">
-                    Top {Math.max(0.1, (100 - rating.percentile).toFixed(1))}% across all players
+                    {rating.percentile == null
+                      ? `Unranked: ${rating.matchups_needed ?? 0} more rated matchup${rating.matchups_needed === 1 ? '' : 's'} to place`
+                      : `Top ${Math.max(0.1, (100 - rating.percentile).toFixed(1))}% across all players`}
                   </div>
                 </div>
               </div>
@@ -261,6 +266,68 @@ export default function ProfilePage() {
                 <div className="text-[10px] uppercase text-white/60 tracking-wider">Peak Rating</div>
                 <div className="text-3xl font-black text-white tabular-nums">
                   {Math.round(rating.peak_rating)}
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {skill && (skill.lineup_efficiency != null || skill.waiver_adds > 0 || skill.draft_picks > 0 || skill.draft_pending > 0 || skill.trades_resolved > 0 || skill.trades_pending > 0) && (
+          <section data-testid="profile-skill-card">
+            <div className="rounded-2xl p-5 bg-white/5 border border-white/10 space-y-4">
+              {skill.badges?.length > 0 && (
+                <div className="flex flex-wrap gap-2" data-testid="profile-skill-badges">
+                  {skill.badges.map((b) => (
+                    <Badge key={b.key} className="bg-amber-500/20 text-amber-300 border-amber-500/40" data-testid={`profile-badge-${b.key}`}>
+                      {b.name} · {b.level}
+                    </Badge>
+                  ))}
+                </div>
+              )}
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <div className="text-[10px] uppercase text-white/60 tracking-wider">Lineup efficiency</div>
+                  <div className="text-3xl font-black text-white tabular-nums" data-testid="profile-lineup-efficiency">
+                    {skill.lineup_efficiency == null ? '-' : `${(skill.lineup_efficiency * 100).toFixed(1)}%`}
+                  </div>
+                  <div className="text-xs text-white/60 mt-1">
+                    {skill.lineup_provisional
+                      ? `Provisional: ${skill.days_scored} game day${skill.days_scored === 1 ? '' : 's'} so far (needs ${skill.min_days_for_score})`
+                      : `Top ${Math.max(0.1, +(100 - skill.lineup_percentile).toFixed(1))}% of managers · ${Math.round(skill.left_on_bench)} pts left on the bench`}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] uppercase text-white/60 tracking-wider">Waiver value</div>
+                  <div className="text-3xl font-black text-white tabular-nums" data-testid="profile-waiver-value">
+                    {skill.waiver_value > 0 ? '+' : ''}{Math.round(skill.waiver_value)} pts
+                  </div>
+                  <div className="text-xs text-white/60 mt-1">
+                    {skill.waiver_provisional
+                      ? `Provisional: ${skill.waiver_adds} add${skill.waiver_adds === 1 ? '' : 's'} so far (needs ${skill.min_adds_for_waiver})`
+                      : `Top ${Math.max(0.1, +(100 - skill.waiver_percentile).toFixed(1))}% of managers · net of players dropped`}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] uppercase text-white/60 tracking-wider">Draft value</div>
+                  <div className="text-3xl font-black text-white tabular-nums" data-testid="profile-draft-value">
+                    {skill.draft_value > 0 ? '+' : ''}{Math.round(skill.draft_value)} pts
+                  </div>
+                  <div className="text-xs text-white/60 mt-1">
+                    {skill.draft_provisional
+                      ? `Provisional: ${skill.draft_picks} scored pick${skill.draft_picks === 1 ? '' : 's'} (needs ${skill.min_picks_for_draft}), ${skill.draft_pending} still in their first season`
+                      : `Top ${Math.max(0.1, +(100 - skill.draft_percentile).toFixed(1))}% of managers · picks vs the slot they were taken at`}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] uppercase text-white/60 tracking-wider">Trade value</div>
+                  <div className="text-3xl font-black text-white tabular-nums" data-testid="profile-trade-value">
+                    {skill.trade_value > 0 ? '+' : ''}{Math.round(skill.trade_value)} pts
+                  </div>
+                  <div className="text-xs text-white/60 mt-1">
+                    {skill.trade_provisional
+                      ? `Provisional: ${skill.trades_resolved} settled trade${skill.trades_resolved === 1 ? '' : 's'} (needs ${skill.min_trades_for_trade}), ${skill.trades_pending} still playing out`
+                      : `Top ${Math.max(0.1, +(100 - skill.trade_percentile).toFixed(1))}% of managers · ${skill.trades_pending} still playing out`}
+                  </div>
                 </div>
               </div>
             </div>

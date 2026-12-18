@@ -8,7 +8,7 @@ const STORAGE_KEY = "dynasty-theme";
  * - Persists the user's choice in localStorage so it survives reloads.
  * - Applies `class="dark"` or `class="light"` to the <html> element which
  *   triggers the matching CSS variable block in index.css.
- * - Defaults to "dark" (the historical Dynasty Dreams aesthetic) when no
+ * - Defaults to "dark" (the historical Dynastats Fantasy Sports aesthetic) when no
  *   choice has been made yet — we don't auto-follow `prefers-color-scheme`
  *   because the brand identity is a dark-first one.
  */

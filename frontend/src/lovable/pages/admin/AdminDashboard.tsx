@@ -21,7 +21,7 @@ import {
   Users, ListChecks, TrendingUp, Activity, Shield, RotateCcw, Clock, Filter,
   ArrowLeftRight, AlertTriangle, UserX, Monitor, BarChart3, Heart, ScrollText,
   Headphones, ServerCog, DollarSign, Goal, Wrench, Flag, MessageSquare, Gavel,
-  User, Archive, Home, ShieldCheck, Sparkles, FlaskConical, Database,
+  User, Archive, Home, ShieldCheck, Sparkles, FlaskConical, Database, History,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -60,6 +60,7 @@ import { ServerOpsPanel } from "./components/ServerOpsPanel";
 import { RecentAdminActionsFeed } from "./components/RecentAdminActionsFeed";
 // Iter 228e — Archived drafts + Player verification panels
 import ArchivedDraftsPanel from "./components/ArchivedDraftsPanel";
+import LeagueSettingsHistoryPanel from "./components/LeagueSettingsHistoryPanel";
 import PlayerVerifyPanel from "./components/PlayerVerifyPanel";
 // Iter 230m — Security threat-model + audit conventions reference.
 import SecurityDocPanel from "./components/SecurityDocPanel";
@@ -198,6 +199,7 @@ export default function AdminDashboard() {
             <SidebarTab value="analytics" icon={BarChart3} label="Analytics" testid="admin-tab-analytics" />
             <SidebarTab value="ux-analytics" icon={Activity} label="UX Analytics" testid="admin-tab-ux-analytics" />
             <SidebarTab value="archived-drafts" icon={Archive} label="Archived Drafts" testid="admin-tab-archived-drafts" />
+            <SidebarTab value="settings-history" icon={History} label="Settings History" testid="admin-tab-settings-history" />
             <SidebarTab value="players" icon={Users} label="Player Verify" testid="admin-tab-player-verify" />
             <SidebarTab value="db-hygiene" icon={ShieldCheck} label="DB Hygiene" testid="admin-tab-db-hygiene" />
             <SidebarTab value="crashes" icon={AlertTriangle} label="Recent Crashes" testid="admin-tab-crashes" />
@@ -339,6 +341,10 @@ export default function AdminDashboard() {
           </TabsContent>
 
           {/* ─── Iter 228e — Archived Drafts ─── */}
+          <TabsContent value="settings-history" className="space-y-3 mt-0">
+            <LeagueSettingsHistoryPanel />
+          </TabsContent>
+
           <TabsContent value="archived-drafts" className="space-y-3 mt-0">
             <ArchivedDraftsPanel />
           </TabsContent>

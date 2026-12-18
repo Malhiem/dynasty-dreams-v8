@@ -1,5 +1,5 @@
 import {test,expect} from '@playwright/test';
-import {actors,dispose,league,state,evidence,type Actors} from '../support/access-history';
+import {actors,dispose,league,state,evidence,endWeekOne,type Actors} from '../support/access-history';
 import {database,result,generate,type League} from '../support/h2h';
 import {ObjectId} from 'mongodb';
 let a:Actors,l:League,other:League;
@@ -17,7 +17,7 @@ const writes = [
 ];
 for(const w of writes) {
   test(`${w.id} commissioner can ${w.name}`,async({},info)=>{
-    const fresh=await league(a);if(w.name==='H2H week finalization')await generate(a.commissioner.api,fresh);
+    const fresh=await league(a);if(w.name==='H2H week finalization'){await generate(a.commissioner.api,fresh);await endWeekOne(fresh);}
     const body=await result(await a.commissioner.api.fetch(w.url(fresh),{method:w.method,data:w.data(fresh)}),info,'authorized-response');
     const after=await state(fresh);await evidence(info,'persisted-state',after);
     if(w.id==='P01')expect(after.scoring_configs[0].skater_scoring.goals).toBe(9);

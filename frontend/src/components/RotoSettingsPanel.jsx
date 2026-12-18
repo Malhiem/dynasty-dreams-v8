@@ -21,7 +21,9 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Checkbox } from "@/components/ui/checkbox";
 
-export default function RotoSettingsPanel({ leagueId, embedded = false }) {
+export default function RotoSettingsPanel({ leagueId, embedded = false, matchups = false }) {
+  // matchups: head-to-head categories league. Only the category picker applies; cadence, tiebreak and
+  // roto playoffs belong to rotisserie.
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [catalog, setCatalog] = useState([]);
@@ -67,7 +69,7 @@ export default function RotoSettingsPanel({ leagueId, embedded = false }) {
     }
     setSaving(true);
     try {
-      await api.put(`/leagues/${leagueId}`, {
+      await api.put(`/leagues/${leagueId}`, matchups ? { roto_categories: [...selected] } : {
         roto_categories: [...selected],
         roto_period_length_weeks: Math.max(0, Math.min(52, Number(periodLength) || 0)),
         roto_tiebreak: tiebreak,
@@ -97,9 +99,9 @@ export default function RotoSettingsPanel({ leagueId, embedded = false }) {
     >
       <div className="flex items-center gap-2 flex-wrap">
         <Trophy className="h-4 w-4 text-emerald-300" />
-        <h3 className="text-sm font-semibold text-white">Rotisserie Scoring</h3>
+        <h3 className="text-sm font-semibold text-white">{matchups ? "Scoring categories" : "Rotisserie Scoring"}</h3>
         <span className="text-[11px] text-muted-foreground">
-          Pick the stat categories, scoring cadence, and tiebreak rule.
+          {matchups ? "Pick the stat categories each weekly matchup is decided on." : "Pick the stat categories, scoring cadence, and tiebreak rule."}
         </span>
       </div>
 
@@ -142,7 +144,7 @@ export default function RotoSettingsPanel({ leagueId, embedded = false }) {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+      {!matchups && <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
         <div>
           <Label className="text-[11px]" htmlFor="roto-period-len">
             Scoring period (weeks)
@@ -208,7 +210,7 @@ export default function RotoSettingsPanel({ leagueId, embedded = false }) {
             />
           </div>
         </div>
-      </div>
+      </div>}
 
       <div className="flex justify-end">
         <Button
@@ -219,7 +221,7 @@ export default function RotoSettingsPanel({ leagueId, embedded = false }) {
           className="bg-emerald-500/90 hover:bg-emerald-400 text-emerald-950"
         >
           <Settings className="h-3.5 w-3.5 mr-1" />
-          {saving ? "Saving…" : "Save Roto settings"}
+          {saving ? "Saving…" : matchups ? "Save categories" : "Save Roto settings"}
         </Button>
       </div>
     </div>

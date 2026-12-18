@@ -47,7 +47,7 @@ def test_archived_endpoints_block_non_admin():
     assert requests.get(f"{API_URL}/api/admin/players/verify", headers=H).status_code == 403
     assert requests.post(f"{API_URL}/api/admin/players", headers=H, json={
         "name": "Forbidden", "position": "C", "team": "X",
-        "league_status": "AHL", "player_type": "skater",
+        "league_status": "AHL", "player_type": "skater", "birth_date": "2004-03-09",
     }).status_code == 403
 
 
@@ -59,7 +59,7 @@ def test_admin_player_create_yields_namespaced_synthetic_id():
     name = f"E2E AHL {uuid.uuid4().hex[:6]}"
     r = requests.post(f"{API_URL}/api/admin/players", headers=Ha, json={
         "name": name, "position": "C", "team": "Hershey Bears",
-        "league_status": "AHL", "player_type": "skater",
+        "league_status": "AHL", "player_type": "skater", "birth_date": "2004-03-09",
     })
     assert r.status_code == 200, r.text
     body = r.json()
@@ -81,7 +81,7 @@ def test_admin_players_verify_position_and_team_filter():
     team = f"OHL-{suffix}"
     requests.post(f"{API_URL}/api/admin/players", headers=Ha, json={
         "name": name, "position": "LW", "team": team,
-        "league_status": "Junior", "player_type": "skater",
+        "league_status": "Junior", "player_type": "skater", "birth_date": "2004-03-09",
     }).raise_for_status()
 
     # Filter by team (backend stores team uppercased)

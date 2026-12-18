@@ -44,6 +44,7 @@ from typing import Optional
 from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Request
 
+from utils.http_errors import json_object
 router = APIRouter(prefix="/admin/platform/users", tags=["admin-user-actions"])
 
 _deps: dict = {}
@@ -186,7 +187,7 @@ async def suspend_user(user_id: str, request: Request):
     """Body: { duration_days: int (>0), reason_code: str, reason: str }"""
     admin = await _require_admin(request, "suspend")
     u = await _load_user(user_id)
-    payload = await request.json()
+    payload = await json_object(request)
     days = int(payload.get("duration_days") or 0)
     if days < 1:
         raise HTTPException(status_code=400, detail="duration_days must be >= 1")
@@ -219,7 +220,7 @@ async def ban_permanent(user_id: str, request: Request):
     Distinct from the iter 206 /ban endpoint (which is for timed suspensions)."""
     admin = await _require_admin(request, "ban_permanent")
     u = await _load_user(user_id)
-    payload = await request.json()
+    payload = await json_object(request)
     if not payload.get("confirm"):
         raise HTTPException(status_code=400, detail="confirm=true is required for permanent ban")
     reason_code = (payload.get("reason_code") or "other").strip()
@@ -253,7 +254,7 @@ async def reinstate_user(user_id: str, request: Request):
     for ban appeals)."""
     admin = await _require_admin(request, "reinstate")
     u = await _load_user(user_id)
-    payload = await request.json()
+    payload = await json_object(request)
     note = (payload.get("note") or "").strip()
     prior = {"status": u.get("status"), "ban_reason": u.get("ban_reason")}
     await _db().users.update_one(
@@ -299,7 +300,7 @@ async def deactivate_user(user_id: str, request: Request):
     blocked, but data preserved. Reversible via /reactivate."""
     admin = await _require_admin(request, "deactivate")
     u = await _load_user(user_id)
-    payload = await request.json() if request.headers.get("content-length") else {}
+    payload = await json_object(request) if request.headers.get("content-length") else {}
     reason = (payload.get("reason") or "").strip()
     prior = {"status": u.get("status"), "is_active": u.get("is_active", True)}
     await _db().users.update_one(
@@ -336,7 +337,7 @@ async def delete_user(user_id: str, request: Request):
     kept so historical league data (rosters, trades) remains intact."""
     admin = await _require_admin(request, "delete_hard")
     u = await _load_user(user_id)
-    payload = await request.json()
+    payload = await json_object(request)
     if not payload.get("confirm"):
         raise HTTPException(status_code=400, detail="confirm=true is required")
     reason = (payload.get("reason") or "").strip()
@@ -415,7 +416,7 @@ async def edit_username(user_id: str, request: Request):
     transition in user_audit_log for the history table."""
     admin = await _require_admin(request, "edit_username")
     u = await _load_user(user_id)
-    payload = await request.json()
+    payload = await json_object(request)
     new_username = (payload.get("username") or "").strip()
     reason = (payload.get("reason") or "").strip()
     if not new_username:
@@ -451,7 +452,7 @@ async def merge_accounts(user_id: str, request: Request):
     soft-deleted (status='merged_into_other_account')."""
     admin = await _require_admin(request, "merge_accounts")
     target = await _load_user(user_id)
-    payload = await request.json()
+    payload = await json_object(request)
     source_id = (payload.get("source_user_id") or "").strip()
     reason = (payload.get("reason") or "").strip()
     if not source_id:
@@ -579,7 +580,7 @@ async def unlink_sso(user_id: str, request: Request):
     """Body: { provider: 'google'|'apple'|... }"""
     admin = await _require_admin(request, "unlink_sso")
     u = await _load_user(user_id)
-    payload = await request.json()
+    payload = await json_object(request)
     provider = (payload.get("provider") or "").strip()
     if not provider:
         raise HTTPException(status_code=400, detail="provider is required")
@@ -595,7 +596,7 @@ async def unlink_sso(user_id: str, request: Request):
 async def revoke_session(user_id: str, request: Request):
     """Body: { session_id: str }"""
     admin = await _require_admin(request, "revoke_session")
-    payload = await request.json()
+    payload = await json_object(request)
     sid = (payload.get("session_id") or "").strip()
     if not sid:
         raise HTTPException(status_code=400, detail="session_id is required")
@@ -623,7 +624,7 @@ async def remove_from_league(user_id: str, request: Request):
     """Body: { league_id: str, handover_mode: 'commissioner'|'ai'|'pause',
               reason: str }"""
     admin = await _require_admin(request, "remove_from_league")
-    payload = await request.json()
+    payload = await json_object(request)
     league_id = (payload.get("league_id") or "").strip()
     handover = (payload.get("handover_mode") or "commissioner").strip()
     reason = (payload.get("reason") or "").strip()
@@ -653,7 +654,7 @@ async def transfer_commissioner(user_id: str, request: Request):
     """Body: { league_id, new_commissioner_user_id, reason }
     user_id = current commissioner being demoted."""
     admin = await _require_admin(request, "transfer_commissioner")
-    payload = await request.json()
+    payload = await json_object(request)
     league_id = (payload.get("league_id") or "").strip()
     new_commish = (payload.get("new_commissioner_user_id") or "").strip()
     reason = (payload.get("reason") or "").strip()
@@ -684,7 +685,7 @@ async def force_remove_from_draft(user_id: str, request: Request):
     Body: { draft_id, reason }.
     """
     admin = await _require_admin(request, "force_remove_from_draft")
-    payload = await request.json()
+    payload = await json_object(request)
     draft_id = (payload.get("draft_id") or "").strip()
     reason = (payload.get("reason") or "").strip()
     if not draft_id:
@@ -768,7 +769,7 @@ async def reset_team(user_id: str, request: Request):
     itself reversible. Snapshots are managed via
     `/api/teams/{team_id}/snapshots`."""
     admin = await _require_admin(request, "reset_team")
-    payload = await request.json()
+    payload = await json_object(request)
     team_id = (payload.get("team_id") or "").strip()
     snapshot_id = (payload.get("snapshot_id") or "").strip()
     reason = (payload.get("reason") or "").strip()
@@ -831,7 +832,7 @@ async def issue_warning(user_id: str, request: Request):
     """Body: { reason: str }. Tiered: 3rd warning auto-suspends 3 days."""
     admin = await _require_admin(request, "issue_warning")
     u = await _load_user(user_id)
-    payload = await request.json()
+    payload = await json_object(request)
     reason = (payload.get("reason") or "").strip()
     warnings = u.get("warnings") or []
     new_warning = {
@@ -869,7 +870,7 @@ async def mute_user(user_id: str, request: Request):
     """Body: { duration_hours: int, reason: str }. Chat-only restriction."""
     admin = await _require_admin(request, "mute")
     u = await _load_user(user_id)
-    payload = await request.json()
+    payload = await json_object(request)
     hours = int(payload.get("duration_hours") or 24)
     if hours < 1:
         raise HTTPException(status_code=400, detail="duration_hours must be >= 1")
@@ -907,7 +908,7 @@ async def flag_for_review(user_id: str, request: Request):
     """Watchlist (no visible action). Body: { reason }."""
     admin = await _require_admin(request, "flag_for_review")
     u = await _load_user(user_id)
-    payload = await request.json()
+    payload = await json_object(request)
     reason = (payload.get("reason") or "").strip()
     await _db().users.update_one(
         {"_id": u["_id"]},
@@ -939,7 +940,7 @@ async def delete_content(user_id: str, request: Request):
     reason: str }. Real deletion is delegated to the moderation queue
     in iter 206."""
     admin = await _require_admin(request, "delete_content")
-    payload = await request.json()
+    payload = await json_object(request)
     ct = (payload.get("content_type") or "").strip()
     cid = (payload.get("content_id") or "").strip()
     reason = (payload.get("reason") or "").strip()
@@ -960,7 +961,7 @@ async def refund(user_id: str, request: Request):
     """STUB: audit-only. Body: { amount_cents, currency, reason,
     transaction_id }. Real refund through Stripe API in future iter."""
     admin = await _require_admin(request, "refund")
-    payload = await request.json()
+    payload = await json_object(request)
     aid = await _audit(admin=admin, target_user_id=user_id, action="refund",
                        reason=(payload.get("reason") or ""),
                        metadata={k: payload.get(k) for k in
@@ -975,7 +976,7 @@ async def adjust_tier(user_id: str, request: Request):
     """Body: { tier: 'free'|'pro'|'commish'|..., reason, comp: bool }"""
     admin = await _require_admin(request, "adjust_tier")
     u = await _load_user(user_id)
-    payload = await request.json()
+    payload = await json_object(request)
     tier = (payload.get("tier") or "").strip()
     if not tier:
         raise HTTPException(status_code=400, detail="tier is required")
@@ -1000,7 +1001,7 @@ async def promo_credit(user_id: str, request: Request):
               currency: 'usd', note: str }"""
     admin = await _require_admin(request, "promo_credit")
     u = await _load_user(user_id)
-    payload = await request.json()
+    payload = await json_object(request)
     amt = int(payload.get("amount_cents") or 0)
     if amt == 0:
         raise HTTPException(status_code=400, detail="amount_cents must be non-zero")
@@ -1022,7 +1023,7 @@ async def promo_credit(user_id: str, request: Request):
 @router.post("/{user_id}/void-payout")
 async def void_payout(user_id: str, request: Request):
     admin = await _require_admin(request, "void_payout")
-    payload = await request.json()
+    payload = await json_object(request)
     aid = await _audit(admin=admin, target_user_id=user_id, action="void_payout",
                        reason=(payload.get("reason") or ""),
                        metadata={"payout_id": payload.get("payout_id")}, mocked=True)
@@ -1032,7 +1033,7 @@ async def void_payout(user_id: str, request: Request):
 @router.post("/{user_id}/manual-payout")
 async def manual_payout(user_id: str, request: Request):
     admin = await _require_admin(request, "manual_payout")
-    payload = await request.json()
+    payload = await json_object(request)
     aid = await _audit(admin=admin, target_user_id=user_id, action="manual_payout",
                        reason=(payload.get("reason") or ""),
                        metadata={"amount_cents": payload.get("amount_cents"),
@@ -1053,7 +1054,7 @@ async def impersonate(user_id: str, request: Request):
     write endpoint can block by checking for that field."""
     admin = await _require_admin(request, "impersonate")
     u = await _load_user(user_id)
-    payload = await request.json() if request.headers.get("content-length") else {}
+    payload = await json_object(request) if request.headers.get("content-length") else {}
     reason = (payload.get("reason") or "").strip()
     expires = (datetime.now(timezone.utc) + timedelta(minutes=15)).isoformat()
     create_token = _deps.get("create_impersonation_token")
@@ -1100,7 +1101,7 @@ async def resend_verification(user_id: str, request: Request):
 async def link_support_ticket(user_id: str, request: Request):
     """Body: { ticket_id, ticket_url, note }"""
     admin = await _require_admin(request, "link_support_ticket")
-    payload = await request.json()
+    payload = await json_object(request)
     tid = (payload.get("ticket_id") or "").strip()
     if not tid:
         raise HTTPException(status_code=400, detail="ticket_id required")
@@ -1186,7 +1187,7 @@ async def gdpr_delete(user_id: str, request: Request):
     /delete but marked as GDPR-initiated for compliance audit trails."""
     admin = await _require_admin(request, "gdpr_delete")
     u = await _load_user(user_id)
-    payload = await request.json()
+    payload = await json_object(request)
     if not payload.get("confirm"):
         raise HTTPException(status_code=400, detail="confirm=true required")
     reason = (payload.get("reason") or "GDPR/CCPA data deletion request").strip()
@@ -1225,11 +1226,24 @@ async def set_permission_tier(user_id: str, request: Request):
     if actor_tier != "senior_admin":
         raise HTTPException(status_code=403, detail="Only senior_admin can change permission tiers")
     u = await _load_user(user_id)
-    payload = await request.json()
+    payload = await json_object(request)
     tier = (payload.get("tier") or "").strip()
     reason = (payload.get("reason") or "").strip()
     if tier not in ("user", "moderator", "admin", "senior_admin"):
         raise HTTPException(status_code=400, detail="invalid tier")
+    # Only a senior admin gets here and cannot target themselves, so another senior admin always remains.
+    if str(u["_id"]) == str(admin["_id"]):
+        raise HTTPException(status_code=403, detail="You cannot change your own permission tier")
+    if tier in ("admin", "senior_admin"):          # granting admin access needs the granter's password again
+        import bcrypt
+        given = payload.get("password") or ""
+        stored = (await _db().users.find_one({"_id": ObjectId(str(admin["_id"]))}, {"password_hash": 1}) or {}).get("password_hash") or ""
+        try:
+            confirmed = bool(given) and bcrypt.checkpw(given.encode("utf-8"), stored.encode("utf-8"))
+        except ValueError:
+            confirmed = False
+        if not confirmed:
+            raise HTTPException(status_code=403, detail="Enter your password to grant admin access")
     # Sync the legacy `role` field too — moderator/admin/senior_admin all
     # map to `role='admin'` for backward compatibility with existing
     # admin-gated endpoints; user tier maps to `role='user'`.

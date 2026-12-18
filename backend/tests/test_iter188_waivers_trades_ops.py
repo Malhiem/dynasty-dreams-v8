@@ -54,12 +54,14 @@ def test_waiver_claim_412_payload_structure():
 
 # ── (b) Trade veto tracking — invariants ───────────────────────────
 def test_trade_vote_endpoint_exists_with_veto_threshold():
-    src = read_source(TRADES)
-    assert "@router.post(\"/trades/{trade_id}/vote\")" in src
-    assert "def _veto_threshold(league: dict) -> dict:" in src
-    assert "trade_veto_threshold_pct" in src
+    """The vote endpoint now lives in routes/trade_veto.py; the threshold rules in services/trade_veto.py."""
+    routes_src = read_source(Path(__file__).resolve().parents[1] / "routes/trade_veto.py")
+    service_src = read_source(Path(__file__).resolve().parents[1] / "services/trade_veto.py")
+    assert "@router.post(\"/trades/{trade_id}/vote\")" in routes_src
+    assert "def threshold(league: dict) -> dict:" in service_src
+    assert "trade_veto_threshold_pct" in service_src
     # Strict-majority auto-veto path.
-    assert 'counts["veto"] >= threshold_info["teams_required"]' in src
+    assert 'counts["veto"] >= th["teams_required"]' in service_src
 
 
 # ── (c) Trade Deadline countdown — backend gate + ribbon ──────────

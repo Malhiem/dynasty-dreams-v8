@@ -26,7 +26,7 @@ load_dotenv("/app/backend/.env")
 
 NHL_LANDING = "https://api-web.nhle.com/v1/player/{nhl_id}/landing"
 TIMEOUT = httpx.Timeout(8.0, connect=4.0)
-HEADERS = {"User-Agent": "DynastyDreams/iter175 (+contact@dynastydreams)"}
+HEADERS = {"User-Agent": "Dynastats/iter175 (+contact@dynastydreams)"}
 
 
 def _age_from_birth_date(bd_str: str | None) -> int | None:

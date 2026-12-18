@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { useState, useCallback, useEffect, useMemo, useRef } from "react";
+import { useState, useCallback, useEffect, useMemo } from "react";
 import { useSearchParams, useNavigate, Link } from "react-router-dom";
 import { AppLayout } from "@/components/layout/AppLayout";
 import api from "@/lib/api";
@@ -9,6 +9,7 @@ import TradeBlockManager from "@/lovable/components/team/TradeBlockManager";
 import LiveTeamHeader from "@/lovable/components/dashboard/LiveTeamHeader";
 import TeamDraftPicks from "@/lovable/components/dashboard/TeamDraftPicks";
 import TeamSalaryCap from "@/lovable/components/dashboard/TeamSalaryCap";
+import { IllegalRosterBanner } from "@/lovable/components/dashboard/IllegalRosterBanner";
 import TeamClaimCounter from "@/lovable/components/dashboard/TeamClaimCounter";
 import CommissionerPendingTrades from "@/lovable/components/dashboard/CommissionerPendingTrades";
 import StatCard from "@/lovable/components/dashboard/StatCard";
@@ -44,6 +45,9 @@ import {
 import type { TradePlayer, TradeDraftPick } from "@/lovable/components/trade/TradeBuilder";
 import { useTradeBuilder } from "@/lovable/state/TradeBuilderContext";
 import { toast } from "sonner";
+import { fetchOwnershipEntry } from "@/hooks/use-ownership";
+import { openRosterSpots } from "@/lovable/components/team/openRosterSpots";
+import { useTradeBlockBatch } from "@/lovable/components/team/useTradeBlockBatch";
 
 interface TradeAssetState {
   player: TradePlayer;
@@ -373,29 +377,15 @@ const Team = () => {
     }
   }, [ensureTradeOpen, tradeBuilder, myTeam, selectedTeamId, selectedTeam]);
 
-  const handleTradeFromOtherTeam = useCallback((player: TradePlayer) => {
-    handleAddPlayerToTrade(player);
-  }, [handleAddPlayerToTrade]);
-
-  const handleTradePickFromOtherTeam = useCallback((pick: TradeDraftPick) => {
-    handleAddPickToTrade(pick);
-  }, [handleAddPickToTrade]);
-
   // ── Drop player flow: confirmation toast w/ player card → POST /api/roster/{id}/drop
   const handleDropPlayer = useCallback(async (player: any) => {
-    if (!isOwnTeam || !selectedTeamId) return;
+    // A commissioner in commissioner mode drops on the team's behalf (audited; the owners are told).
+    if ((!isOwnTeam && !commissionerMode) || !selectedTeamId) return;
     const playerId = String(player.id);
     const playerName = player.name;
 
     // Fetch % owned for the toast card (best effort — toast still works without it)
-    let ownership: any = undefined;
-    try {
-      const { data } = await api.post(`/players/ownership-bulk`, {
-        player_ids: [playerId],
-        league_id: league?.id,
-      });
-      ownership = data?.ownership?.[playerId];
-    } catch {}
+    const ownership: any = await fetchOwnershipEntry(playerId, league?.id);
 
     const toastId = `drop-${playerId}`;
     toast.custom(
@@ -410,8 +400,8 @@ const Team = () => {
             >×</button>
           </div>
           <p className="text-[11px] text-muted-foreground mb-2">
-            Player will be removed from your roster and placed in free agency.
-            If waivers are enabled, other teams must clear waivers before signing.
+            {!isOwnTeam ? `Commissioner action: ${playerName} leaves ${selectedTeam?.name} for free agency. It is logged and the owner is notified.`
+              : "Player will be removed from your roster and placed in free agency. If waivers are enabled, other teams must clear waivers before signing."}
           </p>
           <PlayerCardChip player={player} ownership={ownership} />
           <div className="flex gap-2 mt-3">
@@ -420,15 +410,14 @@ const Team = () => {
               data-testid={`drop-confirm-${playerId}`}
               onClick={async () => {
                 try {
-                  await api.post(`/roster/${selectedTeamId}/drop`, { player_id: playerId });
+                  await api.post(`/roster/${selectedTeamId}/drop`, { player_id: playerId, ...(!isOwnTeam ? { as_commissioner: true } : {}) });
                   setRosterReloadKey((k) => k + 1);
 
                   // If a roster slot is now open, surface a sticky toast with
                   // a smart "Pick up {best FA}" CTA + fallback "Add Player".
                   // Toast persists (duration: Infinity) until dismissed.
                   const maxRoster = Number((league as any)?.roster_spots ?? 25);
-                  const newRosterCount = Math.max(0, (selectedTeam?.roster_count ?? 1) - 1);
-                  const openSlots = Math.max(0, maxRoster - newRosterCount);
+                  const openSlots = await openRosterSpots(api, selectedTeamId, maxRoster, Math.max(0, (selectedTeam?.roster_count ?? 1) - 1));
 
                   if (openSlots > 0) {
                     // Fetch top free agent at the dropped player's position.
@@ -547,15 +536,14 @@ const Team = () => {
       ),
       { duration: Infinity, id: toastId },
     );
-  }, [isOwnTeam, selectedTeamId, league]);
+  }, [isOwnTeam, commissionerMode, selectedTeamId, selectedTeam, league, navigate]);
 
   // ── Trade-block batch flow ──────────────────────────────
   // Bullhorn click adds the player to a pending batch; a single persistent
   // toast shows every queued player. Submit POSTs all in parallel; Cancel
   // discards the batch.
-  const tradeBlockBatchRef = useRef<Map<string, any>>(new Map());
-  const tradeBlockOwnershipRef = useRef<Record<string, any>>({});
-  const tradeBlockToastId = "trade-block-batch";
+  const { batchRef: tradeBlockBatchRef, ownershipRef: tradeBlockOwnershipRef, toastId: tradeBlockToastId } =
+    useTradeBlockBatch(league?.id, selectedTeamId);
 
   const renderTradeBlockToast = useCallback(() => {
     const players = Array.from(tradeBlockBatchRef.current.values());
@@ -654,13 +642,7 @@ const Team = () => {
 
     // Removal stays single-confirm (no batching for removals).
     if (alreadyOnBlock) {
-      let ownership: any = undefined;
-      try {
-        const { data } = await api.post(`/players/ownership-bulk`, {
-          player_ids: [playerId], league_id: league.id,
-        });
-        ownership = data?.ownership?.[playerId];
-      } catch {}
+      const ownership: any = await fetchOwnershipEntry(playerId, league.id);
       const toastId = `tb-remove-${playerId}`;
       toast.custom(
         (t) => (
@@ -706,19 +688,13 @@ const Team = () => {
     if (!tradeBlockBatchRef.current.has(playerId)) {
       tradeBlockBatchRef.current.set(playerId, player);
       // Best-effort ownership fetch (non-blocking refresh of toast)
-      try {
-        const { data } = await api.post(`/players/ownership-bulk`, {
-          player_ids: [playerId], league_id: league.id,
-        });
-        if (data?.ownership?.[playerId]) {
-          tradeBlockOwnershipRef.current[playerId] = data.ownership[playerId];
-        }
-      } catch {}
+      const entry = await fetchOwnershipEntry(playerId, league.id);
+      if (entry) tradeBlockOwnershipRef.current[playerId] = entry;
       renderTradeBlockToast();
     }
   }, [isOwnTeam, selectedTeamId, league, tradeBlockPlayerIds, renderTradeBlockToast]);
 
-  const onTradePlayer = isOwnTeam ? handleAddPlayerToTrade : handleTradeFromOtherTeam;
+  const onTradePlayer = handleAddPlayerToTrade;
 
   if (!allTeams.length || !selectedTeam) {
     return (
@@ -841,6 +817,7 @@ const Team = () => {
           </div>
         )}
 
+        <IllegalRosterBanner teamId={selectedTeamId} key={`illegal-${selectedTeamId}-${rosterReloadKey}`} />
         <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-3" data-testid="team-overview-tiles">
           <StatCard title="League Rank" value={rank} subtitle={`of ${allTeams.length} teams`} icon={Trophy} highlight />
           <StatCard title="Total Points" value={String(pointsTotal)} subtitle="Season + live" icon={TrendingUp} />
@@ -897,7 +874,7 @@ const Team = () => {
 
             <TeamSalaryCap teamId={selectedTeamId || undefined} refreshKey={rosterReloadKey} />
             <TeamDraftPicks
-              onTradePick={isOwnTeam ? handleAddPickToTrade : handleTradePickFromOtherTeam}
+              onTradePick={handleAddPickToTrade}
               isOwnTeam={!!isOwnTeam}
               currentTeamContext={isOwnTeam ? "mine" : selectedTeam.name}
               teamId={selectedTeamId as string}
@@ -912,7 +889,7 @@ const Team = () => {
                 salary_retention_pref: teamRecord?.salary_retention_pref || "no_preference",
                 _players: rosterPlayers,
               }}
-              league={league ? { id: league.id, name: league.name } : null}
+              league={league ? { id: league.id, name: league.name, salary_cap_enabled: (league as any).salary_cap_enabled } : null}
               isOwnTeam={!!isOwnTeam}
               reloadKey={tradeBlockReloadKey}
               onItemsChange={(items) => {

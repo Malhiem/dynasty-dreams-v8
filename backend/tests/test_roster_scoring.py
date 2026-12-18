@@ -1,11 +1,12 @@
 """
-Test Suite for Dynasty Dreams Roster Management & Scoring Engine
+Test Suite for Dynastats Fantasy Sports Roster Management & Scoring Engine
 Tests: Roster CRUD, Scoring Config, Fantasy Points Calculation, Rotisserie Standings
 """
 import pytest
 import requests
 import os
 import time
+from http_test_auth import test_admin_headers  # noqa: E402
 
 BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', '').rstrip('/')
 
@@ -342,7 +343,8 @@ class TestRosterLimits:
     def test_add_duplicate_player_fails(self, auth_session, test_team_id):
         """Adding same player twice should fail"""
         # Get a player
-        response = auth_session.get(f"{BASE_URL}/api/players?limit=1")
+        # A free agent in the league: a player another team holds is rejected for a different reason.
+        response = auth_session.get(f"{BASE_URL}/api/players?league_id={TEST_LEAGUE_ID}&availability=free_agent&limit=1")
         if response.status_code != 200 or not response.json().get("players"):
             pytest.skip("No players available")
         player_id = response.json()["players"][0]["_id"]
@@ -433,7 +435,7 @@ class TestExistingFeatures:
 
     def test_drafts_endpoint(self, auth_session):
         """GET /api/drafts - Still works"""
-        response = auth_session.get(f"{BASE_URL}/api/drafts")
+        response = auth_session.get(f"{BASE_URL}/api/drafts", headers=test_admin_headers())
         assert response.status_code == 200
         print(f"✓ Drafts endpoint: {len(response.json())} drafts")
 

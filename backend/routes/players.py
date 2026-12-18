@@ -10,7 +10,9 @@ from typing import Optional
 from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Request
 
-from utils.roster_rules import compute_minor_eligible
+from routes.league_guards import require_league_member
+from services.ownership_change import changes as ownership_changes, parse_window
+from utils.roster_rules import career_games as _career_games, compute_minor_eligible, minors_limits, player_age
 
 router = APIRouter()
 _deps: dict = {}
@@ -45,6 +47,8 @@ async def get_players(
     # players sort ahead of everyone else, ordered by soonest-clearing
     # `processes_at` asc. Non-waiver rows fall back to `sort_by`.
     waivers_first: bool = False,
+    # Window for `pct_change`, the across-DynaStats ownership change: 7, 14, 30, 60 or season (default 14).
+    ownership_window: Optional[str] = None,
     page: int = 1,
     limit: int = 50,
 ):
@@ -417,6 +421,9 @@ async def get_players(
         # Iter 181 — surface minor-eligibility so the Players directory
         # renders the same Sprout badge as the rest of the app.
         player["minor_eligible"] = compute_minor_eligible(player, league_doc)
+        # Age (from the birth date, so it never goes stale) and the DOB itself for the pool table / player card.
+        player["age"] = player_age(player)
+        player["birth_date"] = player.get("birth_date") or player.get("date_of_birth")
         # Iter 232N.2 — status_flags for the badge layer.
         player["status_flags"] = compute_player_status_flags(
             player, previously_drafted_pids if league_id else None,
@@ -453,9 +460,17 @@ async def get_players(
             player["fantasy_points_per_game"] = round(fpts / gp, 2) if gp else 0.0
         out.append(player)
 
+    ownership_meta = None
+    if out:
+        chg = await ownership_changes(db, [p["_id"] for p in out], {p["_id"]: p.get("global_pct", 0.0) for p in out},
+                                      parse_window(ownership_window), league_doc or None)
+        for p in out:
+            p["pct_change"] = chg["by_player"].get(p["_id"])
+            p["pct_change_window"] = chg["window"]
+        ownership_meta = {k: chg[k] for k in ("window", "baseline_date", "earliest_date")}
+
     if (sort_by or "").lower() in {"league_pct", "global_pct", "pct_change", "start_pct", "fantasy_points", "fpts", "fantasy_points_per_game", "fp_per_game", "fpg"}:
         key_map = {
-            "pct_change": "pct_change_7d",
             "fpts": "fantasy_points",
             "fp_per_game": "fantasy_points_per_game",
             "fpg": "fantasy_points_per_game",
@@ -570,6 +585,7 @@ async def get_players(
 
     return {
         "players": out,
+        "ownership_change": ownership_meta,
         "total": total,
         "page": page,
         "pages": (total + limit - 1) // limit,
@@ -672,12 +688,19 @@ async def toggle_watchlist(payload: dict, request: Request):
 
 @router.post("/players/ownership-bulk")
 async def get_players_ownership(payload: dict, request: Request):
-    """Compute % ownership for a batch of players."""
+    """% ownership for a batch of players: this league's (members only) and across DynaStats, plus the across-DynaStats
+    change over `window` (7, 14, 30, 60 or "season"; default 14) in percentage points."""
     db = _db()
+    user = await _get_user(request)
+    window = parse_window(payload.get("window"))
     player_ids = [str(pid) for pid in (payload.get("player_ids") or []) if pid]
     if not player_ids:
         return {"ownership": {}}
     league_id = payload.get("league_id")
+    league = None
+    if league_id:
+        # The league's own figures are for the people in it.
+        league = await require_league_member(db, user, str(league_id))
 
     global_total = await db.teams.count_documents({})
     pipeline = [
@@ -717,7 +740,10 @@ async def get_players_ownership(payload: dict, request: Request):
             entry["league_total"] = league_total
             entry["league_pct"] = round(100 * l / league_total, 1) if league_total else 0.0
         out[pid] = entry
-    return {"ownership": out}
+    change = await ownership_changes(db, player_ids, {pid: e["global_pct"] for pid, e in out.items()}, window, league)
+    for pid, entry in out.items():
+        entry["global_change"] = change["by_player"].get(pid)
+    return {"ownership": out, "change": {k: change[k] for k in ("window", "baseline_date", "earliest_date")}}
 
 
 @router.get("/players/{player_id}")
@@ -768,6 +794,8 @@ async def get_player(player_id: str, league_id: Optional[str] = None, request: R
             player["birth_state"] = _default(raw.get("birthStateProvince"))
             player["birth_country"] = raw.get("birthCountry")
             player["headshot"] = raw.get("headshot")
+            from services.career_seasons import career_rows
+            player["career"] = career_rows(raw, is_goalie=(raw.get("position") == "G" or player.get("position") == "G"))
             d = raw.get("draftDetails") or {}
             player["draft_year"] = d.get("year")
             player["draft_round"] = d.get("round")
@@ -818,26 +846,19 @@ async def get_player(player_id: str, league_id: Optional[str] = None, request: R
             gp = max(1, player.get("games_played", 0) or 0)
             player["fantasy_points_per_game"] = round(fpts / gp, 2) if gp else 0.0
 
-            # Minors eligibility — use league's stored criteria with a
-            # sensible default of "≤25 NHL career games OR ≤22 years old".
-            max_games = league.get("minors_max_career_games", 25)
-            max_age = league.get("minors_max_age", 22)
-            career_games = 0
+            # Minors eligibility: the shared rule (age AND career games within the league limits). Career games come
+            # from the NHL profile when it was fetched, else from the stored totals.
+            max_age, max_games = minors_limits(league)
+            career_games = None
             if nhl_id and _career_cache.get(nhl_id):
                 career = _career_cache[nhl_id][1].get("careerTotals", {}).get("regularSeason") or {}
                 career_games = career.get("gamesPlayed", 0)
-            age = None
-            bd = player.get("birth_date")
-            if bd:
-                try:
-                    bd_dt = datetime.fromisoformat(bd)
-                    age = (datetime.now(timezone.utc).replace(tzinfo=None) - bd_dt).days // 365
-                except Exception:
-                    pass
-            player["minors_eligible"] = bool(
-                (career_games and career_games <= max_games) or
-                (age is not None and age <= max_age)
-            )
+            player["birth_date"] = player.get("birth_date") or player.get("date_of_birth")
+            age = player_age(player)
+            player["age"] = age
+            if career_games is None:
+                career_games = _career_games(player)
+            player["minors_eligible"] = compute_minor_eligible({**player, "career_games_played": career_games}, league)
             player["minors_criteria"] = {
                 "max_career_games": max_games,
                 "max_age": max_age,
@@ -848,6 +869,9 @@ async def get_player(player_id: str, league_id: Optional[str] = None, request: R
             player["fantasy_points"] = None
             player["fantasy_points_per_game"] = None
 
+    # Age and date of birth are returned with or without a league, for the player card.
+    player["birth_date"] = player.get("birth_date") or player.get("date_of_birth")
+    player["age"] = player_age(player)
     return player
 
 
@@ -1204,6 +1228,8 @@ async def get_player_usage(player_id: str, league_id: str, request: Request):
     """
     db = _db()
     user = await _get_user(request)
+    # League members only: reveals which team rostered the player each week.
+    await require_league_member(db, user, league_id)
 
     # Find the team in this league that rostered this player at any point
     teams = await db.teams.find(

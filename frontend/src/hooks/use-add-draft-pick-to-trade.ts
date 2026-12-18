@@ -11,7 +11,7 @@ type Args = {
   leagueId: string | null | undefined;
   liveTeams: LiveTeam[];
   tradeBuilder: {
-    openBuilder: (args: { leagueId: string; myTeam: any }) => void;
+    openBuilder: (args: { leagueId: string; myTeam: any; inDraft?: boolean }) => void;
     addPick: (pick: any) => void;
   };
 };
@@ -32,7 +32,7 @@ export default function useAddDraftPickToTrade({
         toast.error("League context missing");
         return;
       }
-      tradeBuilder.openBuilder({ leagueId, myTeam });
+      tradeBuilder.openBuilder({ leagueId, myTeam, inDraft: true });
       const ownerTeam = (liveTeams || []).find(
         (t) => (t.logo_abbr || (t.name || "").slice(0, 3).toUpperCase()) === ownerAbbr,
       );

@@ -22,6 +22,7 @@ from pathlib import Path
 from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Query, Request
 
+from utils.http_errors import json_object
 router = APIRouter(prefix="/admin/platform")
 _deps: dict = {}
 
@@ -74,7 +75,7 @@ async def list_mod_notes(user_id: str, request: Request):
 async def add_mod_note(user_id: str, request: Request):
     """Body: { "body": "...", "category": "general|warning|positive|other" }"""
     admin = await _require_admin(request)
-    payload = await request.json()
+    payload = await json_object(request)
     body = (payload.get("body") or "").strip()[:2000]
     category = payload.get("category") or "general"
     if not body:
@@ -175,6 +176,8 @@ async def league_health(request: Request, days_inactive: int = Query(30, ge=1, l
                 {"league_id": lid}, sort=[("created_at", -1)]
             )
             last_activity = (last_matchup or {}).get("created_at")
+            if hasattr(last_activity, "isoformat") and last_activity.tzinfo is None:
+                last_activity = last_activity.replace(tzinfo=timezone.utc)  # Mongo hands datetimes back without a zone
             if last_activity and (
                 (isinstance(last_activity, str) and last_activity < cutoff_iso)
                 or (hasattr(last_activity, "isoformat") and last_activity < cutoff)
@@ -516,7 +519,7 @@ async def acknowledge_alert(alert_id: str, request: Request):
     Acks are time-bounded — when the window expires the alert can fire
     again. Filtered out of `compute_active_alerts()` while active."""
     admin = await _require_admin(request)
-    payload = await request.json()
+    payload = await json_object(request)
     duration_min = int(payload.get("duration_minutes") or 60)
     expires = (datetime.now(timezone.utc) + timedelta(minutes=duration_min)).isoformat()
     await _db().alert_acknowledgements.update_one(
@@ -688,10 +691,13 @@ async def analytics_revenue(request: Request, months: int = Query(12, ge=1, le=3
     """Revenue aggregates from `payment_transactions`. Bucket by month."""
     await _require_admin(request)
     db = _db()
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=months * 31)).isoformat()
+    cutoff_dt = datetime.now(timezone.utc) - timedelta(days=months * 31)
+    # Payments are stored with a datetime `created_at`; older rows hold an ISO string. A range query only matches its
+    # own type, so ask for both and order the rows afterwards.
     rows = await db.payment_transactions.find(
-        {"created_at": {"$gte": cutoff}}
-    ).sort("created_at", -1).to_list(5000)
+        {"$or": [{"created_at": {"$gte": cutoff_dt}}, {"created_at": {"$gte": cutoff_dt.isoformat()}}]}
+    ).to_list(5000)
+    rows.sort(key=lambda r: _iso(r.get("created_at")) or "", reverse=True)
 
     paid_rows = [r for r in rows if r.get("payment_status") in ("paid", "succeeded")]
     by_month: dict[str, dict] = {}

@@ -6,7 +6,9 @@ import { NewsSignalIcon } from "@/lovable/components/NewsSignalIcon";
 import { MinorEligibleBadge } from "@/lovable/components/MinorEligibleBadge";
 import { toast } from "sonner";
 import api from "@/lib/api";
+import { useOwnership } from "@/hooks/use-ownership";
 import { useActiveLeague } from "@/hooks/use-active-league";
+import { useLeagueCapEnabled } from "@/hooks/use-league-cap-enabled";
 import { Button } from "@/components/ui/button";
 import {
   Tooltip,
@@ -81,8 +83,6 @@ import {
   allStatCategories,
   filterLabels,
   categoryLabels,
-  MINORS_MAX_AGE,
-  MINORS_MAX_GAMES,
   // helpers
   buildLeagueRosterSlots,
   checkIneligibility,
@@ -234,6 +234,7 @@ const PlayerRoster = ({
   // helpers (mock-data generation, etc.) continue to read the default.
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const { league: activeLeagueFromHook } = useActiveLeague();
+  const capEnabled = useLeagueCapEnabled();
   const LEAGUE_ROSTER_SLOTS = useMemo(
     () => buildLeagueRosterSlots((activeLeagueFromHook as any)?.position_breakdown?.active),
     [(activeLeagueFromHook as any)?.position_breakdown],
@@ -300,7 +301,9 @@ const PlayerRoster = ({
           gamesPlayed: Number(p.games_played || p.gp || 0),
           dynastyValue: p.dynastyValue || 1000,
           trend: (p.trend || "stable") as "up" | "down" | "stable",
-          age: p.age || 27,
+          age: p.age ?? null,
+          birthDate: p.birth_date ?? null,
+          minorEligible: p.minor_eligible,
           contract: {
             salary: p.contract?.salary || 950000,
             yearsRemaining: p.contract?.yearsRemaining || 1,
@@ -328,22 +331,9 @@ const PlayerRoster = ({
     return () => { cancelled = true; };
   }, [teamId, isRealTeamId, refreshKey]);
 
-  // ── Ownership map: { player_id: {league_pct, league_owned, ...} } ──
-  // Fetched once we know every roster player; bumps with refreshKey so adds
-  // and drops re-pull fresh ownership numbers.
-  const [ownershipMap, setOwnershipMap] = useState<Record<string, any>>({});
-  useEffect(() => {
-    if (!livePlayers || livePlayers.length === 0) { setOwnershipMap({}); return; }
-    const ids = Array.from(new Set(livePlayers.map((p: any) => String(p.id))));
-    let cancelled = false;
-    api.post("/players/ownership-bulk", { player_ids: ids, league_id: leagueId })
-      .then(({ data }) => {
-        if (cancelled) return;
-        setOwnershipMap(data?.ownership || {});
-      })
-      .catch(() => { if (!cancelled) setOwnershipMap({}); });
-    return () => { cancelled = true; };
-  }, [livePlayers, leagueId, refreshKey]);
+  // ── Ownership map: { player_id: {league_pct, global_pct, global_change, ...} } ──
+  // Re-pulled when the roster changes (adds and drops bump refreshKey) or the ownership-change window is changed.
+  const { ownership: ownershipMap } = useOwnership((livePlayers || []).map((p: any) => p.id), leagueId, refreshKey);
 
   // ── Scoring config (per-category fantasy point weights) ──
   // Used by the "Fantasy Points" filter to break down each player's FPTS
@@ -778,12 +768,14 @@ const PlayerRoster = ({
   }, []);
 
   // ── Move highlighted player to a section (bench/IR) ──
-  const handleMoveToSection = useCallback((targetSection: RosterSection) => {
+  // `playerId` moves that player (the row's "Move to" menu); without it, the highlighted player moves (open slot click).
+  const handleMoveToSection = useCallback((targetSection: RosterSection, playerId?: string | number) => {
     setHighlightedPlayerId(prev => {
-      if (!prev) return null;
+      const movingId = playerId ?? prev;
+      if (!movingId) return null;
 
       setPlayers(currentPlayers => {
-        const source = currentPlayers.find(p => p.id === prev);
+        const source = currentPlayers.find(p => p.id === movingId);
         if (!source) return currentPlayers;
 
         // Check section capacity
@@ -872,7 +864,7 @@ const PlayerRoster = ({
     return counts;
   }, [players]);
 
-  const effectiveFilter = isPastWeek && viewFilter === "season" ? "7d" : viewFilter;
+  const effectiveFilter = isPastWeek && viewFilter === "season" ? "7d" : (!capEnabled && viewFilter === "cap-hit" ? "season" : viewFilter);
 
   const getPlayerPoints = (player: Player): number => {
     if (effectiveFilter === "fantasy-points" || effectiveFilter === "matchup-schedule" || effectiveFilter === "full-schedule") {
@@ -975,7 +967,7 @@ const PlayerRoster = ({
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="season">Season Stats</SelectItem>
-                <SelectItem value="cap-hit">Cap Hit</SelectItem>
+                {capEnabled && <SelectItem value="cap-hit">Cap Hit</SelectItem>}
                 <SelectItem value="1d">Last 1 Day</SelectItem>
                 <SelectItem value="7d">Last 7 Days</SelectItem>
                 <SelectItem value="14d">Last 14 Days</SelectItem>

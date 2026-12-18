@@ -22,6 +22,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
+import { ResponseDeadlineSelect } from "./ResponseDeadlineSelect";
 import { ArrowRightLeft, ChevronLeft, ChevronRight, Send, Reply, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import api from "@/lib/api";
@@ -42,6 +43,7 @@ export const TradeProposalModal = ({
   const [selectedMyPlayerIds, setSelectedMyPlayerIds] = useState([]);
   const [selectedMyPickIds, setSelectedMyPickIds] = useState([]);
   const [message, setMessage] = useState("");
+  const [responseDeadline, setResponseDeadline] = useState("indefinite");
   const [submitting, setSubmitting] = useState(false);
 
   // ── Data: my roster + my picks + (fallback) target roster ─────
@@ -193,6 +195,7 @@ export const TradeProposalModal = ({
           assets_offered,
           assets_requested,
           message: message.trim() || undefined,
+          response_deadline: responseDeadline,
         });
         toast.success("Counter offer sent", {
           description: `${targetTeam} will see it in their inbox.`,
@@ -204,6 +207,7 @@ export const TradeProposalModal = ({
           assets_offered,
           assets_requested,
           message: message.trim() || undefined,
+          response_deadline: responseDeadline,
         });
         toast.success("Trade proposal sent", {
           description: `${targetTeam} will decide whether to accept, counter, or reject.`,
@@ -398,6 +402,7 @@ export const TradeProposalModal = ({
                 </div>
               </div>
             </div>
+            <ResponseDeadlineSelect value={responseDeadline} onChange={setResponseDeadline} id="trade-proposal-deadline" />
             <div>
               <label htmlFor="trade-proposal-message" className="text-xs uppercase tracking-wider text-muted-foreground font-semibold">
                 Optional message

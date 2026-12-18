@@ -1,6 +1,8 @@
 """Iteration 34 — Roster compliance tile, minors seed, IR compliance mode endpoints."""
 import os
 import pytest
+from tests.demo_seed import require_demo_seed
+from security_http_fixtures import private_team, security_db, security_users  # noqa: F401
 import requests
 
 BASE_URL = os.environ.get("REACT_APP_BACKEND_URL").rstrip("/")
@@ -87,28 +89,30 @@ class TestMinorsSeed:
         for e in minors_entries:
             assert e.get("slot") == "MIN", f"Expected slot 'MIN' for minors entry, got {e}"
 
-    def test_at_least_some_teams_have_minors(self, admin_session):
-        # Seed script placed minors across multiple teams (not necessarily in the target test league;
-        # depends on which teams had minors-eligible young players). Scan a broader sample.
-        r = admin_session.get(f"{BASE_URL}/api/teams")
-        assert r.status_code == 200, r.text[:300]
-        teams = r.json() if isinstance(r.json(), list) else r.json().get("teams", [])
-        assert len(teams) > 0
-        found_minors_teams = 0
-        for t in teams[:60]:  # sample up to 60 teams
-            tid = t.get("id") or t.get("_id") or t.get("team_id")
-            if not tid:
-                continue
-            lr = admin_session.get(f"{BASE_URL}/api/teams/{tid}/lineup")
-            if lr.status_code != 200:
-                continue
-            lineup = lr.json().get("lineup") or {}
-            if any(isinstance(v, dict) and (v.get("section") or "").lower() == "minors"
-                   and (v.get("slot") or "") == "MIN"
+    def test_at_least_some_teams_have_minors(self, private_team, security_db):
+        """The lineup endpoint reports a minors entry as slot MIN for every team that has one.
+
+        Seeds its own teams (the old version needed a demo database with minors already placed).
+        """
+        from bson import ObjectId
+        league_id, owner = private_team["league_id"], private_team["owner"]
+        minors_entry = {"section": "minors", "slot": "MIN"}
+        team_ids = [private_team["id"]]
+        security_db.teams.update_one({"_id": ObjectId(private_team["id"])}, {"$set": {"lineup": {"p_one": minors_entry}}})
+        second = security_db.teams.insert_one({
+            "league_id": league_id, "name": "Second minors team", "owner_id": owner["id"], "owner_name": owner["username"],
+            "roster": [], "lineup": {"p_two": minors_entry}, "wins": 0, "losses": 0, "ties": 0,
+            "points_for": 0, "points_against": 0})
+        team_ids.append(str(second.inserted_id))
+        found = 0
+        for tid in team_ids:
+            r = requests.get(f"{BASE_URL}/api/teams/{tid}/lineup", headers=owner["headers"], timeout=20)
+            assert r.status_code == 200, r.text[:300]
+            lineup = r.json().get("lineup") or {}
+            if any(isinstance(v, dict) and (v.get("section") or "").lower() == "minors" and v.get("slot") == "MIN"
                    for v in lineup.values()):
-                found_minors_teams += 1
-        assert found_minors_teams >= 2, \
-            f"Expected seeded minors across multiple teams, only found {found_minors_teams}"
+                found += 1
+        assert found >= 2, f"Expected minors on both teams, found {found}"
 
 
 # -------- Compliance endpoint --------

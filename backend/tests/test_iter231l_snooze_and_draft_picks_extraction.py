@@ -47,16 +47,16 @@ pytestmark = []
 
 def test_draft_picks_router_owns_defer_endpoints():
     src = Path("/app/backend/routes/draft_picks.py").read_text()
-    assert '@router.post("/drafts/{draft_id}/picks/{pick_no}/defer")' in src
-    assert '@router.get("/drafts/{draft_id}/picks/{pick_no}/defer")' in src
+    assert '@router.post("/drafts/{draft_id}/picks/{pick_no}/defer"' in src
+    assert '@router.get("/drafts/{draft_id}/picks/{pick_no}/defer"' in src
     assert "class DeferPickChoiceRequest" in src
     assert "_VALID_DEFER_CHOICES" in src
 
 
 def test_drafts_py_no_longer_owns_defer_endpoints():
     src = Path("/app/backend/routes/drafts.py").read_text()
-    assert '@router.post("/drafts/{draft_id}/picks/{pick_no}/defer")' not in src
-    assert '@router.get("/drafts/{draft_id}/picks/{pick_no}/defer")' not in src
+    assert '@router.post("/drafts/{draft_id}/picks/{pick_no}/defer"' not in src
+    assert '@router.get("/drafts/{draft_id}/picks/{pick_no}/defer"' not in src
     assert "class DeferPickChoiceRequest" not in src
 
 

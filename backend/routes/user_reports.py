@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Request
 
+from utils.http_errors import json_object
 router = APIRouter()
 _deps: dict = {}
 
@@ -55,7 +56,7 @@ async def submit_user_report(request: Request):
       }
     """
     reporter = await _get_user(request)
-    payload = await request.json()
+    payload = await json_object(request)
     target_user_id = (payload.get("target_user_id") or "").strip()
     category = (payload.get("category") or "").strip()
     reason = (payload.get("reason") or "").strip()[:2000]

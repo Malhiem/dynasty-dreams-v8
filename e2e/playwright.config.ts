@@ -7,7 +7,14 @@ module.exports = defineConfig({
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 2 : 0,
   workers: 1,
-  reporter: "list",
+  // On CI also write an HTML report and a JUnit file; the workflow uploads both.
+  reporter: process.env.CI
+    ? [
+        ["list"],
+        ["html", { open: "never", outputFolder: process.env.PLAYWRIGHT_HTML_REPORT || "playwright-report" }],
+        ["junit", { outputFile: process.env.PLAYWRIGHT_JUNIT_OUTPUT_FILE || "results.xml" }],
+      ]
+    : "list",
   use: {
     baseURL: process.env.E2E_BASE_URL || "http://web",
     trace: "on-first-retry",

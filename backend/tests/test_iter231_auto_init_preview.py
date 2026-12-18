@@ -186,4 +186,5 @@ async def test_auto_init_non_commissioner_still_403():
             headers={"Authorization": f"Bearer {token_b}"},
         )
         assert r.status_code == 403
-        assert "commissioner" in r.json()["detail"].lower()
+        # A non-member is stopped by the league membership guard before the commissioner check.
+        assert any(w in r.json()["detail"].lower() for w in ("commissioner", "member"))

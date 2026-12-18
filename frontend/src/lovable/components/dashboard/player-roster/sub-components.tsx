@@ -25,6 +25,8 @@
  *     cycles work because component references aren't dereferenced
  *     at module init time.
  */
+import { OwnershipChange } from "@/components/player/OwnershipChange";
+import { useLeagueCapEnabled } from "@/hooks/use-league-cap-enabled";
 import { useState, useMemo, useEffect, useRef } from "react";
 import { TrendingUp, TrendingDown, Minus, ArrowUpDown, ChevronLeft, ChevronRight, MinusCircle, MoveVertical, AlertTriangle, Megaphone, Shield } from "lucide-react";
 import { NewsSignalIcon } from "@/lovable/components/NewsSignalIcon";
@@ -145,7 +147,8 @@ export const StatsTable = ({
   const displayCategories = visibleCategories ?? rosterStatCategories;
   const statCols = displayCategories.length;
   // Columns: POS, Player, Age, Cap [+ FPTS, FP/G when showFpts] + statCols + OWN%? + Actions
-  const colSpan = 4 + (showFpts ? 2 : 0) + statCols + (showOwnership ? 1 : 0) + 1;
+  const capEnabled = useLeagueCapEnabled();
+  const colSpan = (capEnabled ? 4 : 3) + (showFpts ? 2 : 0) + statCols + (showOwnership ? 1 : 0) + 1;
   const fptsColIndex = showFpts ? 4 : 4 + statCols;
   const fpgOf = (p: Player) => {
     const gp = p.gamesPlayed || 0;
@@ -159,7 +162,7 @@ export const StatsTable = ({
             <th className="text-center text-xs font-medium text-muted-foreground p-2 w-[56px]">POS</th>
             <th className="text-left text-xs font-medium text-muted-foreground p-3 w-[220px]">Player</th>
             <th className="text-center text-xs font-medium text-muted-foreground p-2 w-[40px]">Age</th>
-            <th className="text-right text-xs font-medium text-muted-foreground p-2 w-[64px]">Cap</th>
+            {capEnabled && <th className="text-right text-xs font-medium text-muted-foreground p-2 w-[64px]">Cap</th>}
             {showFpts && <th className="text-right text-xs font-medium text-muted-foreground p-2 w-[52px]" data-testid="roster-col-fpts">FPTS</th>}
             {showFpts && (
               <th className="text-right text-xs font-medium text-muted-foreground p-2 w-[52px]" data-testid="roster-col-fpg">
@@ -186,7 +189,7 @@ export const StatsTable = ({
                 <TooltipProvider>
                   <Tooltip>
                     <TooltipTrigger><span>OWN%</span></TooltipTrigger>
-                    <TooltipContent><p>% of league teams that own this player</p></TooltipContent>
+                    <TooltipContent><p>% of league teams that own this player, and the change across DS (pick the window in the settings cog)</p></TooltipContent>
                   </Tooltip>
                 </TooltipProvider>
               </th>
@@ -208,7 +211,7 @@ export const StatsTable = ({
                     const player = sectionPlayers.find(p => p.rosterSlotId === slot.id);
                     if (player) {
                       return (
-                        <PlayerRow key={player.id} player={player} index={slotIdx} onTrade={onTrade} onDrop={onDrop} onMegaphone={onMegaphone} isOnTradeBlock={tradeBlockPlayerIds.includes(String(player.id))} onToggleProtection={onToggleProtection} isProtected={protectedPlayerIds.includes(String(player.id))} protectionEnabled={protectionEnabled} protectionDraftType={protectionDraftType} newsInfo={newsMap[String(player.id)]} onPlayerClick={onPlayerClick} isOwnTeam={isOwnTeam} commissionerMode={commissionerMode} highlightedPlayerId={highlightedPlayerId} highlightedPositions={highlightedPositions} onToggleHighlight={onToggleHighlight} showPositionEligibility={showPositionEligibility} warnings={lineupWarnings[String(player.id)]}>
+                        <PlayerRow key={player.id} onMoveToSection={onMoveToSection} player={player} index={slotIdx} onTrade={onTrade} onDrop={onDrop} onMegaphone={onMegaphone} isOnTradeBlock={tradeBlockPlayerIds.includes(String(player.id))} onToggleProtection={onToggleProtection} isProtected={protectedPlayerIds.includes(String(player.id))} protectionEnabled={protectionEnabled} protectionDraftType={protectionDraftType} newsInfo={newsMap[String(player.id)]} onPlayerClick={onPlayerClick} isOwnTeam={isOwnTeam} commissionerMode={commissionerMode} highlightedPlayerId={highlightedPlayerId} highlightedPositions={highlightedPositions} onToggleHighlight={onToggleHighlight} showPositionEligibility={showPositionEligibility} warnings={lineupWarnings[String(player.id)]}>
                           {showFpts && <td className="p-2 text-right font-bold text-primary" data-testid={`row-fpts-${player.id}`}>{getPlayerPoints(player)}</td>}
                           {showFpts && <td className="p-2 text-right text-muted-foreground tabular-nums" data-testid={`row-fpg-${player.id}`}>{fpgOf(player)}</td>}
                           {displayCategories.map(cat => (
@@ -244,7 +247,7 @@ export const StatsTable = ({
                 ) : (
                   <>
                     {sectionPlayers.map((player, index) => (
-                      <PlayerRow key={player.id} player={player} index={index} onTrade={onTrade} onDrop={onDrop} onMegaphone={onMegaphone} isOnTradeBlock={tradeBlockPlayerIds.includes(String(player.id))} onToggleProtection={onToggleProtection} isProtected={protectedPlayerIds.includes(String(player.id))} protectionEnabled={protectionEnabled} protectionDraftType={protectionDraftType} newsInfo={newsMap[String(player.id)]} onPlayerClick={onPlayerClick} isOwnTeam={isOwnTeam} commissionerMode={commissionerMode} highlightedPlayerId={highlightedPlayerId} highlightedPositions={highlightedPositions} onToggleHighlight={onToggleHighlight} showPositionEligibility={showPositionEligibility} warnings={lineupWarnings[String(player.id)]}>
+                      <PlayerRow key={player.id} onMoveToSection={onMoveToSection} player={player} index={index} onTrade={onTrade} onDrop={onDrop} onMegaphone={onMegaphone} isOnTradeBlock={tradeBlockPlayerIds.includes(String(player.id))} onToggleProtection={onToggleProtection} isProtected={protectedPlayerIds.includes(String(player.id))} protectionEnabled={protectionEnabled} protectionDraftType={protectionDraftType} newsInfo={newsMap[String(player.id)]} onPlayerClick={onPlayerClick} isOwnTeam={isOwnTeam} commissionerMode={commissionerMode} highlightedPlayerId={highlightedPlayerId} highlightedPositions={highlightedPositions} onToggleHighlight={onToggleHighlight} showPositionEligibility={showPositionEligibility} warnings={lineupWarnings[String(player.id)]}>
                         {showFpts && <td className="p-2 text-right font-bold text-primary" data-testid={`row-fpts-${player.id}`}>{getPlayerPoints(player)}</td>}
                         {showFpts && <td className="p-2 text-right text-muted-foreground tabular-nums" data-testid={`row-fpg-${player.id}`}>{fpgOf(player)}</td>}
                         {displayCategories.map(cat => (
@@ -1103,6 +1106,7 @@ export const PlayerRow = ({
   highlightedPlayerId,
   highlightedPositions,
   onToggleHighlight,
+  onMoveToSection,
   showPositionEligibility = true,
   warnings,
 }: {
@@ -1124,6 +1128,7 @@ export const PlayerRow = ({
   showPositionEligibility?: boolean;
   warnings?: any[];
 } & HighlightProps) => {
+  const capEnabled = useLeagueCapEnabled();
   const canEdit = isOwnTeam || commissionerMode;
   const otherSections = sectionOrder.filter(s => s !== player.rosterSection);
   const highlighted = isPositionHighlighted(player, highlightedPositions, highlightedPlayerId);
@@ -1150,7 +1155,7 @@ export const PlayerRow = ({
           <div className="flex flex-col gap-0.5 min-w-0">
             <div className="flex items-center gap-1.5 min-w-0">
               <button onClick={() => onPlayerClick(player)} className="font-medium text-sm text-foreground hover:text-primary transition-colors cursor-pointer truncate text-left">{player.name}</button>
-              <MinorEligibleBadge eligible={(player as any).minor_eligible || (player as any).player_type === "prospect"} />
+              <MinorEligibleBadge eligible={player.minorEligible} />
               <PlayerStatusBadges flags={(player as any).status_flags} />
               <PlayerTrendBadge trends={(player as any).trends} />
               {newsInfo && <NewsSignalIcon player={{ ...newsInfo, _id: player.id, name: player.name }} />}
@@ -1182,14 +1187,14 @@ export const PlayerRow = ({
           </div>
         </div>
       </td>
-      <td className="p-2 text-center text-xs text-muted-foreground">{player.age}</td>
-      <td className="p-2 text-right text-xs font-semibold text-accent">{formatSalary(player.contract.salary)}</td>
+      <td className="p-2 text-center text-xs text-muted-foreground" title={player.birthDate ? `Born ${player.birthDate}` : "Date of birth not on record"}>{player.age ?? "—"}</td>
+      {capEnabled && <td className="p-2 text-right text-xs font-semibold text-accent">{formatSalary(player.contract.salary)}</td>}
       {children}
       <td className="p-2 text-center">
         <div className="flex items-center justify-center gap-0.5">
           <TradeButton player={player} onTrade={onTrade} />
           {canEdit && onMegaphone && (
-            <MegaphoneButton player={player} active={isOnTradeBlock} onMegaphone={onMegaphone} />
+            <MegaphoneButton player={player} active={isOnTradeBlock} onMegaphone={onMegaphone} readOnly={!isOwnTeam} />
           )}
           {canEdit && protectionEnabled && onToggleProtection && (
             <ShieldButton
@@ -1200,7 +1205,7 @@ export const PlayerRow = ({
             />
           )}
           {canEdit && <DropButton player={player} onDrop={onDrop || onTrade} />}
-          {commissionerMode && (
+          {commissionerMode && onMoveToSection && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-primary hover:bg-primary/10">
@@ -1209,7 +1214,7 @@ export const PlayerRow = ({
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="min-w-[140px]">
                 {otherSections.map(section => (
-                  <DropdownMenuItem key={section} className="text-xs cursor-pointer">
+                  <DropdownMenuItem key={section} className="text-xs cursor-pointer" onSelect={() => onMoveToSection(section, player.id)} data-testid={`move-to-${section}-${player.id}`}>
                     Move to {sectionConfig[section].label}
                   </DropdownMenuItem>
                 ))}
@@ -1241,9 +1246,11 @@ export const TradeButton = ({ player, onTrade }: { player: Player; onTrade: (p: 
   </TooltipProvider>
 );
 
+// readOnly: the commissioner viewing another team sees whether the player is listed, but commissioner mode
+// never edits another team's trade block.
 export const MegaphoneButton = ({
-  player, active, onMegaphone,
-}: { player: Player; active?: boolean; onMegaphone: (p: Player) => void }) => (
+  player, active, onMegaphone, readOnly = false,
+}: { player: Player; active?: boolean; onMegaphone: (p: Player) => void; readOnly?: boolean }) => (
   <TooltipProvider>
     <Tooltip>
       <TooltipTrigger asChild>
@@ -1252,18 +1259,23 @@ export const MegaphoneButton = ({
           size="icon"
           className={`h-7 w-7 transition-colors ${
             active
-              ? "text-amber-300 bg-amber-400/15 hover:bg-amber-400/25 ring-1 ring-amber-400/40"
-              : "text-muted-foreground hover:text-amber-300 hover:bg-amber-400/10"
-          }`}
-          onClick={() => onMegaphone(player)}
+              ? `text-amber-300 bg-amber-400/15 ring-1 ring-amber-400/40 ${readOnly ? "" : "hover:bg-amber-400/25"}`
+              : `text-muted-foreground ${readOnly ? "" : "hover:text-amber-300 hover:bg-amber-400/10"}`
+          } ${readOnly ? "cursor-default" : ""}`}
+          onClick={readOnly ? undefined : () => onMegaphone(player)}
           data-testid={`roster-megaphone-btn-${player.id}`}
-          aria-label={active ? "Remove from trade block" : "Add to trade block"}
+          aria-disabled={readOnly || undefined}
+          aria-label={readOnly
+            ? (active ? "On the team's trade block" : "Not on the team's trade block")
+            : (active ? "Remove from trade block" : "Add to trade block")}
         >
           <Megaphone className="h-3.5 w-3.5" />
         </Button>
       </TooltipTrigger>
       <TooltipContent>
-        <p>{active ? "On trade block — click to remove" : "Add to trade block"}</p>
+        <p>{readOnly
+          ? (active ? "On this team's trade block" : "Not on this team's trade block")
+          : (active ? "On trade block — click to remove" : "Add to trade block")}</p>
       </TooltipContent>
     </Tooltip>
   </TooltipProvider>
@@ -1342,12 +1354,13 @@ export const OwnershipCell = ({ player, ownership }: { player: Player; ownership
             <div>{pct}% owned in league</div>
             {ownership.global_pct != null && (
               <div className="text-muted-foreground">
-                {ownership.global_pct}% across DD
+                {ownership.global_pct}% across DS
               </div>
             )}
           </TooltipContent>
         </Tooltip>
       </TooltipProvider>
+      <div><OwnershipChange ownership={ownership} playerId={player.id} /></div>
     </td>
   );
 };

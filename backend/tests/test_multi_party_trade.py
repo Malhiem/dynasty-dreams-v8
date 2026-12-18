@@ -207,7 +207,7 @@ async def test_multi_party_trade_full_flow():
     )
     assert r.status_code == 403, r.text
 
-    # ── 4. C accepts → auto-executes
+    # ── 4. C accepts → the trade enters the league review window (like a two-team trade); nothing moves yet
     r = requests.post(
         f"{API_URL}/trades/{trade_id}/party-respond",
         json={"action": "accept"}, headers=_h(C["token"]), timeout=10,
@@ -215,8 +215,21 @@ async def test_multi_party_trade_full_flow():
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["all_accepted"] is True
-    assert body["executed"] is True
-    assert body["status"] == "executed"
+    assert body["executed"] is False
+    assert body["status"] == "pending" and body["processes_at"]
+
+    # The review window ends: a participant may now process it (the 60s sweep does the same on its own).
+    from datetime import datetime, timezone, timedelta
+    from bson import ObjectId
+    _c = AsyncIOMotorClient(MONGO_URL)
+    await _c[DB_NAME].trades.update_one(
+        {"_id": ObjectId(trade_id)},
+        {"$set": {"processes_at": (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()}},
+    )
+    _c.close()
+    r = requests.post(f"{API_URL}/trades/{trade_id}/execute", headers=_h(A["token"]), timeout=15)
+    assert r.status_code == 200, r.text
+    assert r.json().get("executed") is True
 
     # ── 5. Verify rosters actually changed: each player ended up on the right team
     client = AsyncIOMotorClient(MONGO_URL)

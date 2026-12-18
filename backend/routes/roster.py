@@ -25,8 +25,11 @@ from typing import Optional
 import logging
 
 from bson import ObjectId
+from services.commissioner_roster import activity_note, player_is_rostered, tell_team_owners
 from fastapi import APIRouter, HTTPException, Request
+from routes.league_guards import require_league_member
 from pydantic import BaseModel
+from utils.roster_rules import compute_minor_eligible, player_age as _player_age
 
 router = APIRouter()
 _deps: dict = {}
@@ -110,29 +113,8 @@ def _resolve_minor_auto_section(
     if total_minors <= 0:
         return None
 
-    # Player-level eligibility (matches GET /roster/{team_id}/detail).
-    player_type = (player.get("player_type") or "").lower()
-    if player_type == "prospect" or bool(player.get("minor_eligible")):
-        is_eligible = True
-    else:
-        try:
-            from datetime import datetime as _dt, timezone as _tz
-            bd = player.get("birth_date") or player.get("dob")
-            player_age = None
-            if bd:
-                bd_dt = _dt.fromisoformat(bd.split("T")[0]) if isinstance(bd, str) else bd
-                today = _dt.now(_tz.utc).replace(tzinfo=None)
-                player_age = today.year - bd_dt.year - (
-                    (today.month, today.day) < (bd_dt.month, bd_dt.day)
-                )
-        except Exception:
-            player_age = None
-        career_gp = player.get("career_games_played")
-        max_age = int(league.get("minors_max_age") or 22)
-        max_career_gp = int(league.get("minors_max_career_games") or 25)
-        age_ok = player_age is None or player_age <= max_age
-        gp_ok = career_gp is None or int(career_gp) <= max_career_gp
-        is_eligible = age_ok and gp_ok
+    # Player-level eligibility: the shared rule (age AND career games within the league limits).
+    is_eligible = compute_minor_eligible(player, league)
     if not is_eligible:
         return None
 
@@ -258,6 +240,8 @@ def _player_badge_fields(
 
 class RosterAction(BaseModel):
     player_id: str
+    # A league manager acting on a team they do not own (drop / add on its behalf). Audited and told to the owners.
+    as_commissioner: bool = False
 
 
 @router.get("/roster/{team_id}")
@@ -502,37 +486,12 @@ async def _build_roster_detail(team, league, config, players_raw):
         # the NHL stats API make these resolutions accurate. Falls back
         # to whatever the player doc carries if backfill hasn't reached
         # this row yet.
-        player_age = p.get("age")
-        bd = p.get("birth_date")
-        if not player_age and bd:
-            try:
-                from datetime import datetime as _dt, timezone as _tz
-                bd_dt = _dt.fromisoformat(bd.split("T")[0]) if isinstance(bd, str) else bd
-                today = _dt.now(_tz.utc).replace(tzinfo=None)
-                player_age = today.year - bd_dt.year - (
-                    (today.month, today.day) < (bd_dt.month, bd_dt.day)
-                )
-            except Exception:
-                player_age = None
         career_gp = p.get("career_games_played")
-        # Iter 175 — Minor-eligibility now follows the strict league
-        # rules (age AND career-GP thresholds, with sensible defaults).
-        # A player is eligible to occupy a minors slot if BOTH:
-        #   • age is unknown OR ≤ league.minors_max_age  (default 22)
-        #   • career_gp is unknown OR ≤ league.minors_max_career_games  (default 25)
-        # Explicit prospect status (player_type or minor_eligible flag)
-        # always wins so seeded prospects keep their eligibility even
-        # without backfilled NHL stats.
-        max_age = int((league or {}).get("minors_max_age") or 22)
-        max_career_gp = int((league or {}).get("minors_max_career_games") or 25)
-        age_ok = player_age is None or player_age <= max_age
-        gp_ok = career_gp is None or int(career_gp) <= max_career_gp
+        # Minor-eligibility follows the league rule (age AND career games within the limits); a prospect flag does not
+        # override it, so a player who ages out or plays past the limit loses the status (and the badge).
+        player_age = _player_age(p)
+        is_prospect = compute_minor_eligible(p, league)
         player_type = (p.get("player_type") or "").lower()
-        is_prospect = (
-            player_type == "prospect"
-            or bool(p.get("minor_eligible"))
-            or (age_ok and gp_ok)
-        )
 
         stats_by_period = {
             "season": round(fpts_season, 1),
@@ -576,6 +535,7 @@ async def _build_roster_detail(team, league, config, players_raw):
             # page's compliance check accurate (no more "Player aged
             # out" false positives when age was a hardcoded 27).
             "age": player_age,
+            "birth_date": p.get("birth_date") or p.get("date_of_birth"),
             "career_games_played": career_gp,
             # Iter 173/175 — surface prospect status + minor-eligibility
             # (now derived from age AND career-GP, with prospect flag as
@@ -754,7 +714,8 @@ async def get_player_ownership_history_endpoint(player_id: str, request: Request
     """
     db = _deps["db"]
     get_current_user = _deps["get_current_user"]
-    await get_current_user(request)  # require authentication
+    user = await get_current_user(request)
+    await require_league_member(db, user, league_id)       # the timeline is the league's own record
 
     from utils.scoring_roster import get_player_ownership_history
     history = await get_player_ownership_history(db, player_id, league_id)
@@ -784,7 +745,8 @@ async def get_player_lineup_history_endpoint(player_id: str, request: Request, l
     """
     db = _deps["db"]
     get_current_user = _deps["get_current_user"]
-    await get_current_user(request)
+    user = await get_current_user(request)
+    await require_league_member(db, user, league_id)       # lineup moves are the league's own record
 
     from utils.scoring_roster import get_player_lineup_history
     history = await get_player_lineup_history(db, player_id, team_id, league_id)
@@ -809,12 +771,13 @@ async def add_to_roster(team_id: str, input: RosterAction, request: Request):
     team = await db.teams.find_one({"_id": ObjectId(team_id)})
     if not team:
         raise HTTPException(status_code=404, detail="Team not found")
-    if team["owner_id"] != user["_id"]:
-        raise HTTPException(status_code=403, detail="Not your team")
+    from services.commissioner_roster import acting_as_commissioner
+    by_commissioner = await acting_as_commissioner(db, user, team, input.as_commissioner)
 
-    # Iter 232N.15 — Draft-lock guard on the direct-add path too.
+    # Iter 232N.15 — Draft-lock guard on the direct-add path too (a commissioner acting for the team overrides it).
     from utils.draft_lock import assert_pickups_open
-    await assert_pickups_open(db, team["league_id"])
+    if not by_commissioner:
+        await assert_pickups_open(db, team["league_id"])
 
     # Roster-spots gate
     league = await db.leagues.find_one({"_id": ObjectId(team["league_id"])})
@@ -832,13 +795,18 @@ async def add_to_roster(team_id: str, input: RosterAction, request: Request):
 
     if input.player_id in current_roster:
         raise HTTPException(status_code=400, detail="Player already on roster")
+    # Owners and commissioners alike: a player can be on only one team in a league.
+    holder = await player_is_rostered(db, team["league_id"], input.player_id)
+    if holder:
+        raise HTTPException(status_code=400, detail=f"{player['name']} is on {holder['name']}'s roster")
 
     # ── Transactions-config gates (iter 117) ────────────────────────
     # Season/week caps, injured/minors filters, lock-at-first-game,
     # non-playoff block, abuse window. Raises 400 with a human reason on
     # the first hit.
     from utils.transactions_enforce import enforce_claim
-    await enforce_claim(db, team_id=team_id, league=league, player=player, tx_kind="fa")
+    if not by_commissioner:
+        await enforce_claim(db, team_id=team_id, league=league, player=player, tx_kind="fa")
 
     # ── Position-limit pre-check (league.enforce_position_maxes) ────
     from utils.roster_rules import check_position_limits
@@ -856,14 +824,14 @@ async def add_to_roster(team_id: str, input: RosterAction, request: Request):
         ).to_list(200) if roster_obj_ids else []
     )
     pos_err = check_position_limits(league, roster_players, player)
-    if pos_err:
+    if pos_err and not by_commissioner:
         raise HTTPException(status_code=400, detail=pos_err)
 
     # ── Illegal-roster pre-check ────────────────────────────────────
     # If the league has an IR-compliance mode that locks adds when the
     # team is non-compliant, block until the violations are resolved.
     ir_mode = (league.get("injury_reserve_compliance_mode") or "none").lower()
-    if ir_mode in ("lock_adds", "lock_adds_trades", "lock_all", "illegal_roster"):
+    if ir_mode in ("lock_adds", "lock_adds_trades", "lock_all", "illegal_roster") and not by_commissioner:
         lineup = team.get("lineup") or {}
         if lineup:
             lookup_obj_ids = []
@@ -942,7 +910,7 @@ async def add_to_roster(team_id: str, input: RosterAction, request: Request):
 
     await log_activity(
         team["league_id"], "roster_add",
-        f"{team['name']} adds {player['name']} ({player['position']})",
+        activity_note(user, team, "added", player["name"]) if by_commissioner else f"{team['name']} adds {player['name']} ({player['position']})",
         user["_id"],
         metadata={
             "team_id": team_id, "team_name": team["name"],
@@ -950,8 +918,12 @@ async def add_to_roster(team_id: str, input: RosterAction, request: Request):
             "position": player.get("position"),
             "season": league.get("season") or "2025-2026",
             "week": int(league.get("current_week") or 1),
+            **({"commissioner_action": True, "acted_by": str(user["_id"])} if by_commissioner else {}),
         },
     )
+    if by_commissioner:
+        await tell_team_owners(_deps.get("create_notification"), team, user, "Commissioner added a player",
+                               f"The commissioner added {player['name']} to {team['name']}.")
     return {"message": f"Added {player['name']} to roster"}
 
 
@@ -966,17 +938,19 @@ async def drop_from_roster(team_id: str, input: RosterAction, request: Request):
     team = await db.teams.find_one({"_id": ObjectId(team_id)})
     if not team:
         raise HTTPException(status_code=404, detail="Team not found")
-    if team["owner_id"] != user["_id"]:
-        raise HTTPException(status_code=403, detail="Not your team")
+    from services.commissioner_roster import acting_as_commissioner
+    by_commissioner = await acting_as_commissioner(db, user, team, input.as_commissioner)
 
     current_roster = team.get("roster", [])
     if input.player_id not in current_roster:
         raise HTTPException(status_code=400, detail="Player not on roster")
 
     # ── Transactions-config gates for drops (iter 117) ─────────────
+    # A commissioner acting for the team is an override: the owner's drop limits and replacement rules don't apply.
     league = await db.leagues.find_one({"_id": ObjectId(team["league_id"])})
     from utils.transactions_enforce import enforce_drop
-    await enforce_drop(db, team_id=team_id, league=league or {})
+    if not by_commissioner:
+        await enforce_drop(db, team_id=team_id, league=league or {})
 
     # Iter 119 — Force-claim-on-drop: when the waiver section's
     # `force_claim_on_drop` toggle is on, drops via this standalone
@@ -984,7 +958,7 @@ async def drop_from_roster(team_id: str, input: RosterAction, request: Request):
     # endpoints that bundle an add with the drop.
     tx_cfg = ((league or {}).get("transactions_config") or {})
     waiver_cfg = (tx_cfg.get("waiver") or {})
-    if waiver_cfg.get("enabled") and waiver_cfg.get("force_claim_on_drop"):
+    if waiver_cfg.get("enabled") and waiver_cfg.get("force_claim_on_drop") and not by_commissioner:
         raise HTTPException(
             status_code=400,
             detail="This league requires you to select a replacement player when dropping. Use a roster move that includes both an add and a drop.",
@@ -1011,15 +985,19 @@ async def drop_from_roster(team_id: str, input: RosterAction, request: Request):
     name = player["name"] if player else "Unknown"
     await log_activity(
         team["league_id"], "roster_drop",
-        f"{team['name']} drops {name}",
+        activity_note(user, team, "dropped", name) if by_commissioner else f"{team['name']} drops {name}",
         user["_id"],
         metadata={
             "team_id": team_id, "team_name": team["name"],
             "player_id": input.player_id, "player_name": name,
             "season": (league or {}).get("season") or "2025-2026",
             "week": int((league or {}).get("current_week") or 1),
+            **({"commissioner_action": True, "acted_by": str(user["_id"])} if by_commissioner else {}),
         },
     )
+    if by_commissioner:
+        await tell_team_owners(_deps.get("create_notification"), team, user, "Commissioner dropped a player",
+                               f"The commissioner dropped {name} from {team['name']}.")
 
     # Iter 230 — Fan out `player_dropped` + `player_to_waivers` league-wide.
     # `player_to_waivers` fires when the league uses a waiver system AND the

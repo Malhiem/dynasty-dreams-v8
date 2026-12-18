@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Dynasty Dreams Trade Center & Waiver Wire Backend API Tests
+Dynastats Fantasy Sports Trade Center & Waiver Wire Backend API Tests
 Tests all trade and waiver-related endpoints for the NHL fantasy sports platform using pytest
 
 Trade Center Endpoints tested:
@@ -31,6 +31,7 @@ import pytest
 import requests
 import os
 from datetime import datetime
+from http_test_auth import test_admin_headers  # noqa: E402
 
 # Get BASE_URL from environment
 BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', '').rstrip('/')
@@ -252,9 +253,9 @@ class TestTradeBlockAdd:
 class TestTradeBlockList:
     """Tests for GET /api/trade-block - List trade block items"""
 
-    def test_get_trade_block(self, api_client):
+    def test_get_trade_block(self, authenticated_client):
         """Test GET /api/trade-block returns list of items"""
-        response = api_client.get(f"{BASE_URL}/api/trade-block")
+        response = authenticated_client.get(f"{BASE_URL}/api/trade-block")
         assert response.status_code == 200
         data = response.json()
 
@@ -307,6 +308,12 @@ class TestTradeBlockRemove:
         items = list_response.json()
         item_ids = [item["_id"] for item in items]
         assert pytest.trade_block_pick_id not in item_ids
+
+        # Take the player this class listed off the block too. Left behind, each run used up one of the ten fixture
+        # players for this user, and once all ten were listed test_add_player_to_trade_block could never pass again.
+        if hasattr(pytest, 'trade_block_item_id'):
+            cleanup = authenticated_client.delete(f"{BASE_URL}/api/trade-block/{pytest.trade_block_item_id}")
+            assert cleanup.status_code == 200, cleanup.text
 
         print("PASS: Removed pick from trade block")
 
@@ -407,19 +414,19 @@ class TestTradeProposalCreate:
 class TestTradeProposalList:
     """Tests for GET /api/trades - List trades"""
 
-    def test_get_all_trades(self, api_client):
+    def test_get_all_trades(self, authenticated_client):
         """Test GET /api/trades returns list of trades"""
-        response = api_client.get(f"{BASE_URL}/api/trades")
+        response = authenticated_client.get(f"{BASE_URL}/api/trades")
         assert response.status_code == 200
         data = response.json()
 
         assert isinstance(data, list)
         print(f"PASS: GET /api/trades returned {len(data)} trades")
 
-    def test_get_trades_by_league(self, api_client, test_league_and_teams):
+    def test_get_trades_by_league(self, authenticated_client, test_league_and_teams):
         """Test GET /api/trades?league_id={id} filters by league"""
         league_id = test_league_and_teams["league"]["id"]
-        response = api_client.get(f"{BASE_URL}/api/trades?league_id={league_id}")
+        response = authenticated_client.get(f"{BASE_URL}/api/trades?league_id={league_id}")
         assert response.status_code == 200
         data = response.json()
 
@@ -427,9 +434,9 @@ class TestTradeProposalList:
             assert trade["league_id"] == league_id
         print(f"PASS: Filtered trades by league, found {len(data)}")
 
-    def test_get_trades_by_status(self, api_client):
+    def test_get_trades_by_status(self, authenticated_client):
         """Test GET /api/trades?status=pending filters by status"""
-        response = api_client.get(f"{BASE_URL}/api/trades?status=pending")
+        response = authenticated_client.get(f"{BASE_URL}/api/trades?status=pending")
         assert response.status_code == 200
         data = response.json()
 
@@ -450,18 +457,18 @@ class TestTradeProposalList:
 class TestTradeProposalDetails:
     """Tests for GET /api/trades/{id} - Get trade details"""
 
-    def test_get_trade_not_found(self, api_client):
+    def test_get_trade_not_found(self, authenticated_client):
         """Test GET /api/trades/{id} with invalid id returns 404"""
-        response = api_client.get(f"{BASE_URL}/api/trades/000000000000000000000000")
+        response = authenticated_client.get(f"{BASE_URL}/api/trades/000000000000000000000000")
         assert response.status_code == 404
         print("PASS: GET trade with invalid id returns 404")
 
-    def test_get_trade_details(self, api_client):
+    def test_get_trade_details(self, authenticated_client):
         """Test GET /api/trades/{id} returns trade details"""
         if not hasattr(pytest, 'trade_id'):
             pytest.skip("No trade created in previous test")
 
-        response = api_client.get(f"{BASE_URL}/api/trades/{pytest.trade_id}")
+        response = authenticated_client.get(f"{BASE_URL}/api/trades/{pytest.trade_id}")
         assert response.status_code == 200
         data = response.json()
 
@@ -529,7 +536,7 @@ class TestTradeActions:
         assert data["status"] == "accepted"
         print("PASS: Target team accepted trade")
 
-    def test_repeated_vote_is_idempotent(self, authenticated_client, second_user_client, test_league_and_teams, test_players):
+    def test_teams_in_a_trade_cannot_vote_on_it(self, authenticated_client, second_user_client, test_league_and_teams, test_players):
         # The original trade was accepted through the legacy auto-execution path.
         # Create a separate reverse swap and enter review through /respond.
         proposal = authenticated_client.post(f"{BASE_URL}/api/trades", json={
@@ -541,12 +548,13 @@ class TestTradeActions:
         accepted = second_user_client.post(f"{BASE_URL}/api/trades/{trade_id}/respond", json={"action": "accept"})
         assert accepted.status_code == 200, accepted.text
         url = f"{BASE_URL}/api/trades/{trade_id}/vote"
-        for vote in ("approve", "approve"):
-            response = authenticated_client.post(url, json={"vote": vote})
-            assert response.status_code == 200, response.text
+        # Both teams in the trade are blocked from voting on it (repeat/toggle voting is covered by test_iter270_trade_veto).
+        for client in (authenticated_client, second_user_client):
+            response = client.post(url, json={"vote": "approve"})
+            assert response.status_code == 403, response.text
+            assert response.json()["detail"] == "Teams in this trade can't vote on it"
         trade = authenticated_client.get(f"{BASE_URL}/api/trades/{trade_id}").json()
-        assert trade["votes"]["approve"] == 1
-        assert trade["votes"]["veto"] == 0
+        assert trade["votes"]["approve"] == 0 and trade["votes"]["veto"] == 0
 
     def test_accept_already_accepted_fails(self, second_user_client):
         """Test POST /api/trades/{id}/accept on non-pending trade returns 400"""
@@ -611,9 +619,9 @@ class TestTradeActions:
 class TestWaiverAvailablePlayers:
     """Tests for GET /api/waivers/available - Get available players"""
 
-    def test_get_waiver_players(self, api_client):
+    def test_get_waiver_players(self, authenticated_client):
         """Test GET /api/waivers/available returns players"""
-        response = api_client.get(f"{BASE_URL}/api/waivers/available")
+        response = authenticated_client.get(f"{BASE_URL}/api/waivers/available")
         assert response.status_code == 200
         data = response.json()
 
@@ -637,9 +645,9 @@ class TestWaiverAvailablePlayers:
         pytest.waiver_player_name = player["name"]
         print(f"PASS: GET /api/waivers/available returned {len(data['players'])} players")
 
-    def test_get_waiver_players_with_search(self, api_client):
+    def test_get_waiver_players_with_search(self, authenticated_client):
         """Test GET /api/waivers/available?search=McDavid"""
-        response = api_client.get(f"{BASE_URL}/api/waivers/available?search=McDavid")
+        response = authenticated_client.get(f"{BASE_URL}/api/waivers/available?search=McDavid")
         assert response.status_code == 200
         data = response.json()
 
@@ -648,9 +656,9 @@ class TestWaiverAvailablePlayers:
         assert mcdavid is not None
         print("PASS: Search for McDavid in waivers works")
 
-    def test_get_waiver_players_with_position_filter(self, api_client):
+    def test_get_waiver_players_with_position_filter(self, authenticated_client):
         """Test GET /api/waivers/available?position=G returns goalies"""
-        response = api_client.get(f"{BASE_URL}/api/waivers/available?position=G")
+        response = authenticated_client.get(f"{BASE_URL}/api/waivers/available?position=G")
         assert response.status_code == 200
         data = response.json()
 
@@ -738,19 +746,19 @@ class TestWaiverClaim:
 class TestWaiverClaimsList:
     """Tests for GET /api/waivers/claims - List waiver claims"""
 
-    def test_get_all_claims(self, api_client):
+    def test_get_all_claims(self, authenticated_client):
         """Test GET /api/waivers/claims returns list of claims"""
-        response = api_client.get(f"{BASE_URL}/api/waivers/claims")
+        response = authenticated_client.get(f"{BASE_URL}/api/waivers/claims")
         assert response.status_code == 200
         data = response.json()
 
         assert isinstance(data, list)
         print(f"PASS: GET /api/waivers/claims returned {len(data)} claims")
 
-    def test_get_claims_by_league(self, api_client, test_league_and_teams):
+    def test_get_claims_by_league(self, authenticated_client, test_league_and_teams):
         """Test GET /api/waivers/claims?league_id={id} filters by league"""
         league_id = test_league_and_teams["league"]["id"]
-        response = api_client.get(f"{BASE_URL}/api/waivers/claims?league_id={league_id}")
+        response = authenticated_client.get(f"{BASE_URL}/api/waivers/claims?league_id={league_id}")
         assert response.status_code == 200
         data = response.json()
 
@@ -768,9 +776,9 @@ class TestWaiverClaimsList:
         assert len(data) >= 1  # Should have at least the claim we placed
         print(f"PASS: GET my_claims returned {len(data)} claims")
 
-    def test_get_claims_by_status(self, api_client):
+    def test_get_claims_by_status(self, authenticated_client):
         """Test GET /api/waivers/claims?status=pending filters by status"""
-        response = api_client.get(f"{BASE_URL}/api/waivers/claims?status=pending")
+        response = authenticated_client.get(f"{BASE_URL}/api/waivers/claims?status=pending")
         assert response.status_code == 200
         data = response.json()
 
@@ -839,10 +847,10 @@ class TestWaiverBudget:
 class TestWaiverOrder:
     """Tests for GET /api/waivers/order - Get waiver priority order"""
 
-    def test_get_waiver_order(self, api_client, test_league_and_teams):
+    def test_get_waiver_order(self, authenticated_client, test_league_and_teams):
         """Test GET /api/waivers/order returns priority order"""
         league_id = test_league_and_teams["league"]["id"]
-        response = api_client.get(f"{BASE_URL}/api/waivers/order?league_id={league_id}")
+        response = authenticated_client.get(f"{BASE_URL}/api/waivers/order?league_id={league_id}")
         assert response.status_code == 200
         data = response.json()
 
@@ -864,9 +872,9 @@ class TestWaiverOrder:
 class TestWaiverHistory:
     """Tests for GET /api/waivers/history - Get processed claims history"""
 
-    def test_get_waiver_history(self, api_client):
+    def test_get_waiver_history(self, authenticated_client):
         """Test GET /api/waivers/history returns processed claims"""
-        response = api_client.get(f"{BASE_URL}/api/waivers/history")
+        response = authenticated_client.get(f"{BASE_URL}/api/waivers/history")
         assert response.status_code == 200
         data = response.json()
 
@@ -877,10 +885,10 @@ class TestWaiverHistory:
 
         print(f"PASS: Waiver history returned {len(data)} processed claims")
 
-    def test_get_waiver_history_by_league(self, api_client, test_league_and_teams):
+    def test_get_waiver_history_by_league(self, authenticated_client, test_league_and_teams):
         """Test GET /api/waivers/history?league_id={id} filters by league"""
         league_id = test_league_and_teams["league"]["id"]
-        response = api_client.get(f"{BASE_URL}/api/waivers/history?league_id={league_id}")
+        response = authenticated_client.get(f"{BASE_URL}/api/waivers/history?league_id={league_id}")
         assert response.status_code == 200
         data = response.json()
 
@@ -1003,7 +1011,7 @@ class TestExistingFeatures:
 
     def test_drafts_still_work(self, api_client):
         """Test GET /api/drafts still works"""
-        response = api_client.get(f"{BASE_URL}/api/drafts")
+        response = api_client.get(f"{BASE_URL}/api/drafts", headers=test_admin_headers())
         assert response.status_code == 200
         data = response.json()
         assert isinstance(data, list)

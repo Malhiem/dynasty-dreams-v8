@@ -126,7 +126,7 @@ const ACTION_CONFIGS = {
   },
   permission_tier: {
     title: "Set permission tier", tone: "warn", path: "/permission-tier",
-    description: "Grant or revoke admin tooling access. Requires senior_admin to perform.",
+    description: "Grant or revoke admin tooling access. Requires senior_admin, and you cannot change your own tier.",
     fields: [
       { name: "tier", label: "New tier", type: "select", required: true,
         options: [
@@ -136,6 +136,7 @@ const ACTION_CONFIGS = {
           { value: "senior_admin", label: "senior_admin (irreversible actions)" },
         ], default: "moderator" },
       { name: "reason", label: "Reason", type: "textarea", required: true },
+      { name: "password", label: "Your password (needed to grant admin or senior_admin)", type: "password" },
     ],
     success: "Permission tier updated",
   },
@@ -584,7 +585,8 @@ function FieldRenderer({ field, value, onChange }) {
     <div className="space-y-1">
       <Label className="text-xs">{field.label}{field.required && <span className="text-rose-300 ml-0.5">*</span>}</Label>
       <Input
-        type="text"
+        type={field.type === "password" ? "password" : "text"}
+        autoComplete={field.type === "password" ? "current-password" : undefined}
         value={value || ""}
         onChange={(e) => onChange(e.target.value)}
         placeholder={field.placeholder}

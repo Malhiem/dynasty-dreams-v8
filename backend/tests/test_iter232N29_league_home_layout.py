@@ -39,9 +39,21 @@ def token():
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
+def _real_league(token: str) -> str:
+    """The layout routes are league-member routes, so each test needs a league the
+    user actually belongs to (they used to accept any made-up id)."""
+    r = httpx.post(
+        f"{BASE}/api/leagues", headers=_auth(token), timeout=30.0,
+        json={"name": f"lh_{ObjectId()}", "sport": "nhl", "format": "dynasty",
+              "scoring_format": "head_to_head", "max_teams": 8, "is_private": True},
+    )
+    assert r.status_code == 200, r.text
+    return r.json()["id"]
+
+
 
 def test_get_returns_empty_layout_before_any_patch(token):
-    league_id = str(ObjectId())
+    league_id = _real_league(token)
     res = httpx.get(f"{BASE}/api/users/me/league-home-layout/{league_id}", headers=_auth(token), timeout=30.0)
     assert res.status_code == 200, res.text
     body = res.json()
@@ -51,7 +63,7 @@ def test_get_returns_empty_layout_before_any_patch(token):
 
 
 def test_patch_persists_order_and_visibility(token):
-    league_id = str(ObjectId())
+    league_id = _real_league(token)
     payload = {
         "widget_order": ["quick_actions", "pending_trades", "matchups"],
         "visibility": {"matchups": True, "top_trade_block": False},
@@ -66,8 +78,8 @@ def test_patch_persists_order_and_visibility(token):
 
 
 def test_patch_scoped_per_league(token):
-    league_a = str(ObjectId())
-    league_b = str(ObjectId())
+    league_a = _real_league(token)
+    league_b = _real_league(token)
     httpx.patch(f"{BASE}/api/users/me/league-home-layout/{league_a}", json={"widget_order": ["a1", "a2"]}, headers=_auth(token), timeout=30.0)
     httpx.patch(f"{BASE}/api/users/me/league-home-layout/{league_b}", json={"widget_order": ["b1", "b2", "b3"]}, headers=_auth(token), timeout=30.0)
     a = httpx.get(f"{BASE}/api/users/me/league-home-layout/{league_a}", headers=_auth(token), timeout=30.0)
@@ -77,7 +89,7 @@ def test_patch_scoped_per_league(token):
 
 
 def test_patch_rejects_non_list_widget_order(token):
-    league_id = str(ObjectId())
+    league_id = _real_league(token)
     res = httpx.patch(
         f"{BASE}/api/users/me/league-home-layout/{league_id}",
         json={"widget_order": "not-a-list"},
@@ -87,7 +99,7 @@ def test_patch_rejects_non_list_widget_order(token):
 
 
 def test_patch_partial_visibility_only(token):
-    league_id = str(ObjectId())
+    league_id = _real_league(token)
     res = httpx.patch(
         f"{BASE}/api/users/me/league-home-layout/{league_id}",
         json={"visibility": {"quick_actions": False}},

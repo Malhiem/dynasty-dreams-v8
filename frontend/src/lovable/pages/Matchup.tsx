@@ -6,6 +6,9 @@ import { useActiveLeague } from "@/hooks/use-active-league";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { MatchupSideRail } from "@/lovable/components/matchup/MatchupSideRail";
 import RatingChangeBadge from "@/lovable/components/matchup/RatingChangeBadge";
+import ScoreAdjustmentNotice from "@/lovable/components/matchup/ScoreAdjustmentNotice";
+import { PlayerProjectionLine, TeamProjectionLine } from "@/lovable/components/matchup/ProjectionResult";
+import type { PlayerProjection, TeamProjection } from "@/lovable/components/matchup/weekProjection";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
@@ -32,7 +35,7 @@ const Matchup = () => {
   const [selectedDay, setSelectedDay] = useState<string | null>(null); // for DayPillStrip
   const [dailyScoringWeek, setDailyScoringWeek] = useState<number | null>(null);
 
-  const { league, leagueTeams, myTeam } = useActiveLeague();
+  const { league, leagueTeams, myTeam, reloadTeams } = useActiveLeague();
   const [matchup, setMatchup] = useState(null);
   const [myLive, setMyLive] = useState(null);
   const [oppLive, setOppLive] = useState(null);
@@ -198,12 +201,36 @@ const Matchup = () => {
   const myDailyTotals = myDailyData?.daily_totals || {};
   const oppDailyTotals = oppDailyData?.daily_totals || {};
 
-  const myTotal = viewMode === "daily" && selectedDay
+  // A closed week is decided by its official result (which includes NHL corrections and
+  // any commissioner adjustment), not by re-adding the players' stats on screen.
+  // Once the week is over there is nothing left to project, so projections and the
+  // over/under-performing arrows are hidden.
+  const weekClosed = viewingMatchup ? viewingMatchup.status === "completed" : myMatchup?.status === "completed";
+  // Closed week: judge each player and team against their projection.
+  const [weekProjection, setWeekProjection] = useState<Record<string, TeamProjection>>({});
+  const projectionWeek = matchup?.week ?? dailyScoringWeek;
+  useEffect(() => {
+    if (!weekClosed || !league?.id || !projectionWeek) { setWeekProjection({}); return; }
+    let cancelled = false;
+    api.get(`/matchups/${league.id}/week-projection`, { params: { week: projectionWeek } })
+      .then(({ data }) => { if (!cancelled) setWeekProjection(data?.teams || {}); })
+      .catch(() => { if (!cancelled) setWeekProjection({}); });
+    return () => { cancelled = true; };
+  }, [weekClosed, league?.id, projectionWeek, refreshTick]);
+  const myProjection = weekProjection[focusedMyTeam?.id || ""];
+  const oppProjection = weekProjection[opponentTeam?.id || ""];
+
+  const official = !viewingMatchup && viewMode === "totals" && myMatchup?.status === "completed" ? myMatchup : null;
+  const officialMine = official ? (official.home_team_id === myTeam?.id ? official.home_score : official.away_score) : null;
+  const officialOpp = official ? (official.home_team_id === myTeam?.id ? official.away_score : official.home_score) : null;
+  const officialResult = official ? (official.winner ? (official.winner === myTeam?.id ? "won" : "lost") : "tied") : null;
+
+  const myTotal = officialMine != null ? Number(officialMine) : viewMode === "daily" && selectedDay
     ? (myDailyTotals[selectedDay] || 0)
     : viewMode === "daily"
       ? myPlayers.reduce((sum, p) => sum + (p.dailyScores[legacySelectedDay] ?? 0), 0)
       : myPlayers.reduce((sum, p) => sum + p.actual, 0);
-  const oppTotal = viewMode === "daily" && selectedDay
+  const oppTotal = officialOpp != null ? Number(officialOpp) : viewMode === "daily" && selectedDay
     ? (oppDailyTotals[selectedDay] || 0)
     : viewMode === "daily"
       ? opponentPlayers.reduce((sum, p) => sum + (p.dailyScores[legacySelectedDay] ?? 0), 0)
@@ -339,9 +366,9 @@ const Matchup = () => {
         )}
 
         {/* Matchup Header */}
-        <div className="stat-card p-8">
-          <div className="flex items-center justify-between">
-            <div className="text-center flex-1">
+        <div className="stat-card p-4 sm:p-8">
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-6 sm:gap-0">
+            <div className="text-center w-full sm:w-auto sm:flex-1">
               <TeamLogo logo={focusedMyTeam?.logo_url} name={focusedMyTeam?.name || "—"} abbr={focusedMyTeam?.logo_abbr || "—"} size="lg" className="mx-auto mb-3 rounded-full" />
               <h2 className="text-xl font-bold"><TeamLink name={focusedMyTeam?.name || "—"} id={focusedMyTeam?.id} /></h2>
               <p className="text-muted-foreground text-sm">
@@ -368,15 +395,17 @@ const Matchup = () => {
                   </div>
                 );
               })()}
+
             </div>
             
-            <div className="text-center px-8">
+            <div className="text-center px-0 sm:px-8">
               <div className="flex items-center gap-4">
                 <div className="text-right">
                   <span className="text-4xl font-display text-primary">{myTotal.toFixed(1)}</span>
-                  {viewMode === "totals" && (
+                  {viewMode === "totals" && !weekClosed && (
                     <p className="text-xs text-muted-foreground">Proj: {myProjected.toFixed(1)}</p>
                   )}
+                  {viewMode === "totals" && weekClosed && myProjection && <TeamProjectionLine proj={myProjection} />}
                   {viewMode === "daily" && (
                     <p className="text-xs text-muted-foreground">{selectedDay}</p>
                   )}
@@ -384,24 +413,25 @@ const Matchup = () => {
                 <span className="text-2xl text-muted-foreground">vs</span>
                 <div className="text-left">
                   <span className="text-4xl font-display text-muted-foreground">{oppTotal.toFixed(1)}</span>
-                  {viewMode === "totals" && (
+                  {viewMode === "totals" && !weekClosed && (
                     <p className="text-xs text-muted-foreground">Proj: {oppProjected.toFixed(1)}</p>
                   )}
+                  {viewMode === "totals" && weekClosed && oppProjection && <TeamProjectionLine proj={oppProjection} />}
                   {viewMode === "daily" && (
                     <p className="text-xs text-muted-foreground">{selectedDay}</p>
                   )}
                 </div>
               </div>
-              <Badge variant="outline" className={`mt-3 ${myTotal >= oppTotal ? 'bg-success/20 text-success border-success/30' : 'bg-destructive/20 text-destructive border-destructive/30'}`}>
-                {myTotal >= oppTotal ? <Flame className="h-3 w-3 mr-1" /> : <TrendingDown className="h-3 w-3 mr-1" />}
-                {myTotal >= oppTotal ? "Winning" : "Losing"}
+              <Badge variant="outline" data-testid="matchup-result-badge" className={`mt-3 ${(officialResult ? officialResult !== "lost" : myTotal >= oppTotal) ? 'bg-success/20 text-success border-success/30' : 'bg-destructive/20 text-destructive border-destructive/30'}`}>
+                {(officialResult ? officialResult !== "lost" : myTotal >= oppTotal) ? <Flame className="h-3 w-3 mr-1" /> : <TrendingDown className="h-3 w-3 mr-1" />}
+                {officialResult ? { won: "Won", lost: "Lost", tied: "Tied" }[officialResult] : myTotal >= oppTotal ? "Winning" : "Losing"}
               </Badge>
               {matchup?.week && (
                 <p className="text-xs text-muted-foreground mt-2">Week {matchup.week}</p>
               )}
             </div>
 
-            <div className="text-center flex-1">
+            <div className="text-center w-full sm:w-auto sm:flex-1">
               <TeamLogo logo={opponentTeam?.logo_url} name={opponentTeam?.name || "—"} abbr={opponentTeam?.logo_abbr || "—"} size="lg" className="mx-auto mb-3 rounded-full" />
               <h2 className="text-xl font-bold"><TeamLink name={opponentTeam?.name || "—"} id={opponentTeam?.id} /></h2>
               <p className="text-muted-foreground text-sm">
@@ -425,6 +455,16 @@ const Matchup = () => {
                 );
               })()}
             </div>
+          </div>
+
+          {/* Transparency: NHL re-scores and commissioner adjustments, plus the commissioner's override button. */}
+          <div className="mt-4">
+            <ScoreAdjustmentNotice
+              matchup={viewingMatchup ? null : myMatchup}
+              league={league}
+              teams={leagueTeams}
+              onChanged={() => { setRefreshTick((t) => t + 1); reloadTeams?.(); }}
+            />
           </div>
 
           <div className="mt-6">
@@ -477,7 +517,7 @@ const Matchup = () => {
             </CardHeader>
             <CardContent className="space-y-3">
               {myPlayers.map((player) => (
-                <PlayerRow key={player.id} player={player} displayScore={getDisplayScore(player)} viewMode={viewMode} isMyTeam />
+                <PlayerRow key={player.id} player={player} displayScore={getDisplayScore(player)} viewMode={viewMode} weekClosed={weekClosed} projection={myProjection?.players?.[player.id]} isMyTeam />
               ))}
               {myPlayers.length === 0 && (
                 <p className="text-sm text-muted-foreground py-6 text-center">No roster data available yet.</p>
@@ -494,7 +534,7 @@ const Matchup = () => {
             </CardHeader>
             <CardContent className="space-y-3">
               {opponentPlayers.map((player) => (
-                <PlayerRow key={player.id} player={player} displayScore={getDisplayScore(player)} viewMode={viewMode} />
+                <PlayerRow key={player.id} player={player} displayScore={getDisplayScore(player)} viewMode={viewMode} weekClosed={weekClosed} projection={oppProjection?.players?.[player.id]} />
               ))}
               {opponentPlayers.length === 0 && (
                 <p className="text-sm text-muted-foreground py-6 text-center">No opponent roster loaded.</p>
@@ -543,7 +583,7 @@ const formatStatLine = (player: MatchupPlayer): string | null => {
   return parts.join(" · ");
 };
 
-const PlayerRow = ({ player, displayScore, viewMode, isMyTeam }: { player: MatchupPlayer; displayScore: number; viewMode: ViewMode; isMyTeam?: boolean }) => {
+const PlayerRow = ({ player, displayScore, viewMode, weekClosed, projection, isMyTeam }: { player: MatchupPlayer; displayScore: number; viewMode: ViewMode; weekClosed?: boolean; projection?: PlayerProjection; isMyTeam?: boolean }) => {
   const isOverperforming = player.actual > player.projected;
   const isUnderperforming = player.actual < player.projected && player.actual > 0;
   const statLine = formatStatLine(player);
@@ -569,7 +609,7 @@ const PlayerRow = ({ player, displayScore, viewMode, isMyTeam }: { player: Match
             `}>
               {player.status === "playing" && "🟢 Live"}
               {player.status === "done" && "Final"}
-              {player.status === "upcoming" && "7:00 PM"}
+              {player.status === "upcoming" && (weekClosed ? "Did not play" : "7:00 PM")}
             </span>
           </div>
           {statLine && (
@@ -588,13 +628,14 @@ const PlayerRow = ({ player, displayScore, viewMode, isMyTeam }: { player: Match
           <p className="font-semibold text-lg tabular-nums">
             {displayScore > 0 ? displayScore.toFixed(1) : "-"}
           </p>
-          {viewMode === "totals" && (
+          {viewMode === "totals" && weekClosed && projection && <PlayerProjectionLine proj={projection} />}
+          {viewMode === "totals" && !weekClosed && (
             <p className="text-xs text-muted-foreground tabular-nums">
               Proj: {player.projected.toFixed(1)}
             </p>
           )}
         </div>
-        {viewMode === "totals" && player.status === "done" && (
+        {viewMode === "totals" && !weekClosed && player.status === "done" && (
           <div className={`${isOverperforming ? "text-success" : isUnderperforming ? "text-destructive" : "text-muted-foreground"}`}>
             {isOverperforming && <TrendingUp className="h-4 w-4" />}
             {isUnderperforming && <TrendingDown className="h-4 w-4" />}

@@ -492,7 +492,7 @@ input:focus, select:focus, textarea:focus {
 
 
 /* ── Light-mode utility overrides ─────────────────────────────
-   Dynasty Dreams was originally a dark-only app with many hardcoded
+   Dynastats Fantasy Sports was originally a dark-only app with many hardcoded
    color classes (text-white, bg-[#0A0A0A], etc.) sprinkled across
    components. Rather than refactor every component to use semantic
    tokens, we override the highest-traffic offenders here so toggling
@@ -560,7 +560,7 @@ html.light .glass {
   border-color: rgba(15, 23, 42, 0.10) !important;
 }
 
-/* Dynasty Dreams brand-mark stays cyan but slightly darker for contrast.
+/* Dynastats Fantasy Sports brand-mark stays cyan but slightly darker for contrast.
    The brand uses `text-[#00D2FF]` for "DREAMS"; we already mapped above. */
 
 /* ── Recharts chart contrast ─────────────────────────────────

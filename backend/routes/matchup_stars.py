@@ -18,6 +18,8 @@ from typing import Optional
 from bson import ObjectId
 from fastapi import APIRouter, HTTPException, Request
 
+from routes.league_guards import require_league_member
+
 router = APIRouter()
 _deps: dict = {}
 
@@ -321,17 +323,13 @@ async def list_starred_matchups(
     computed auto-watch suggestions with reasons for the given league/week.
     """
     db = _db()
-    user = None
-    starred_ids: list[str] = []
-    try:
-        user = await _get_user(request)
-        rows = await db.matchup_stars.find({
-            "user_id": user["_id"],
-            "league_id": league_id,
-        }).to_list(200)
-        starred_ids = [r["matchup_id"] for r in rows]
-    except Exception:
-        starred_ids = []
+    user = await _get_user(request)
+    await require_league_member(db, user, league_id)  # watch reasons and head-to-head records are league data
+    rows = await db.matchup_stars.find({
+        "user_id": user["_id"],
+        "league_id": league_id,
+    }).to_list(200)
+    starred_ids = [r["matchup_id"] for r in rows]
 
     league = await db.leagues.find_one({"_id": _safe_oid(league_id)}) or {}
     if not league:

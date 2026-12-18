@@ -41,7 +41,7 @@ DEFAULT_INTERVAL_SEC = int(os.environ.get("NHL_ROSTER_SYNC_INTERVAL", str(6 * 60
 NHL_ROSTER_URL = "https://api-web.nhle.com/v1/roster/{team}/current"
 NHL_TEAMS_URL = "https://api-web.nhle.com/v1/standings/now"
 TIMEOUT = httpx.Timeout(10.0, connect=5.0)
-HEADERS = {"User-Agent": "DynastyDreams/iter230e-nhl-roster-sync"}
+HEADERS = {"User-Agent": "Dynastats/iter230e-nhl-roster-sync"}
 
 
 def _normalize_player_dict(raw: dict) -> Optional[dict]:

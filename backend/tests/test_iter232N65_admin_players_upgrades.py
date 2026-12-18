@@ -43,7 +43,7 @@ class _StubReq:
 async def _seed_admin(db):
     uid = ObjectId()
     await db.users.insert_one({
-        "_id": uid, "email": f"n65_{str(uid)[:6]}@iter.test",
+        "_id": uid, "email": f"n65_{uid}@iter.test",
         "name": "N65 admin", "role": "admin",
     })
     return str(uid)
@@ -61,7 +61,8 @@ def _wire(user_id: str):
 # ── Fake NHL API candidates so tests don't hit the network ──────────
 _FAKE_CANDIDATES = [
     {"nhl_id": "n65_new_1", "name": "New Rookie",  "position": "C",
-     "team": "TOR", "league": "NHL", "age": 21, "is_prospect": False},
+     "team": "TOR", "league": "NHL", "age": 21, "is_prospect": False,
+     "birth_date": "2004-05-06"},   # a new player needs a date of birth
     {"nhl_id": "n65_age_1", "name": "Aging Star",  "position": "LW",
      "team": "TOR", "league": "NHL", "age": 30, "is_prospect": False},
     {"nhl_id": "n65_team_1","name": "Traded Guy",   "position": "D",
@@ -175,12 +176,12 @@ async def test_csv_preview_validates_rows_and_commit_writes_only_selected():
     _wire(admin_id)
 
     csv_body = (
-        "name,team,position,age,is_prospect,nhl_id\n"
-        "Valid One,TOR,C,25,false,csv_valid_1\n"
-        "Bad Position,MTL,ZZ,26,false,csv_bad_pos\n"
-        ",,,,,\n"                            # empty row → invalid (no id/name+team)
-        "Age Range,BOS,D,99,false,csv_bad_age\n"
-        "Valid Two,VAN,D,22,true,csv_valid_2\n"
+        "name,team,position,age,is_prospect,nhl_id,birth_date\n"
+        "Valid One,TOR,C,25,false,csv_valid_1,2000-01-02\n"
+        "Bad Position,MTL,ZZ,26,false,csv_bad_pos,2000-01-02\n"
+        ",,,,,,\n"                           # empty row → invalid (no id/name+team)
+        "Age Range,BOS,D,99,false,csv_bad_age,2000-01-02\n"
+        "Valid Two,VAN,D,22,true,csv_valid_2,2004-03-04\n"
     )
 
     # Build a minimal UploadFile stand-in.

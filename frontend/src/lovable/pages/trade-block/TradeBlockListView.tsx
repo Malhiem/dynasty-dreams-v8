@@ -7,6 +7,7 @@
  * Looking for) plus an optional Cap (AAV) column when the league
  * has a salary cap configured. Trade + Hide actions per row.
  */
+import { OwnershipLine } from "@/components/player/OwnershipChange";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -18,6 +19,7 @@ import TeamLink from "@/lovable/components/TeamLink";
 
 const TradeBlockListView = ({
   items,
+  ownership = {},
   sort,
   onToggleSort,
   onTrade,
@@ -68,13 +70,14 @@ const TradeBlockListView = ({
                   </TableHead>
                 );
               })}
+              <TableHead className="w-[170px]">% Owned</TableHead>
               <TableHead className="text-right w-[180px]">Action</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {items.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={columns.length + 1} className="text-center py-8 text-muted-foreground">
+                <TableCell colSpan={columns.length + 2} className="text-center py-8 text-muted-foreground">
                   No items match your filters
                 </TableCell>
               </TableRow>
@@ -100,6 +103,7 @@ const TradeBlockListView = ({
                     ))}
                   </div>
                 </TableCell>
+                <TableCell>{item.type === "player" ? <OwnershipLine ownership={ownership[item.playerId]} playerId={item.playerId} /> : null}</TableCell>
                 <TableCell className="text-right">
                   <div className="flex items-center justify-end gap-1">
                     <Button

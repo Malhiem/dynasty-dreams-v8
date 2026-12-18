@@ -52,7 +52,7 @@ export function mapAssetRow(a) {
  * `/trades/{id}/vote` responses. `castVote` is threaded through so the
  * card's Approve/Veto buttons can call back into the page.
  */
-export function mapTrade(t, { teamName, leagueTeamsCount, voteState, castVote }) {
+export function mapTrade(t, { teamName, leagueTeamsCount, voteState, castVote, decideVeto, cancelTrade }) {
   const tradeId = t._id || t.id;
   const fromAssets = t.assets_offered || t.from_assets || t.team_a_assets || [];
   const toAssets = t.assets_requested || t.to_assets || t.team_b_assets || [];
@@ -74,6 +74,8 @@ export function mapTrade(t, { teamName, leagueTeamsCount, voteState, castVote })
       assetsFromA: fromAssets.map(mapAssetRow),
       assetsFromB: toAssets.map(mapAssetRow),
       status,
+      // only a trade still waiting for an answer has a live response clock
+      responseExpiresAt: rawStatus === "proposed" ? (t.response_expires_at || null) : null,
       submittedAt: (createdAt || "").slice(0, 16).replace("T", " "),
       processesAt: (t.expires_at || t.processes_at || "").slice(0, 16).replace("T", " "),
       votes: {
@@ -84,6 +86,11 @@ export function mapTrade(t, { teamName, leagueTeamsCount, voteState, castVote })
       yourVote: voteState[tradeId]?.your_vote || null,
       vetoThreshold: voteState[tradeId]?.veto_threshold?.teams_required ?? 0,
       onVote: (vote) => castVote(tradeId, vote),
+      onDecide: (decision) => decideVeto?.(tradeId, decision),
+      onCancel: (withdraw) => cancelTrade?.(tradeId, withdraw),
+      // votes only open once the other team has accepted (raw `pending`); a `proposed` trade is still waiting on a reply
+      inReview: rawStatus === "pending",
+      voteInfo: voteState[tradeId] || null,
       scoringCategories: t.scoring_categories,
       // Iter 232M — Held during matchup lock + counter thread linkage.
       deferReason: t.defer_reason || null,

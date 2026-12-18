@@ -128,6 +128,8 @@ async def recalculate_league_stats(league_id: str, request: Request):
                                   "points_for": 0.0, "points_against": 0.0}
                  for t in teams}
     for mm in completed:
+        if mm.get("is_playoff") or mm.get("is_consolation"):
+            continue                      # playoff and consolation games have their own records
         h, a = mm.get("home_team_id"), mm.get("away_team_id")
         hs = float(mm.get("home_score", 0) or 0)
         as_ = float(mm.get("away_score", 0) or 0)
@@ -172,6 +174,8 @@ async def recalculate_league_stats(league_id: str, request: Request):
             diffs.append({"team_id": tid, "team_name": old.get("name"),
                           "before": before, "after": after})
 
+    from services.season_record import rebuild_playoff_records
+    await rebuild_playoff_records(db, league_id)
     await db.audit_log.insert_one({
         "league_id": league_id,
         "actor_id": user["_id"],
@@ -358,10 +362,10 @@ async def send_email_invites(league_id: str, input: EmailInviteRequest, request:
     invite_code = league.get("invite_code", "")
     invite_url = f"{_frontend_base()}/join/{invite_code}"
 
-    subject = f"You're invited to join '{league['name']}' on Dynasty Dreams"
+    subject = f"You're invited to join '{league['name']}' on DynaStats Fantasy Sports"
     html_template = f"""
     <div style="font-family: -apple-system, Segoe UI, Roboto, sans-serif; max-width: 560px; margin: auto; padding: 24px; background: #0b1020; color: #e6edf7; border-radius: 12px;">
-      <h1 style="margin:0 0 8px; font-size: 22px; color:#7cf9d0;">Dynasty Dreams</h1>
+      <h1 style="margin:0 0 8px; font-size: 22px; color:#7cf9d0;">DynaStats Fantasy Sports</h1>
       <p style="margin:0 0 16px; color:#9aa6c2;">Fantasy sports, re-imagined.</p>
       <h2 style="font-size:18px; margin:12px 0;">{user['name']} invited you to <span style="color:#7cf9d0;">{league['name']}</span></h2>
       <p style="color:#c9d3ea; line-height:1.5;">Click the button below to accept your invite, create your team, and join the league.</p>
@@ -584,7 +588,7 @@ async def send_bulk_team_invites(league_id: str, payload: BulkTeamInviteRequest,
 
     invite_code = league.get("invite_code", "")
     invite_url = f"{_frontend_base()}/join/{invite_code}"
-    subject = f"You're invited to manage a team in '{league['name']}' on Dynasty Dreams"
+    subject = f"You're invited to manage a team in '{league['name']}' on DynaStats Fantasy Sports"
 
     sent = 0
     errors: list[dict] = []
@@ -603,7 +607,7 @@ async def send_bulk_team_invites(league_id: str, payload: BulkTeamInviteRequest,
         team_name = team.get("name") or "your team"
         html_template = f"""
         <div style="font-family: -apple-system, Segoe UI, Roboto, sans-serif; max-width: 560px; margin: auto; padding: 24px; background: #0b1020; color: #e6edf7; border-radius: 12px;">
-          <h1 style="margin:0 0 8px; font-size: 22px; color:#7cf9d0;">Dynasty Dreams</h1>
+          <h1 style="margin:0 0 8px; font-size: 22px; color:#7cf9d0;">DynaStats Fantasy Sports</h1>
           <h2 style="font-size:18px; margin:12px 0;">{user['name']} reserved <span style="color:#7cf9d0;">{team_name}</span> for you in {league['name']}</h2>
           <p style="color:#c9d3ea; line-height:1.5;">Click below to claim the team, create your account, and prep for the entry draft.</p>
           <p style="text-align:center; margin: 24px 0;">

@@ -1,5 +1,5 @@
 """
-Trade & Waiver Wire Engine for Dynasty Dreams.
+Trade & Waiver Wire Engine for Dynastats Fantasy Sports.
 Handles trade proposals, voting, processing, trade block,
 FAAB waivers, claims, and waiver order.
 """
@@ -73,6 +73,7 @@ class MultiPartyTradeProposalCreate(BaseModel):
     league_id: str
     parties: list[TradePartyInput] = Field(min_length=2)
     message: Optional[str] = None
+    response_deadline: Optional[str] = None
     conditions: list["TradeCondition"] = Field(default_factory=list)
     pick_upgrades: list["TradePickUpgrade"] = Field(default_factory=list)
 
@@ -88,6 +89,22 @@ class TradeConditionMetric(str, Enum):
     NHL_GOALS = "nhl_goals"
     NHL_ASSISTS = "nhl_assists"
     NHL_WINS = "nhl_wins"
+    NHL_LOSSES = "nhl_losses"
+    NHL_SAVES = "nhl_saves"
+    NHL_GOALS_AGAINST = "nhl_goals_against"
+    NHL_SHUTOUTS = "nhl_shutouts"
+    NHL_OVERTIME_LOSSES = "nhl_overtime_losses"
+    NHL_PLUS_MINUS = "nhl_plus_minus"
+    NHL_PENALTY_MINUTES = "nhl_penalty_minutes"
+    NHL_POWER_PLAY_GOALS = "nhl_power_play_goals"
+    NHL_POWER_PLAY_POINTS = "nhl_power_play_points"
+    NHL_SHORT_HANDED_GOALS = "nhl_short_handed_goals"
+    NHL_SHORT_HANDED_POINTS = "nhl_short_handed_points"
+    NHL_GAME_WINNING_GOALS = "nhl_game_winning_goals"
+    NHL_SHOTS = "nhl_shots"
+    NHL_HITS = "nhl_hits"
+    NHL_BLOCKED_SHOTS = "nhl_blocked_shots"
+    NHL_FACEOFFS_WON = "nhl_faceoffs_won"
     GAMES_PLAYED = "games_played"
     LIVE_FANTASY_POINTS = "live_fantasy_points"
     # Team-level metrics (dynasty hooks)
@@ -147,6 +164,7 @@ class TradeProposalCreate(BaseModel):
     assets_offered: list[TradeAsset]
     assets_requested: list[TradeAsset]
     message: Optional[str] = None
+    response_deadline: Optional[str] = None
     conditions: list[TradeCondition] = Field(default_factory=list)
     pick_upgrades: list[TradePickUpgrade] = Field(default_factory=list)
 

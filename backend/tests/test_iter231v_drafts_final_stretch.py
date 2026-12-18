@@ -18,21 +18,23 @@ SERVER = Path("/app/backend/server.py")
 
 def test_read_endpoints_relocated_to_draft_inspection():
     src = INSPECTION.read_text()
-    assert '@router.get("/drafts/{league_id}/picks")' in src
+    assert '@router.get("/drafts/{league_id}/picks"' in src
     assert "async def get_draft_picks(" in src
-    assert '@router.get("/drafts/{draft_id}/related-trades")' in src
+    assert '@router.get("/drafts/{draft_id}/related-trades"' in src
     assert "async def get_draft_related_trades(" in src
-    assert '@router.get("/drafts/{draft_id}/player-stats")' in src
+    assert '@router.get("/drafts/{draft_id}/player-stats"' in src
     assert "async def get_draft_player_stats(" in src
-    assert '@router.get("/teams/{team_id}/draft-picks")' in src
-    assert "async def get_team_draft_picks(" in src
+    # get_team_draft_picks moved to routes/draft_team_picks.py (module size cap)
+    team_picks = (INSPECTION.parent / "draft_team_picks.py").read_text()
+    assert '@router.get("/teams/{team_id}/draft-picks"' in team_picks
+    assert "async def get_team_draft_picks(" in team_picks
 
 
 def test_order_endpoints_live_in_draft_order():
     src = ORDER.read_text()
-    assert '@router.get("/leagues/{league_id}/draft-order")' in src
+    assert '@router.get("/leagues/{league_id}/draft-order"' in src
     assert "async def get_league_draft_order(" in src
-    assert '@router.put("/leagues/{league_id}/draft-order/config")' in src
+    assert '@router.put("/leagues/{league_id}/draft-order/config"' in src
     assert "async def update_league_draft_order_config(" in src
     # The enum + Pydantic model travelled with the endpoints.
     assert "DRAFT_ORDER_METHODS = " in src
@@ -42,12 +44,12 @@ def test_order_endpoints_live_in_draft_order():
 def test_relocated_routes_no_longer_in_drafts_py():
     src = DRAFTS.read_text()
     for decorator in (
-        '@router.get("/drafts/{league_id}/picks")',
-        '@router.get("/drafts/{draft_id}/related-trades")',
-        '@router.get("/drafts/{draft_id}/player-stats")',
-        '@router.get("/teams/{team_id}/draft-picks")',
-        '@router.get("/leagues/{league_id}/draft-order")',
-        '@router.put("/leagues/{league_id}/draft-order/config")',
+        '@router.get("/drafts/{league_id}/picks"',
+        '@router.get("/drafts/{draft_id}/related-trades"',
+        '@router.get("/drafts/{draft_id}/player-stats"',
+        '@router.get("/teams/{team_id}/draft-picks"',
+        '@router.get("/leagues/{league_id}/draft-order"',
+        '@router.put("/leagues/{league_id}/draft-order/config"',
     ):
         assert decorator not in src, f"Decorator still in drafts.py: {decorator}"
     for fn in (

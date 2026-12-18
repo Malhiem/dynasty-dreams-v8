@@ -77,7 +77,5 @@ def test_admin_no_longer_defines_data_inline():
     assert 'from "@/components/ui/tooltip"' not in src
 
 
-def test_admin_line_count_under_700():
-    """Parent must be under 700 lines after Iter 159 consolidation."""
-    n = len(read_source(ADMIN, include_imports=False).splitlines())
-    assert n < 700, f"CommissionerSettings.tsx is {n} lines — Iter 159 target was < 700"
+# The size ceiling for CommissionerSettings.tsx is the ESLint `max-lines` entry in
+# frontend/eslint.config.mjs, which counts lines the way the linter does; a copy of it here only went stale.

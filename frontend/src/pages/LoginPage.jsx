@@ -108,7 +108,7 @@ export default function LoginPage() {
         <div className="absolute inset-0 bg-gradient-to-r from-[#0A0A0A] via-[#0A0A0A]/80 to-transparent" />
         <div className="relative z-10 flex flex-col justify-center p-12">
           <Trophy size={64} weight="duotone" className="text-[#00D2FF] mb-6" />
-          <h1 className="font-heading text-5xl font-bold tracking-tight text-white mb-4">DYNASTY DREAMS</h1>
+          <h1 className="font-heading text-5xl font-bold tracking-tight text-white mb-4">DYNASTATS FANTASY SPORTS</h1>
           <p className="text-xl text-[#A1A1AA] max-w-md">Build your dynasty. Dominate the ice. The ultimate NHL fantasy sports experience.</p>
         </div>
       </div>
@@ -118,7 +118,7 @@ export default function LoginPage() {
         <div className="w-full max-w-md">
           <div className="lg:hidden flex items-center gap-3 mb-8">
             <Trophy size={40} weight="duotone" className="text-[#00D2FF]" />
-            <span className="font-heading text-2xl font-bold tracking-tight text-white">DYNASTY DREAMS</span>
+            <span className="font-heading text-2xl font-bold tracking-tight text-white">DYNASTATS FANTASY SPORTS</span>
           </div>
 
           <h2 className="font-heading text-3xl font-bold text-white mb-2">WELCOME BACK</h2>

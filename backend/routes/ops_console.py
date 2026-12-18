@@ -252,11 +252,12 @@ async def notify_violation_owners(league_id: str, request: Request):
             continue
         await create_notification(
             user_id=team["owner_id"],
-            kind="roster_violation",
+            notif_type="roster_violation",
             title=f"Action required for {team.get('name', 'your team')}",
-            body=" · ".join(msgs)[:280],
-            link=f"/team",
-            metadata={"league_id": league_id, "team_id": str(team["_id"])},
+            message=" · ".join(msgs)[:280],
+            league_id=league_id,
+            link="/team",
+            reason={"source": "ops_console", "team_id": str(team["_id"])},
         )
         notified += 1
     return {"notified": notified}

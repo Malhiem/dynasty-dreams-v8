@@ -28,6 +28,10 @@ interface LeagueSetupTabProps {
   isPrivate: boolean;
   togglePrivacy: () => void;
   privacyLoading: boolean;
+  // ELO ratings opt-out
+  eloEnabled?: boolean;
+  requestEloChange?: (next: boolean) => void;
+  eloLoading?: boolean;
   activeLeague: any;
   recalcStats: () => void;
   recalcing: boolean;
@@ -66,8 +70,8 @@ const SCORING_FORMATS = [
   { value: "rotisserie",     label: "Rotisserie",                  desc: "Team scores based on their rank compared to all other fantasy teams in selected scoring categories" },
   { value: "points",         label: "Points-Based",                desc: "Team scores points based on scoring criteria for selected scoring categories" },
   { value: "h2h-points",     label: "Head-to-Head Points",         desc: "Teams compete against one opponent per matchup and score points based on scoring criteria for selected scoring categories" },
-  { value: "h2h-categories", label: "Head-to-Head Most Categories", desc: "Teams compete against one opponent per matchup based on selected scoring categories and will win/lose/tie based on the outcome of the scoring period against the opponent" },
-  { value: "h2h-each",       label: "Head-to-Head Each Category",   desc: "Teams compete against one opponent per matchup based on selected scoring categories and will win/lose/tie in each category per scoring period" },
+  { value: "h2h-categories", label: "Head-to-Head Most Categories (weekly win or loss)", desc: "Whoever wins more categories wins the week; the other team loses it. Winning 5 of 9 categories is one win, and the standings count wins, losses and ties." },
+  { value: "h2h-each",       label: "Head-to-Head Each Category (categories won)",   desc: "Every category counts toward the record. Winning 5 of 9 categories adds 5-4 to your Cat. W-L-T and your opponent's 4-5; the standings rank on points from that record." },
 ];
 const LOCK_STYLE_OPTIONS = [
   { value: "daily",        label: "Daily Lock",          desc: "Adjust lineups every day." },
@@ -111,6 +115,32 @@ export default function LeagueSetupTab(p: LeagueSetupTabProps) {
 
   return (
     <div className="space-y-6" data-testid="commissioner-league-setup-tab">
+      {/* ─── ELO ratings opt-out ───────────────────────────── */}
+      <Card className="bg-card border-border" data-testid="league-elo-card">
+        <CardHeader>
+          <div className="flex items-start justify-between gap-4 flex-wrap">
+            <div className="max-w-xl">
+              <CardTitle>ELO ratings</CardTitle>
+              <CardDescription className="mt-1">
+                {p.eloEnabled === false
+                  ? "This league is not rated. Its results do not change anyone's ELO, count toward profile ratings, or appear in the platform tiers."
+                  : "Matchup results in this league update each team's ELO, which counts toward owners' profile ratings and platform tiers. Private leagues are rated too, but their team names stay hidden from non-members."}
+              </CardDescription>
+            </div>
+            <div className="flex items-center gap-3">
+              <span className="text-xs text-muted-foreground">Off</span>
+              <Switch
+                checked={p.eloEnabled !== false}
+                onCheckedChange={(v) => p.requestEloChange?.(!!v)}
+                disabled={p.eloLoading || !p.activeLeague?.id}
+                data-testid="league-elo-toggle"
+              />
+              <span className="text-xs text-muted-foreground">On</span>
+            </div>
+          </div>
+        </CardHeader>
+      </Card>
+
       {/* ─── Privacy + Recalc Stats ────────────────────────── */}
       <Card className="bg-card border-border" data-testid="league-privacy-card">
         <CardHeader>

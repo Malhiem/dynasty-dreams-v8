@@ -27,26 +27,8 @@ DRAFT_ROOM = Path("/app/frontend/src/lovable/pages/DraftRoom.tsx")
 # ── /api/roster/{id}/detail ────────────────────────────────────────
 
 
-def test_roster_endpoint_no_longer_hardcodes_age_27():
-    src = read_source(ROSTER_PY, include_imports=False)
-    # The hardcoded `"age": 27,` line is gone.
-    assert '"age": 27,' not in src
-    # Replaced by real age resolution (from age field or birth_date).
-    assert '"age": player_age,' in src
-    assert "player_age = p.get(\"age\")" in src
-    assert "bd_dt = _dt.fromisoformat" in src
 
 
-def test_roster_endpoint_surfaces_prospect_signal_to_frontend():
-    """The frontend's compliance widget reads `minor_eligible` + the
-    section to decide whether to flag a player. Iter 175 broadened the
-    derivation: explicit prospect status OR (age AND career-GP under
-    thresholds) now sets is_prospect."""
-    src = read_source(ROSTER_PY)
-    assert '"player_type": player_type or "skater",' in src
-    assert '"minor_eligible": is_prospect,' in src
-    assert 'player_type == "prospect"' in src
-    assert 'bool(p.get("minor_eligible"))' in src
 
 
 def test_spillover_keeps_veterans_off_minors():

@@ -27,6 +27,12 @@ def db():
     return client[DB_NAME]
 
 
+def _free_agent(db, league_id):
+    """A player no team in the league holds (an add of anyone else's player is rejected)."""
+    held = [ObjectId(pid) for t in db.teams.find({"league_id": league_id}, {"roster": 1}) for pid in (t.get("roster") or [])]
+    return db.players.find_one({"_id": {"$nin": held}})
+
+
 @pytest.fixture(scope="module")
 def admin_session():
     s = requests.Session()
@@ -79,7 +85,8 @@ class TestLeagueTransactions:
     def test_transactions_only_supported_types(self, admin_session, ice_kings_id):
         r = admin_session.get(f"{API}/leagues/{ice_kings_id}/transactions?limit=100")
         assert r.status_code == 200
-        allowed = {"roster_add", "roster_drop", "waiver_won", "trade_executed", "lineup_change"}
+        # waiver_lost is a documented activity type (routes/activity.py) emitted by the waiver engine.
+        allowed = {"roster_add", "roster_drop", "waiver_won", "waiver_lost", "trade_executed", "lineup_change"}
         for tx in r.json()["transactions"]:
             assert tx["type"] in allowed, f"unexpected type {tx['type']}"
             # required keys
@@ -87,10 +94,11 @@ class TestLeagueTransactions:
                       "player_id", "player_name", "bid_amount", "created_at"):
                 assert k in tx, f"missing key {k}"
 
-    def test_transactions_limit_capped_at_100(self, admin_session, ice_kings_id):
-        r = admin_session.get(f"{API}/leagues/{ice_kings_id}/transactions?limit=500")
+    def test_transactions_limit_is_capped(self, admin_session, ice_kings_id):
+        # The cap is 500 (the league page requests 200), so an oversized limit is clamped to it.
+        r = admin_session.get(f"{API}/leagues/{ice_kings_id}/transactions?limit=5000")
         assert r.status_code == 200
-        assert len(r.json()["transactions"]) <= 100
+        assert len(r.json()["transactions"]) <= 500
 
     def test_transactions_custom_limit(self, admin_session, ice_kings_id):
         r = admin_session.get(f"{API}/leagues/{ice_kings_id}/transactions?limit=5")
@@ -170,8 +178,7 @@ class TestActivityCommaFilter:
 class TestRosterAddDropMetadata:
     def test_roster_add_writes_metadata(self, chris_session, ice_kings_id, chris_team, db):
         # Find a player NOT on the roster
-        roster_ids = set(chris_team.get("roster") or [])
-        player = db.players.find_one({"_id": {"$nin": [ObjectId(x) for x in roster_ids]}})
+        player = _free_agent(db, ice_kings_id)
         assert player, "No spare player found"
         team_id = str(chris_team["_id"])
         pid = str(player["_id"])
@@ -214,8 +221,7 @@ class TestRosterAddDropMetadata:
 
     def test_roster_drop_writes_metadata(self, chris_session, ice_kings_id, chris_team, db):
         # Add a temp player, then drop it and check metadata
-        roster_ids = set(chris_team.get("roster") or [])
-        player = db.players.find_one({"_id": {"$nin": [ObjectId(x) for x in roster_ids]}})
+        player = _free_agent(db, ice_kings_id)
         assert player
         team_id = str(chris_team["_id"])
         pid = str(player["_id"])
@@ -259,8 +265,7 @@ class TestWaiverWonProcessing:
         (a) team roster contains the player, (b) waiver_won activity row exists with metadata."""
         team_id = str(chris_team["_id"])
         # Find a player NOT on any roster of admin team
-        roster_ids = set(chris_team.get("roster") or [])
-        player = db.players.find_one({"_id": {"$nin": [ObjectId(x) for x in roster_ids]}})
+        player = _free_agent(db, ice_kings_id)
         assert player
         pid = str(player["_id"])
 
@@ -348,13 +353,13 @@ class TestWaiverWonProcessing:
 
 # ─── 404 / negative ────────────────────────────────────────
 class TestNegative:
-    def test_transactions_unknown_league_returns_empty(self, admin_session):
-        # current implementation queries activity_feed by league_id — unknown ID returns empty list, 200
+    def test_transactions_unknown_league_is_not_found(self, admin_session):
+        # Transactions are a league-member read, so a league that does not exist is a 404
+        # rather than an empty feed.
         r = admin_session.get(f"{API}/leagues/000000000000000000000000/transactions")
-        assert r.status_code == 200
-        assert r.json()["count"] == 0
+        assert r.status_code == 404
 
-    def test_pending_trades_unknown_league_empty(self, admin_session):
+    def test_pending_trades_unknown_league_is_not_found(self, admin_session):
+        # Members-only read: a league that does not exist is a 404, not an empty list.
         r = admin_session.get(f"{API}/leagues/000000000000000000000000/pending-trades")
-        assert r.status_code == 200
-        assert r.json()["count"] == 0
+        assert r.status_code == 404

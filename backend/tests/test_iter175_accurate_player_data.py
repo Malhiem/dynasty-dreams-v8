@@ -79,29 +79,4 @@ def test_roster_endpoint_surfaces_career_games_played():
     assert "career_gp = p.get(\"career_games_played\")" in src
 
 
-def test_minor_eligibility_uses_age_and_career_gp():
-    """The eligibility predicate is: explicit prospect OR (age <=
-    max_age AND career_gp <= max_career_games). League settings
-    drive the thresholds (defaults: 22yo / 25 career games)."""
-    src = ROSTER_PY.read_text()
-    assert 'max_age = int((league or {}).get("minors_max_age") or 22)' in src
-    assert 'max_career_gp = int((league or {}).get("minors_max_career_games") or 25)' in src
-    assert "age_ok = player_age is None or player_age <= max_age" in src
-    assert "gp_ok = career_gp is None or int(career_gp) <= max_career_gp" in src
-    # AND combination (both must hold) when no explicit prospect flag.
-    assert "or (age_ok and gp_ok)" in src
-    # Explicit prospect status still wins.
-    assert 'player_type == "prospect"' in src
-    assert 'bool(p.get("minor_eligible"))' in src
 
-
-def test_age_resolution_handles_missing_birth_date_gracefully():
-    """When birth_date is missing we fall back to whatever `age`
-    field the player doc carries; both being missing yields None,
-    which the eligibility check treats as "unknown → permit"."""
-    src = ROSTER_PY.read_text()
-    assert "player_age = p.get(\"age\")" in src
-    assert "if not player_age and bd:" in src
-    # Uses calendar-aware year subtraction (same logic as the script).
-    assert "today.year - bd_dt.year - (" in src
-    assert "(today.month, today.day) < (bd_dt.month, bd_dt.day)" in src

@@ -43,9 +43,9 @@ interface League {
 const initialLeagues: League[] = [
   { id: "lg-001", name: "Arctic Thunder League", commissioner: "Mike Johnson", commissionerEmail: "mike@email.com", format: "H2H Points", teams: 12, maxTeams: 12, tier: "premium", status: "active", feesPaid: 10, feesTotal: 12, season: "2025-26", createdAt: "2024-09-01", draftDate: "2024-10-05", playersPerTeam: 23 },
   { id: "lg-002", name: "Northern Lights Fantasy", commissioner: "Sarah Chen", commissionerEmail: "sarah@email.com", format: "Rotisserie", teams: 10, maxTeams: 10, tier: "premium", status: "active", feesPaid: 10, feesTotal: 10, season: "2025-26", createdAt: "2024-08-15", draftDate: "2024-09-28", playersPerTeam: 20 },
-  { id: "lg-003", name: "Puck Dynasty", commissioner: "James Wu", commissionerEmail: "james@email.com", format: "H2H Each Category", teams: 8, maxTeams: 10, tier: "basic", status: "active", feesPaid: 6, feesTotal: 8, season: "2025-26", createdAt: "2024-09-10", draftDate: "2024-10-12", playersPerTeam: 18 },
+  { id: "lg-003", name: "Puck Dynasty", commissioner: "James Wu", commissionerEmail: "james@email.com", format: "H2H Each Category (categories won)", teams: 8, maxTeams: 10, tier: "basic", status: "active", feesPaid: 6, feesTotal: 8, season: "2025-26", createdAt: "2024-09-10", draftDate: "2024-10-12", playersPerTeam: 18 },
   { id: "lg-004", name: "Frozen Assets", commissioner: "Emily Davis", commissionerEmail: "emily@email.com", format: "Points-based", teams: 14, maxTeams: 14, tier: "premium", status: "active", feesPaid: 14, feesTotal: 14, season: "2025-26", createdAt: "2024-07-20", draftDate: "2024-09-15", playersPerTeam: 25 },
-  { id: "lg-005", name: "Ice Breakers United", commissioner: "Tom Bradley", commissionerEmail: "tom@email.com", format: "H2H Most Categories", teams: 12, maxTeams: 12, tier: "basic", status: "suspended", feesPaid: 4, feesTotal: 12, season: "2025-26", createdAt: "2024-09-05", draftDate: "2024-10-08", playersPerTeam: 22 },
+  { id: "lg-005", name: "Ice Breakers United", commissioner: "Tom Bradley", commissionerEmail: "tom@email.com", format: "H2H Most Categories (weekly win or loss)", teams: 12, maxTeams: 12, tier: "basic", status: "suspended", feesPaid: 4, feesTotal: 12, season: "2025-26", createdAt: "2024-09-05", draftDate: "2024-10-08", playersPerTeam: 22 },
   { id: "lg-006", name: "Slapshot Syndicate", commissioner: "Rachel Kim", commissionerEmail: "rachel@email.com", format: "H2H Points", teams: 10, maxTeams: 12, tier: "basic", status: "active", feesPaid: 8, feesTotal: 10, season: "2025-26", createdAt: "2024-08-25", draftDate: "2024-10-01", playersPerTeam: 20 },
   { id: "lg-007", name: "Winter Classic League", commissioner: "David Park", commissionerEmail: "david@email.com", format: "Rotisserie", teams: 16, maxTeams: 16, tier: "premium", status: "archived", feesPaid: 16, feesTotal: 16, season: "2024-25", createdAt: "2023-09-01", draftDate: "2023-10-05", playersPerTeam: 23 },
   { id: "lg-008", name: "Hatty League", commissioner: "Alex Morgan", commissionerEmail: "alex@email.com", format: "Points-based", teams: 6, maxTeams: 8, tier: "basic", status: "active", feesPaid: 4, feesTotal: 6, season: "2025-26", createdAt: "2024-10-01", draftDate: "2024-11-01", playersPerTeam: 18 },
@@ -362,7 +362,7 @@ export default function SiteAdmin() {
                 <Select value={formData.format} onValueChange={(v) => setFormData({ ...formData, format: v })}>
                   <SelectTrigger className="bg-secondary border-border"><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    {["H2H Points", "H2H Each Category", "H2H Most Categories", "Points-based", "Rotisserie"].map((f) => (
+                    {["H2H Points", "H2H Most Categories (weekly win or loss)", "H2H Each Category (categories won)", "Points-based", "Rotisserie"].map((f) => (
                       <SelectItem key={f} value={f}>{f}</SelectItem>
                     ))}
                   </SelectContent>

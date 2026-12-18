@@ -2,17 +2,20 @@
 // Iter 232L (refactor) — TradeCard extracted from Transactions.tsx.
 // Renders a pending/accepted/processed trade with the FPts↔Categories
 // column set driven by `viewMode`. Voting controls only render on pending.
+import { deadlineText } from "@/lovable/lib/tradeDeadline";
+import { useLeagueCapEnabled } from "@/hooks/use-league-cap-enabled";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { ArrowRightLeft, ThumbsUp, ThumbsDown, AlertTriangle } from "lucide-react";
+import { ArrowRightLeft, AlertTriangle } from "lucide-react";
 import TeamLink from "@/lovable/components/TeamLink";
 import { MinorEligibleBadge } from "@/lovable/components/MinorEligibleBadge";
 import { statusConfig, DEFERRED_PILL } from "./statusConfig";
+import { TradeVotePanel } from "./TradeVotePanel";
 import { selectCategoriesForAssets, computeAssetTotals, formatCategoryTotal, fmtCapHit } from "./types";
 
 export function TradeCard({ trade, viewMode }) {
+  const capEnabled = useLeagueCapEnabled();
   // Fall back to pending badge for unknown backend statuses.
   const status = statusConfig[trade.status] || statusConfig.pending;
   const StatusIcon = status.icon;
@@ -34,7 +37,7 @@ export function TradeCard({ trade, viewMode }) {
             <TableHead className="text-xs whitespace-nowrap">Player</TableHead>
             <TableHead className="text-xs whitespace-nowrap">Pos</TableHead>
             <TableHead className="text-xs whitespace-nowrap">Age</TableHead>
-            <TableHead className="text-xs whitespace-nowrap">Cap Hit</TableHead>
+            {capEnabled && <TableHead className="text-xs whitespace-nowrap">Cap Hit</TableHead>}
             {viewMode === "fpts" ? (
               <>
                 <TableHead className="text-xs whitespace-nowrap">GP</TableHead>
@@ -66,7 +69,7 @@ export function TradeCard({ trade, viewMode }) {
               <TableCell className="text-sm">
                 {asset.type === "player" ? asset.age || "—" : "—"}
               </TableCell>
-              <TableCell className="text-sm whitespace-nowrap">{asset.capHit}</TableCell>
+              {capEnabled && <TableCell className="text-sm whitespace-nowrap">{asset.capHit}</TableCell>}
               {viewMode === "fpts" ? (
                 <>
                   <TableCell className="text-sm">
@@ -103,7 +106,7 @@ export function TradeCard({ trade, viewMode }) {
               </TableCell>
               <TableCell className="text-sm">—</TableCell>
               <TableCell className="text-sm">—</TableCell>
-              <TableCell className="text-sm whitespace-nowrap">{fmtCapHit(totals.capHit)}</TableCell>
+              {capEnabled && <TableCell className="text-sm whitespace-nowrap">{fmtCapHit(totals.capHit)}</TableCell>}
               {viewMode === "fpts" ? (
                 <>
                   <TableCell className="text-sm">{totals.gp}</TableCell>
@@ -165,6 +168,9 @@ export function TradeCard({ trade, viewMode }) {
         </div>
         <div className="flex items-center gap-4 text-xs text-muted-foreground mt-1">
           <span>Submitted: {trade.submittedAt}</span>
+          {trade.responseExpiresAt && (
+            <span data-testid={`trade-deadline-${trade.id}`}>{deadlineText(trade.responseExpiresAt)}</span>
+          )}
           <span>Processes: {trade.processesAt}</span>
           <span>
             Votes: {trade.votes.approve} approve / {trade.votes.veto} veto of {trade.votes.total}
@@ -209,66 +215,7 @@ export function TradeCard({ trade, viewMode }) {
           </div>
         )}
 
-        {trade.status === "pending" && (
-          <div className="flex flex-col items-end gap-2 mt-4">
-            <div className="text-xs text-muted-foreground">
-              {trade.vetoThreshold ? (
-                <>
-                  {trade.votes.veto} / <span className="font-semibold">{trade.vetoThreshold}</span>{" "}
-                  veto{trade.vetoThreshold === 1 ? "" : "s"} needed to block.
-                </>
-              ) : (
-                <>Vetoes disabled — trade will process at the scheduled time.</>
-              )}
-            </div>
-            <div className="flex gap-2 justify-end">
-              <Button
-                variant={trade.yourVote === "approve" ? "default" : "outline"}
-                size="sm"
-                className={
-                  trade.yourVote === "approve"
-                    ? "bg-emerald-500/30 text-emerald-300 border-emerald-500/50 hover:bg-emerald-500/40"
-                    : "text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/10"
-                }
-                onClick={() => trade.onVote?.("approve")}
-                disabled={!trade.onVote}
-                data-testid={`trade-vote-approve-${trade.id}`}
-                title={
-                  trade.yourVote === "approve"
-                    ? "You voted Approve (click again to confirm/unchange)"
-                    : "Vote Approve"
-                }
-              >
-                <ThumbsUp className="h-3.5 w-3.5 mr-1" /> Approve
-                {trade.yourVote === "approve" && (
-                  <span className="ml-1 text-[10px]">(your vote)</span>
-                )}
-              </Button>
-              <Button
-                variant={trade.yourVote === "veto" ? "default" : "outline"}
-                size="sm"
-                className={
-                  trade.yourVote === "veto"
-                    ? "bg-destructive/40 text-destructive-foreground border-destructive hover:bg-destructive/50"
-                    : "text-destructive border-destructive/30 hover:bg-destructive/10"
-                }
-                onClick={() => trade.onVote?.("veto")}
-                disabled={!trade.onVote}
-                data-testid={`trade-vote-veto-${trade.id}`}
-                title={
-                  trade.yourVote === "veto"
-                    ? "You voted Veto (click Approve to switch)"
-                    : "Vote Veto"
-                }
-              >
-                <ThumbsDown className="h-3.5 w-3.5 mr-1" /> Veto
-                {trade.yourVote === "veto" && (
-                  <span className="ml-1 text-[10px]">(your vote)</span>
-                )}
-              </Button>
-            </div>
-          </div>
-        )}
+        {trade.inReview && <TradeVotePanel trade={trade} />}
       </CardContent>
     </Card>
   );

@@ -99,22 +99,10 @@ def _order_categories(cfg_section: dict) -> list[dict]:
 
 
 def _compute_age(player: dict) -> int:
-    """Prefer the flat `age` field; fall back to computing from `birth_date`
-    for older seeds. Returns 0 when neither is available."""
-    age = player.get("age")
-    if age:
-        return int(age)
-    bd = player.get("birth_date")
-    if not bd:
-        return 0
-    try:
-        bd_dt = datetime.fromisoformat(bd.split("T")[0]) if isinstance(bd, str) else bd
-        today = datetime.now(timezone.utc).replace(tzinfo=None)
-        return int(
-            today.year - bd_dt.year - ((today.month, today.day) < (bd_dt.month, bd_dt.day))
-        )
-    except Exception:
-        return 0
+    """Age in whole years from the birth date (the stored `age` only as a fallback); 0 when neither is known."""
+    from utils.roster_rules import player_age
+    age = player_age(player)
+    return int(age) if age is not None else 0
 
 
 async def _resolve_cap_hit(db, league_id: str, player_id: str, player: dict, scoring_cfg: dict) -> float:
@@ -144,6 +132,8 @@ def _is_pick_asset(asset: dict) -> bool:
 async def _hydrate_side(db, league_id: str, scoring_cfg: dict, calc_fn, assets: list) -> list:
     if not assets:
         return assets
+    from services.cap_visibility import league_cap_enabled
+    cap_enabled = await league_cap_enabled(db, league_id)
     out = []
     for raw in assets:
         asset = dict(raw) if not isinstance(raw, dict) else raw
@@ -164,9 +154,14 @@ async def _hydrate_side(db, league_id: str, scoring_cfg: dict, calc_fn, assets: 
         asset["nhl_team"] = player.get("team") or asset.get("nhl_team", "")
         asset["age"] = _compute_age(player)
 
-        cap_hit = await _resolve_cap_hit(db, league_id, pid, player, scoring_cfg)
-        asset["salary"] = cap_hit
-        asset["cap_hit"] = cap_hit
+        if cap_enabled:
+            cap_hit = await _resolve_cap_hit(db, league_id, pid, player, scoring_cfg)
+            asset["salary"] = cap_hit
+            asset["cap_hit"] = cap_hit
+        else:
+            # No cap, no salaries: drop any salary figures stored on the asset.
+            asset.pop("salary", None)
+            asset.pop("cap_hit", None)
 
         asset["goals"] = player.get("goals", 0) or 0
         asset["assists"] = player.get("assists", 0) or 0

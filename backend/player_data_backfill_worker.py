@@ -29,7 +29,7 @@ DEFAULT_INTERVAL_SEC = 24 * 60 * 60  # 24h
 DEFAULT_STALE_AFTER = timedelta(days=1)
 NHL_LANDING = "https://api-web.nhle.com/v1/player/{nhl_id}/landing"
 TIMEOUT = httpx.Timeout(8.0, connect=4.0)
-HEADERS = {"User-Agent": "DynastyDreams/iter175-worker (+contact@dynastydreams)"}
+HEADERS = {"User-Agent": "Dynastats/iter175-worker (+contact@dynastydreams)"}
 
 # How many concurrent NHL API requests to fire at once. Keep modest
 # (the public endpoint is rate-friendly but not infinitely so) and

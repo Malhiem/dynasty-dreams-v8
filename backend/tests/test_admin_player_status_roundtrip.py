@@ -10,7 +10,7 @@ async def test_admin_created_league_status_survives_verification_and_audit():
     user = {"_id": str(ObjectId()), "role": "admin", "email": os.environ["ADMIN_EMAIL"]}
     async with isolated_router_app((admin_players, admin), user=user) as ctx:
         response = await ctx.client.post("/api/admin/players", json={
-            "name": "Status Roundtrip", "position": "RW", "team": "SKA", "league_status": "Europe"})
+            "name": "Status Roundtrip", "position": "RW", "team": "SKA", "league_status": "Europe", "birth_date": "2004-03-09"})
         assert response.status_code == 200, response.text
         created = response.json()
         assert created["league_status"] == "Europe"

@@ -19,6 +19,8 @@ from bson import ObjectId
 from metrics import snapshot as _metrics_snapshot
 
 
+from services.player_identity import identity_fields
+from utils.http_errors import json_object
 router = APIRouter()
 _deps: dict = {}
 
@@ -31,9 +33,55 @@ def _db(): return _deps["db"]
 async def _get_user(request): return await _deps["get_current_user"](request)
 
 
-def _is_site_admin(user: dict) -> bool:
-    admin_email = os.environ.get("ADMIN_EMAIL", "admin@dynastydreams.com")
-    return user.get("email") == admin_email
+async def _require_tier(request: Request, minimum: str) -> dict:
+    """The signed-in user, who must hold at least this admin tier. A read-only view-as session can never act."""
+    from services.admin_access import has_tier
+    user = await _get_user(request)
+    if user.get("_impersonation_mode") == "read_only":
+        raise HTTPException(status_code=403, detail="Exit view-as mode to use admin tools")
+    if not has_tier(user, minimum):
+        raise HTTPException(status_code=403, detail=f"Requires {minimum.replace('_', ' ')} access")
+    return user
+
+
+@router.get("/admin/leagues/{league_id}/settings-history")
+async def admin_league_settings_history(league_id: str, request: Request):
+    """Admin tier or higher: a league's settings changes from the last 30 days, each with the previous value, so a
+    change can be undone on request."""
+    user = await _require_tier(request, "admin")
+    from services.league_settings_history import RETENTION_DAYS, list_settings_history
+    return {"league_id": league_id, "retention_days": RETENTION_DAYS, "changes": await list_settings_history(_db(), league_id)}
+
+
+@router.get("/admin/leagues/search")
+async def admin_league_search(request: Request, q: str = Query("", max_length=80)):
+    """Admin tier or higher: find a league by name or id, to look at its settings history."""
+    user = await _require_tier(request, "admin")
+    q = q.strip()
+    if len(q) < 2:
+        return {"leagues": []}
+    import re
+    query: dict = {"name": {"$regex": re.escape(q), "$options": "i"}}
+    if len(q) == 24:
+        try:
+            query = {"$or": [query, {"_id": ObjectId(q)}]}
+        except Exception:
+            pass
+    rows = await _db().leagues.find(query, {"name": 1, "season": 1, "scoring_format": 1, "commissioner_id": 1}).limit(15).to_list(15)
+    return {"leagues": [{"id": str(r["_id"]), "name": r.get("name"), "season": r.get("season"),
+                         "scoring_format": r.get("scoring_format")} for r in rows]}
+
+
+@router.post("/admin/leagues/{league_id}/settings-history/{entry_id}/restore")
+async def admin_restore_league_settings(league_id: str, entry_id: str, request: Request, through: bool = Query(False)):
+    """Senior admin only: undo one recorded settings change, or with `through=true` go back to before it, across every later change (see services/league_settings_history.restore_settings_change)."""
+    user = await _require_tier(request, "senior_admin")
+    from routes.leagues import _LEAGUE_UPDATE_ALLOWED
+    from services.league_settings_history import RestoreError, restore_settings_change
+    try:
+        return await restore_settings_change(_db(), league_id, entry_id, user, set(_LEAGUE_UPDATE_ALLOWED) | {"roster_spots"}, through=through)
+    except RestoreError as e:
+        raise HTTPException(status_code=e.status, detail=e.detail)
 
 
 @router.post("/admin/snapshot-ownership")
@@ -44,9 +92,7 @@ async def admin_snapshot_ownership(request: Request):
     the natural 24h tick fires. Auth: only the user with email ==
     ADMIN_EMAIL can call this.
     """
-    user = await _get_user(request)
-    if not _is_site_admin(user):
-        raise HTTPException(status_code=403, detail="Site admin only")
+    user = await _require_tier(request, "senior_admin")
     from ownership_snapshot_worker import snapshot_once
     return await snapshot_once(_db())
 
@@ -58,10 +104,8 @@ async def admin_lock_scoring_rosters(request: Request):
     Body: { league_id: str, week?: int }
     Idempotent — safe to call multiple times.
     """
-    user = await _get_user(request)
-    if not _is_site_admin(user):
-        raise HTTPException(status_code=403, detail="Site admin only")
-    payload = await request.json()
+    user = await _require_tier(request, "senior_admin")
+    payload = await json_object(request)
     league_id = payload.get("league_id")
     if not league_id:
         raise HTTPException(status_code=400, detail="league_id required")
@@ -111,9 +155,7 @@ async def admin_health_deep(
 
     Auth: site admin only.
     """
-    user = await _get_user(request)
-    if not _is_site_admin(user):
-        raise HTTPException(status_code=403, detail="Site admin only")
+    user = await _require_tier(request, "admin")
 
     # ── DB liveness: motor admin.command("ping") with a short timeout ──
     db_info: dict = {"alive": False, "ping_ms": None, "error": None}
@@ -153,6 +195,69 @@ async def admin_health_deep(
 
 
 # ─── Helpers ─────────────────────────────────────────────────────────
+
+
+def stats_warnings(totals: dict, catchup: dict, failed_games: int, now=None) -> list:
+    """What needs attention in the stats pipeline, in plain words. Empty when fine.
+    Staleness only counts in the NHL season (October to June)."""
+    from datetime import date, datetime, timedelta, timezone
+    now = now or datetime.now(timezone.utc)
+    out = []
+    latest = (totals or {}).get("latest") or {}
+    in_season = now.month >= 10 or now.month <= 6
+    if latest and not latest.get("ok"):
+        out.append(f"Last season-totals refresh failed: {latest.get('error')}")
+    if latest.get("missing_fields"):
+        out.append(f"NHL report fields not found (renamed?): {', '.join(latest['missing_fields'])}")
+    ran = latest.get("ran_at")
+    try:
+        ran_dt = datetime.fromisoformat(ran) if ran else None
+    except ValueError:
+        ran_dt = None
+    if in_season and (ran_dt is None or now - ran_dt > timedelta(hours=36)):
+        out.append("Season totals have not refreshed in over 36 hours" if ran_dt else "Season totals have never refreshed")
+    through = (catchup or {}).get("through")
+    if in_season and through:
+        try:
+            if date.fromisoformat(through) < now.date() - timedelta(days=3):
+                out.append(f"Game catch-up is behind: processed through {through}")
+        except ValueError:
+            pass
+    if failed_games:
+        out.append(f"{failed_games} game(s) could not be fetched after repeated tries")
+    return out
+
+
+@router.post("/admin/season-totals/refresh")
+async def admin_refresh_season_totals(request: Request):
+    """Site-admin trigger: pull official NHL season totals onto players now."""
+    user = await _require_tier(request, "senior_admin")
+    from services.season_totals import refresh_official_totals
+    return await refresh_official_totals(_db())
+
+
+@router.post("/admin/game-catchup/run")
+async def admin_run_game_catchup(request: Request, max_days: int = Query(10, ge=1, le=60)):
+    """Site-admin trigger: record finished games the live worker missed
+    (up to `max_days` days from the saved cursor)."""
+    user = await _require_tier(request, "senior_admin")
+    from services.game_catchup import catch_up
+    return await catch_up(_db(), max_days=max_days)
+
+
+@router.get("/admin/stats-status")
+async def admin_stats_status(request: Request):
+    """When season totals last refreshed and how far game catch-up has got."""
+    user = await _require_tier(request, "admin")
+    db = _db()
+    totals = await db.system_state.find_one({"_id": "season_totals"}) or {}
+    catchup = await db.system_state.find_one({"_id": "game_catchup"}) or {}
+    failed = await db.processed_games.count_documents({"state": "failed"})
+    return {
+        "season_totals": totals.get("latest"),
+        "game_catchup": {"through": catchup.get("through"), "latest": catchup.get("latest"), "failed_games": failed},
+        "warnings": stats_warnings(totals, catchup, failed),
+    }
 
 
 def _task_alive(task) -> bool:
@@ -198,9 +303,7 @@ async def admin_seed_pending_trade(body: SeedPendingTradeInput, request: Request
     state needs to be clean.
     """
     from datetime import datetime, timezone
-    user = await _get_user(request)
-    if not _is_site_admin(user):
-        raise HTTPException(status_code=403, detail="Site admin only")
+    user = await _require_tier(request, "senior_admin")
     db = _db()
 
     league = await db.leagues.find_one({"_id": ObjectId(body.league_id)})
@@ -327,9 +430,7 @@ async def admin_clear_trades(league_id: str = Query(...), request: Request = Non
     - Resets every `draft_picks.current_team_id` back to `original_team_id`
       (and clears `trade_history`).
     """
-    user = await _get_user(request)
-    if not _is_site_admin(user):
-        raise HTTPException(status_code=403, detail="Site admin only")
+    user = await _require_tier(request, "senior_admin")
     db = _db()
     trades_res = await db.trades.delete_many({"league_id": league_id})
     # Reset every draft pick to its original owner
@@ -361,9 +462,7 @@ async def admin_seed_draft_picks(
     rows that already exist so the endpoint can be re-run safely.
     """
     from datetime import datetime, timezone
-    user = await _get_user(request)
-    if not _is_site_admin(user):
-        raise HTTPException(status_code=403, detail="Site admin only")
+    user = await _require_tier(request, "senior_admin")
     db = _db()
     league = await db.leagues.find_one({"_id": ObjectId(league_id)})
     if not league:
@@ -420,9 +519,7 @@ async def admin_seed_trade_scenarios(league_id: str = Query(...), request: Reque
     Returns the trade IDs grouped by scenario name.
     """
     from datetime import datetime, timedelta, timezone
-    user = await _get_user(request)
-    if not _is_site_admin(user):
-        raise HTTPException(status_code=403, detail="Site admin only")
+    user = await _require_tier(request, "senior_admin")
     db = _db()
     league = await db.leagues.find_one({"_id": ObjectId(league_id)})
     if not league:
@@ -597,9 +694,7 @@ async def admin_list_archived_drafts(request: Request):
     `archived_at` DESC, with `days_until_purge` computed against the
     15-day TTL. Site-admin only.
     """
-    user = await _get_user(request)
-    if not _is_site_admin(user):
-        raise HTTPException(status_code=403, detail="Site admin only")
+    user = await _require_tier(request, "admin")
 
     from datetime import datetime as _dt, timezone as _tz, timedelta as _td
 
@@ -643,9 +738,7 @@ async def admin_purge_draft(draft_id: str, request: Request):
     can demonstrate the deletion was traceable (admin id, timestamp,
     pre-purge draft snapshot).
     """
-    user = await _get_user(request)
-    if not _is_site_admin(user):
-        raise HTTPException(status_code=403, detail="Site admin only")
+    user = await _require_tier(request, "senior_admin")
     try:
         draft = await _db().drafts.find_one({"_id": ObjectId(draft_id)})
     except Exception:
@@ -698,9 +791,7 @@ async def admin_restore_archived_draft(draft_id: str, request: Request):
     Iter 228f — writes an `admin_user_actions` audit row so the restore
     appears in the recent-admin-actions feed.
     """
-    user = await _get_user(request)
-    if not _is_site_admin(user):
-        raise HTTPException(status_code=403, detail="Site admin only")
+    user = await _require_tier(request, "senior_admin")
     try:
         draft = await _db().drafts.find_one({"_id": ObjectId(draft_id)})
     except Exception:
@@ -757,9 +848,7 @@ async def admin_draft_audit_log(draft_id: str, request: Request):
     inspect the full lifecycle (commissioner archive → admin purge /
     restore / auto-purge) without leaving the page.
     """
-    user = await _get_user(request)
-    if not _is_site_admin(user):
-        raise HTTPException(status_code=403, detail="Site admin only")
+    user = await _require_tier(request, "admin")
 
     rows = await _db().admin_user_actions.find({
         "metadata.draft_id": draft_id,
@@ -804,9 +893,7 @@ async def admin_verify_players(
     is already on file before manually inserting a new one. Filters
     mirror the public `/api/players` endpoint plus `league_status`.
     """
-    user = await _get_user(request)
-    if not _is_site_admin(user):
-        raise HTTPException(status_code=403, detail="Site admin only")
+    user = await _require_tier(request, "admin")
 
     query: dict = {}
     if search:
@@ -824,11 +911,12 @@ async def admin_verify_players(
     if league_status:
         # Backward-compatible default: NHL when missing
         if league_status.upper() == "NHL":
-            query["$or"] = (query.get("$or") or []) + [
+            # $and, so a text search narrows the NHL pool instead of widening to it
+            query["$and"] = [{"$or": [
                 {"league_status": {"$exists": False}},
                 {"league_status": "NHL"},
                 {"league_status": None},
-            ]
+            ]}]
         else:
             query["league_status"] = league_status
 
@@ -858,56 +946,6 @@ async def admin_verify_players(
     }
 
 
-class AdminCreatePlayerRequest(BaseModel):
-    name: str
-    position: str
-    team: Optional[str] = None
-    jersey_number: Optional[int] = None
-    league_status: str = "NHL"  # NHL/AHL/Europe/Junior/Draft Eligible/Retired
-    player_type: str = "skater"
-    date_of_birth: Optional[str] = None
-    notes: Optional[str] = None
-
-
-@router.post("/admin/players")
-async def admin_create_player(req: AdminCreatePlayerRequest, request: Request):
-    """Admin shortcut to add a new player record (e.g. a European/AHL/Junior
-    prospect missing from the NHL feed). Generates a synthetic nhl_id in the
-    9-digit reserved range so the upstream sync never collides."""
-    user = await _get_user(request)
-    if not _is_site_admin(user):
-        raise HTTPException(status_code=403, detail="Site admin only")
-
-    from datetime import datetime as _dt, timezone as _tz
-    import secrets
-
-    if not req.name.strip():
-        raise HTTPException(status_code=400, detail="name is required")
-
-    # Synthetic nhl_id in 9xx,xxx,xxx range (reserved for admin-created)
-    synth_id = 900_000_000 + secrets.randbelow(99_999_999)
-
-    doc = {
-        "name": req.name.strip(),
-        "position": req.position.upper(),
-        "primary_position": req.position.upper(),
-        "team": (req.team or "").upper(),
-        "jersey_number": req.jersey_number,
-        "league_status": req.league_status,
-        "player_type": req.player_type,
-        "nhl_id": synth_id,
-        "date_of_birth": req.date_of_birth,
-        "notes": req.notes,
-        "source": "admin_manual",
-        "created_at": _dt.now(_tz.utc).isoformat(),
-        "created_by": user.get("_id"),
-    }
-    res = await _db().players.insert_one(doc)
-    doc["id"] = str(res.inserted_id)
-    del doc["_id"]
-    return doc
-
-
 # ─── Iter 228g — NHL draft-class sync ─────────────────────────
 
 
@@ -925,9 +963,7 @@ async def admin_sync_draft_class(req: DraftClassSyncRequest, request: Request):
 
     Endpoint: https://api-web.nhle.com/v1/draft/rankings/{year}/{categoryId}
     """
-    user = await _get_user(request)
-    if not _is_site_admin(user):
-        raise HTTPException(status_code=403, detail="Site admin only")
+    user = await _require_tier(request, "senior_admin")
 
     import httpx
     import re
@@ -964,6 +1000,11 @@ async def admin_sync_draft_class(req: DraftClassSyncRequest, request: Request):
                 if not first and not last:
                     continue
                 name = f"{first} {last}".strip()
+                try:
+                    identity = identity_fields(p.get("birthDate"))
+                except ValueError:
+                    errors.append(f"{cat_name}: {name} skipped, no valid birthDate in the rankings feed")
+                    continue
                 position = (p.get("positionCode") or "").upper() or ("G" if "Goalie" in cat_name else "C")
                 team = p.get("lastAmateurClub") or p.get("lastAmateurLeague") or ""
 
@@ -981,7 +1022,7 @@ async def admin_sync_draft_class(req: DraftClassSyncRequest, request: Request):
                     "team": team,
                     "league_status": "Draft Eligible",
                     "player_type": "goalie" if "Goalie" in cat_name else "skater",
-                    "date_of_birth": p.get("birthDate"),
+                    **identity,
                     "draft_year": req.year,
                     "draft_category": cat_name,
                     "draft_rank_midterm": p.get("midtermRank"),
@@ -1044,9 +1085,7 @@ async def admin_bulk_import_players(req: BulkImportRequest, request: Request):
     CSV and POSTs the rows here. Admin only. Returns per-row outcomes
     so the UI can highlight skipped duplicates and errors.
     """
-    user = await _get_user(request)
-    if not _is_site_admin(user):
-        raise HTTPException(status_code=403, detail="Site admin only")
+    user = await _require_tier(request, "senior_admin")
 
     import secrets
     import re
@@ -1062,10 +1101,14 @@ async def admin_bulk_import_players(req: BulkImportRequest, request: Request):
             errors.append({"row": idx + 1, "error": "name is required"})
             continue
         try:
+            identity = identity_fields(row.date_of_birth)
+        except ValueError as exc:
+            errors.append({"row": idx + 1, "name": row.name, "error": str(exc)})
+            continue
+        try:
             query: dict = {"name": {"$regex": f"^{re.escape(row.name.strip())}$",
                                      "$options": "i"}}
-            if row.date_of_birth:
-                query["date_of_birth"] = row.date_of_birth
+            query["date_of_birth"] = identity["date_of_birth"]
             if req.skip_duplicates:
                 existing = await _db().players.find_one(query)
                 if existing:
@@ -1080,7 +1123,7 @@ async def admin_bulk_import_players(req: BulkImportRequest, request: Request):
                 "jersey_number": row.jersey_number,
                 "league_status": row.league_status or "NHL",
                 "player_type": "goalie" if (row.position or "").upper() == "G" else "skater",
-                "date_of_birth": row.date_of_birth,
+                **identity,
                 "notes": row.notes,
                 "source": "admin_bulk_csv",
                 "nhl_id": 950_000_000 + secrets.randbelow(49_999_999),
@@ -1143,9 +1186,7 @@ async def admin_trigger_player_status_change(
     manually so the UX surfaces end-to-end without needing the ingestion
     job. Notifies every team currently rostering the player.
     """
-    user = await _get_user(request)
-    if not _is_site_admin(user):
-        raise HTTPException(status_code=403, detail="Site admin only")
+    user = await _require_tier(request, "senior_admin")
 
     # Optionally write through to the player doc so the rest of the app
     # (rosters, lineup checks, injury widgets) reflects the change.
@@ -1208,9 +1249,7 @@ async def admin_player_diff_sync(
     a future NHL data sync worker would call — this endpoint lets admins
     drive it end-to-end today.
     """
-    user = await _get_user(request)
-    if not _is_site_admin(user):
-        raise HTTPException(status_code=403, detail="Site admin only")
+    user = await _require_tier(request, "senior_admin")
 
     from services.nhl_sync_dispatcher import apply_player_diff_and_notify
     summary = await apply_player_diff_and_notify(
