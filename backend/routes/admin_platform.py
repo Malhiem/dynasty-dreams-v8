@@ -902,7 +902,14 @@ async def commish_actions(
             raise HTTPException(status_code=400, detail="event_type not in commissioner action whitelist")
         query["event_type"] = event_type
     if since:
-        query["created_at"] = {"$gte": since}
+        try:
+            cutoff = datetime.fromisoformat(since.replace("Z", "+00:00"))
+        except ValueError:
+            raise HTTPException(status_code=400, detail="since must be an ISO 8601 timestamp")
+        if cutoff.tzinfo is None:
+            cutoff = cutoff.replace(tzinfo=timezone.utc)
+        # Feed rows carry a datetime `created_at`, some older ones an ISO string; match both.
+        query["$or"] = [{"created_at": {"$gte": cutoff}}, {"created_at": {"$gte": cutoff.isoformat()}}]
 
     rows = await db.activity_feed.find(query).sort("created_at", -1).limit(limit).to_list(limit)
 
