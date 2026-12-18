@@ -790,12 +790,16 @@ async def platform_metrics(request: Request):
     trades_total = await db.trades.count_documents({})
     drafts_total = await db.drafts.count_documents({})
 
-    # ── This-week deltas (created_at is stored as ISO string in this project) ──
-    week_ago_iso = week_ago.isoformat()
-    users_week = await db.users.count_documents({"created_at": {"$gte": week_ago_iso}})
-    leagues_week = await db.leagues.count_documents({"created_at": {"$gte": week_ago_iso}})
-    trades_week = await db.trades.count_documents({"created_at": {"$gte": week_ago_iso}})
-    transactions_week = await db.activity_feed.count_documents({"created_at": {"$gte": week_ago_iso}})
+    # ── This-week deltas ──
+    # `created_at` is a datetime on users, leagues and the activity feed but an ISO string on
+    # some trades, and Mongo only range-compares values of the same type, so match both.
+    def since(cutoff):
+        return {"$or": [{"created_at": {"$gte": cutoff}}, {"created_at": {"$gte": cutoff.isoformat()}}]}
+
+    users_week = await db.users.count_documents(since(week_ago))
+    leagues_week = await db.leagues.count_documents(since(week_ago))
+    trades_week = await db.trades.count_documents(since(week_ago))
+    transactions_week = await db.activity_feed.count_documents(since(week_ago))
     active_drafts = await db.drafts.count_documents({"status": {"$in": ["in_progress", "active", "paused"]}})
 
     # ── 14-day daily timeseries (signups + new leagues) ──
@@ -806,24 +810,18 @@ async def platform_metrics(request: Request):
         user_buckets[key] = 0
         league_buckets[key] = 0
 
-    async for u in db.users.find(
-        {"created_at": {"$gte": fourteen_ago.isoformat()}},
-        {"created_at": 1},
-    ):
-        ca = u.get("created_at")
-        if isinstance(ca, str):
-            key = ca[:10]
-            if key in user_buckets:
-                user_buckets[key] += 1
-    async for lg in db.leagues.find(
-        {"created_at": {"$gte": fourteen_ago.isoformat()}},
-        {"created_at": 1},
-    ):
-        ca = lg.get("created_at")
-        if isinstance(ca, str):
-            key = ca[:10]
-            if key in league_buckets:
-                league_buckets[key] += 1
+    def day_key(created):
+        if isinstance(created, datetime):
+            if created.tzinfo is not None:
+                created = created.astimezone(timezone.utc)
+            return created.date().isoformat()
+        return created[:10] if isinstance(created, str) else None
+
+    for collection, buckets in ((db.users, user_buckets), (db.leagues, league_buckets)):
+        async for row in collection.find(since(fourteen_ago), {"created_at": 1}):
+            key = day_key(row.get("created_at"))
+            if key in buckets:
+                buckets[key] += 1
 
     timeseries = [
         {"date": d, "new_users": user_buckets[d], "new_leagues": league_buckets[d]}
