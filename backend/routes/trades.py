@@ -334,9 +334,7 @@ async def propose_in_draft_pick_trade(league_id: str, request: Request):
     # League members only: this trade moves picks and players between teams.
     from routes.league_guards import require_league_member
     league = await require_league_member(db, user, league_id)
-    payload = await json_object(request)
-    if not isinstance(payload, dict):
-        raise HTTPException(status_code=400, detail="Invalid trade payload")
+    payload = await json_object(request, not_an_object="Invalid trade payload")
 
     # Validation — proposer must own a team in this league and the trade
     # must include at least one pick asset on either side. We trust the
@@ -569,9 +567,7 @@ async def edit_in_draft_pick_trade(league_id: str, trade_id: str, request: Reque
     db = _db()
     user = await _get_user(request)
     trade, team = await _load_awaiting_trade(db, user, league_id, trade_id)
-    body = await json_object(request)
-    if not isinstance(body, dict):
-        raise HTTPException(status_code=400, detail="Invalid trade payload")
+    body = await json_object(request, not_an_object="Invalid trade payload")
     p_assets, r_assets = body.get("proposer_assets"), body.get("receiver_assets")
     proposer = await db.teams.find_one({"_id": ObjectId(trade["proposer_team_id"])})
     receiver = await db.teams.find_one({"_id": ObjectId(trade["receiver_team_id"])})

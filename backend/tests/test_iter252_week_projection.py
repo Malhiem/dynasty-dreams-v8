@@ -88,18 +88,18 @@ def test_closed_week_projection_is_per_game_times_expected_games_and_is_kept():
         lid, tid = ObjectId(), ObjectId()
         league = {"_id": lid, "name": "t252", "season_start_date": "2026-11-09", "matchup_length_days": 7}
         gids = [9520001, 9520002, 9520003, 9520004]
-        # TOR plays Nov 10, 11 (back-to-back), 13, 15
+        # T52 plays Nov 10, 11 (back-to-back), 13, 15
         for gid, day in zip(gids, ("2026-11-10", "2026-11-11", "2026-11-13", "2026-11-15")):
-            await db.games.insert_one({"nhl_game_id": gid, "date": day, "home_team_abbr": "TOR", "away_team_abbr": "BOS"})
+            await db.games.insert_one({"nhl_game_id": gid, "date": day, "home_team_abbr": "T52", "away_team_abbr": "B52"})
         skater_stats = {"games_played": 10, "goals": 10, "assists": 10}           # 3*10 + 2*10 = 50 -> 5.0 a game
         goalie_stats = {"games_played": 10, "wins": 5, "saves": 250, "goals_against": 25}  # 25 + 50 - 25 = 50 -> 5.0
         game = lambda g, a: {"goals": g, "assists": a}
         players = [
-            {"name": "Skater", "position": "C", "team": "TOR", **skater_stats,
+            {"name": "Skater", "position": "C", "team": "T52", **skater_stats,
              "live_stats": {str(gids[0]): game(1, 1), str(gids[2]): game(2, 0)}},       # 5 + 6 = 11
-            {"name": "Goalie", "position": "G", "player_type": "goalie", "team": "TOR", **goalie_stats,
+            {"name": "Goalie", "position": "G", "player_type": "goalie", "team": "T52", **goalie_stats,
              "live_stats": {str(gids[0]): {"wins": 1, "saves": 30, "goals_against": 2}}},
-            {"name": "Hurt", "position": "C", "team": "TOR", "injury_status": "IR", **skater_stats, "live_stats": {}},
+            {"name": "Hurt", "position": "C", "team": "T52", "injury_status": "IR", **skater_stats, "live_stats": {}},
         ]
         ids = []
         for p in players:

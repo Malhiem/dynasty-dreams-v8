@@ -1704,38 +1704,6 @@ async def get_playoff_bracket(league_id: str, request: Request):
             "matchups": [_make_matchup(playoff_teams_out[0], playoff_teams_out[1])],
         })
 
-    # Overlay actual playoff matchups if they exist for this league
-    actual_matchups = await db.matchups.find({
-        "league_id": league_id,
-        "is_playoff": True,
-    }).to_list(50)
-    actual_by_pair: dict = {}
-    for m in actual_matchups:
-        key = tuple(sorted([m.get("home_team_id"), m.get("away_team_id")]))
-        actual_by_pair[key] = m
-
-    for rd in rounds:
-        for mu in rd["matchups"]:
-            hs = mu.get("high_seed")
-            ls = mu.get("low_seed")
-            if not hs or not ls:
-                continue
-            key = tuple(sorted([hs["team_id"], ls["team_id"]]))
-            a = actual_by_pair.get(key)
-            if a:
-                mu["status"] = a.get("status", "scheduled")
-                mu["home_score"] = a.get("home_score")
-                mu["away_score"] = a.get("away_score")
-                mu["home_categories_won"] = a.get("home_categories_won")
-                mu["away_categories_won"] = a.get("away_categories_won")
-                mu["decided_by_tiebreaker"] = bool(a.get("decided_by_tiebreaker"))
-                mu["week"] = a.get("week")
-                # Winner (if finalized)
-                if a.get("status") in ("completed", "final"):
-                    winner = _settled_winner(a)
-                    if winner:
-                        mu["projected_winner"] = winner
-
     # Iter 196 — annotate per-round length + emit consolation
     _annotate_rounds_with_week_lengths(rounds, league.get("playoff_week_lengths"))
     consolation_block = _build_consolation_block(league, teams, _team_to_slot, playoff_size, h2h)
@@ -1746,7 +1714,7 @@ async def get_playoff_bracket(league_id: str, request: Request):
         "playoff_teams": playoff_teams_out,
         "bye_teams": bye_teams_out,
         "rounds": rounds,
-        "status": "actual" if actual_matchups else "projected",
+        "status": "projected",
         "seeding_method": league.get("playoff_seeding_method") or "high_vs_low",
         "playoff_format": league.get("playoff_format") or "h2h_matchup",
         "playoff_week_lengths": league.get("playoff_week_lengths") or {},

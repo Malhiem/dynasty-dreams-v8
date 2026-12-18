@@ -9,12 +9,12 @@ async def invalid_id_handler(_request: Request, _exc: InvalidId) -> JSONResponse
     return JSONResponse(status_code=400, content={"detail": "Invalid id"})
 
 
-async def json_object(request: Request) -> dict:
+async def json_object(request: Request, not_an_object: str = "Request body must be a JSON object") -> dict:
     """The request body as a JSON object; anything else is a 400, not an unhandled error."""
     try:
         body = await request.json()
     except ValueError:
         raise HTTPException(status_code=400, detail="Request body must be valid JSON")
     if not isinstance(body, dict):
-        raise HTTPException(status_code=400, detail="Request body must be a JSON object")
+        raise HTTPException(status_code=400, detail=not_an_object)
     return body
