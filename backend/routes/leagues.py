@@ -1248,6 +1248,8 @@ def _build_consolation_block(league: dict, teams: list, team_to_slot_fn, playoff
     if len(ranked) <= playoff_size:
         return None
     available = ranked[playoff_size:]
+    if len(available) < 2:
+        return None  # a single team below the cut has nobody to play
     requested = league.get("consolation_teams")
     try:
         requested = int(requested) if requested is not None else len(available)
@@ -1259,8 +1261,6 @@ def _build_consolation_block(league: dict, teams: list, team_to_slot_fn, playoff
     while pow2 * 2 <= consolation_size:
         pow2 *= 2
     consolation_size = pow2
-    if consolation_size < 2:
-        return None
 
     # Seed within consolation: seed 1 = best record among non-playoff teams
     cons_teams = available[:consolation_size]
